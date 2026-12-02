@@ -155,3 +155,11 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## BUR4KBEY fork
+
+This checkout is the fork `BUR4KBEY/t3code` (`origin`); `upstream` is `pingdotgg/t3code`.
+
+- **Never open, comment on, or push to anything on `pingdotgg/t3code`.** Fork PRs target `BUR4KBEY/t3code` `main`. T3's `pull_request_create` tool picks the upstream repository for this fork, so do not use it here: open PRs with `gh pr create -R BUR4KBEY/t3code --base main`, then link the PR. Pass `-R BUR4KBEY/t3code` (or `repository`) to every other PR and issue command too.
+- Most PR workflows do not run on the fork. The owner merges ready PRs and tests on his own machines.
+- Fork-only database tables must not take a numbered migration id; upstream reuses those ids. Create them where the owning service starts, with `CREATE TABLE IF NOT EXISTS`.
