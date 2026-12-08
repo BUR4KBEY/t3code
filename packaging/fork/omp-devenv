@@ -76,6 +76,13 @@ if [ "$is_worktree" -eq 1 ]; then
   main=$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')
   [ -n "$main" ] || plain "could not determine main repo path" "$@"
 
+  # The main checkout can lag behind the branch this worktree came from and
+  # miss the devenv files; --from would then fail. Use the worktree's own.
+  if ! has_devenv_files "$main"; then
+    log "worktree: main checkout $main has no devenv files; using devenv in $cwd"
+    run_devenv
+  fi
+
   log "worktree: using devenv from $main"
   run_devenv --from "path:$main"
 else
