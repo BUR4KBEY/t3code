@@ -964,6 +964,41 @@ describe("UnifiedPush sink", () => {
     }),
   );
 
+  it.effect("keeps pushing to phones while the relay pauses for its retry-after", () =>
+    Effect.gen(function* () {
+      let rateLimited = true;
+      const sink = yield* makeLocalSink({ registered: true });
+      const { relay, publications } = yield* makeTestRelay({
+        unifiedPush: sink.service,
+        respond: () =>
+          rateLimited
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status: 429 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.equal(sink.published.length, 1);
+
+      rateLimited = false;
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.equal(sink.published.length, 2);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
+
   it.effect("catches up for phones alone and republishes past the dedup for a first phone", () =>
     Effect.gen(function* () {
       const sink = yield* makeLocalSink({ registered: true });

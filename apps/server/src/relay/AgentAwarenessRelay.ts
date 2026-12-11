@@ -234,6 +234,12 @@ const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 const isRelayAuthInvalidError = Schema.is(RelayAuthInvalidError);
 const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLimitedError);
+// The relay leg stopped for a rate-limit pause after the local push already went out.
+class RelayPublishPausedError extends Schema.TaggedError<RelayPublishPausedError>()(
+  "RelayPublishPausedError",
+  {},
+) {}
+const isRelayPublishPausedError = Schema.is(RelayPublishPausedError);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
 
@@ -617,6 +623,10 @@ export const make = Effect.gen(function* () {
       // First, so a relay outage and its retries cannot hold back the local push.
       if (localActive) yield* unifiedPush.publish({ threadId, state: input.state });
       if (relayConfig === null) return;
+      // Fails rather than returns, so the thread is not recorded as published and resumes later.
+      if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
+        return yield* new RelayPublishPausedError();
+      }
       if (cachedRelayClient === undefined) {
         cachedRelayClient = yield* makeRelayClient(relayConfig);
       }
@@ -911,10 +921,6 @@ export const make = Effect.gen(function* () {
       retry.timer = undefined;
       yield* Fiber.interrupt(timer);
     }
-    if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
-      pausedThreads.add(threadId);
-      return yield* cancelPublishRetry(threadId);
-    }
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
@@ -931,6 +937,10 @@ export const make = Effect.gen(function* () {
           return Effect.logWarning(
             "T3 Connect rejected this environment's link; agent activity publishing stops until it is linked again",
           ).pipe(Effect.andThen(cancelPublishRetries));
+        }
+        if (Option.isSome(error) && isRelayPublishPausedError(error.value)) {
+          pausedThreads.add(threadId);
+          return cancelPublishRetry(threadId);
         }
         if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
           return pausePublishing(threadId, error.value.retryAfterSeconds);
