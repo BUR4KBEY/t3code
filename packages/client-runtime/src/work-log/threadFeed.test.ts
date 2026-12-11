@@ -951,7 +951,6 @@ describe("buildThreadFeed", () => {
       id: TurnItemId.make("item-middle"),
       messageId: MessageId.make("message-middle"),
       text: "Needle found in the build config.",
-      phase: "commentary" as const,
     };
     const items = [userMessage(), command(), middle, assistantMessage()];
     for (const runless of [false, true]) {
@@ -982,14 +981,12 @@ describe("buildThreadFeed", () => {
       id: TurnItemId.make("item-opening"),
       messageId: MessageId.make("message-opening"),
       text: "I will check the deployment configuration.",
-      phase: "commentary" as const,
     };
     const middle = {
       ...assistantMessage("2026-06-20T00:00:02.500Z"),
       id: TurnItemId.make("item-middle"),
       messageId: MessageId.make("message-middle"),
       text: "The configuration is valid; checking the build next.",
-      phase: "commentary" as const,
     };
     const feed = buildThreadFeed([
       projected(userMessage(), 0),
@@ -1066,7 +1063,6 @@ describe("buildThreadFeed", () => {
           id: TurnItemId.make("item-opening"),
           messageId: MessageId.make("message-opening"),
           text: "The result is ready.",
-          phase: "commentary" as const,
         },
         1,
       ),
@@ -1079,41 +1075,6 @@ describe("buildThreadFeed", () => {
       "run-fold:run-1",
       "message-assistant",
     ]);
-  });
-
-  it("keeps a report in view when a short closing note follows it", () => {
-    const reply = (name: string, at: string, phase?: "commentary") => ({
-      ...assistantMessage(at),
-      id: TurnItemId.make(`item-${name}`),
-      messageId: MessageId.make(name),
-      text: name,
-      ...(phase ? { phase } : {}),
-    });
-    const feed = buildThreadFeed(
-      [
-        userMessage(),
-        reply("opening", "2026-06-20T00:00:01.200Z"),
-        command("2026-06-20T00:00:01.500Z"),
-        reply("report", "2026-06-20T00:00:02.000Z"),
-        { ...command("2026-06-20T00:00:02.500Z"), id: TurnItemId.make("item-cleanup") },
-        reply("note", "2026-06-20T00:00:02.700Z", "commentary"),
-        reply("closing", "2026-06-20T00:00:03.000Z"),
-      ].map((item, position) => projected(item, position)),
-    );
-    const presented = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(
-      presented.map((entry) =>
-        entry.type === "run-fold" ? `fold:${entry.runId}:${entry.label}` : entry.id,
-      ),
-    ).toEqual([
-      "message-user",
-      "opening",
-      `fold:${runId}:Worked for 2s`,
-      "report",
-      `fold:${runId}:reply:report:Continued for 500ms`,
-      "closing",
-    ]);
-    expect(messageFoldRunId(feed, "note", presented)).toBe(`${runId}:reply:report`);
   });
 
   it("drops blank replies and treats subagent items as real work", () => {
@@ -1156,13 +1117,7 @@ describe("buildThreadFeed", () => {
       ).map((entry) => entry.id);
 
     expect(presentedIds()).toEqual(["message-user", "message-plan", "message-final"]);
-    // Every reply stays in view; the subagent folds between them.
-    expect(presentedIds(subagent)).toEqual([
-      "message-user",
-      "message-plan",
-      "run-fold:run-1",
-      "message-final",
-    ]);
+    expect(presentedIds(subagent)).toEqual(["message-user", "run-fold:run-1", "message-final"]);
   });
 
   it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {
@@ -1202,8 +1157,6 @@ describe("buildThreadFeed", () => {
       "message-user",
       "run-fold:run-1",
       "message-summary",
-      // The wrap-up tool after the summary folds on its own, below the reply.
-      "run-fold:run-1:reply:message-summary",
       "message-final",
     ]);
   });
@@ -1220,7 +1173,6 @@ describe("buildThreadFeed", () => {
       ...assistantMessage("2026-06-20T00:00:07.000Z"),
       id: TurnItemId.make("item-progress"),
       messageId: MessageId.make("message-progress"),
-      phase: "commentary" as const,
     };
     const feed = buildThreadFeed(
       [
@@ -1540,7 +1492,7 @@ describe("buildThreadFeed", () => {
         id: TurnItemId.make("new-prompt"),
         messageId: MessageId.make("new-prompt"),
       }),
-    ).toEqual(["user", "assistant", "run-fold"]);
+    ).toEqual(["user", "run-fold", "assistant"]);
     expect(
       presented({
         ...base("wake", "2026-06-20T00:01:00.000Z", 4),
@@ -1549,7 +1501,7 @@ describe("buildThreadFeed", () => {
         outcome: "completed",
         summary: "Background task finished",
       }),
-    ).toEqual(["user", "assistant", "run-fold"]);
+    ).toEqual(["user", "run-fold", "assistant"]);
   });
 
   it("keeps a provider-native subagent's runless tool call live while it works", () => {
@@ -1687,7 +1639,7 @@ describe("buildThreadFeed", () => {
     });
     const [user, step, passed, failed, final] = [
       say("user", 1, true),
-      { ...say("step", 2), phase: "commentary" as const },
+      say("step", 2),
       ran("passed", 3, "completed"),
       ran("failed", 4, "failed"),
       say("final", 5),
@@ -1723,12 +1675,8 @@ describe("buildThreadFeed", () => {
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
-    expect(rows([user, step, steer, final], "zen")).toEqual(["user", "steer", "final"]);
-    expect(rows([user, say("report", 2), passed, final], "zen")).toEqual([
-      "user",
-      "report",
-      "final",
-    ]);
+    const commentary = { ...step, phase: "commentary" as const };
+    expect(rows([user, commentary, steer, final], "zen")).toEqual(["user", "steer", "final"]);
     for (const phase of ["commentary", "partial_answer", "final_answer", undefined] as const) {
       const partial = { ...answer, ...(phase === undefined ? {} : { phase }) };
       const interrupted = buildThreadFeed(
@@ -1738,9 +1686,9 @@ describe("buildThreadFeed", () => {
         deriveThreadFeedPresentation(interrupted, null, new Set()).some(
           (row) => row.type === "message" && row.message.id === answer.messageId,
         ),
-      ).toBe(phase !== "commentary");
+      ).toBe(phase === "final_answer");
       expect(rows([user, partial, steer, final], "zen").includes("answer")).toBe(
-        phase !== "commentary",
+        phase === "final_answer",
       );
     }
     const confirmed = { ...answer, phase: "final_answer" as const };
@@ -2035,8 +1983,6 @@ describe("subagent continued by a later turn", () => {
       "answer-1",
       "prompt-2",
       `run-fold:${run2}`,
-      "answer-2",
-      `run-fold:${run2}:reply:answer-2`,
       "closing-2",
     ]);
 

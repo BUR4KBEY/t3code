@@ -1372,8 +1372,8 @@ export function threadFeedEntryMatchesSource(
 /**
  * The key a run fold uses for the source `entryId`: its run, or for an
  * imported message with no run, the runless key of the user message before
- * it, or the segment after its run's last steer or reply when `presented`
- * shows that fold. Null for user messages, which never fold.
+ * it, or the segment after its run's last steer when `presented` shows that
+ * fold. Null for user messages, which never fold.
  */
 export function messageFoldRunId(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -1381,43 +1381,30 @@ export function messageFoldRunId(
   presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
 ): RunId | null {
   let runlessKey: RunId | null = null;
-  const lastSplitByRunId = new Map<RunId, string>();
+  const lastSteerIdByRunId = new Map<RunId, string>();
   for (const entry of feed) {
     if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
       if (isSteerMessage(entry.message) && entry.message.runId != null) {
-        lastSplitByRunId.set(entry.message.runId, `steer:${entry.id}`);
+        lastSteerIdByRunId.set(entry.message.runId, entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
     } else if (threadFeedEntryMatchesSource(entry, entryId)) {
       const runId = feedEntryFoldRunId(entry, runlessKey);
-      const split = runId === null ? undefined : lastSplitByRunId.get(runId);
-      if (runId === null || split === undefined) return runId;
-      // Tool visibility can drop all output before the split, leaving no fold.
-      const splitKey = RunId.make(`${runId}:${split}`);
-      return presented.some((row) => row.type === "run-fold" && row.runId === splitKey)
-        ? splitKey
+      const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
+      if (runId === null || steerId === undefined) return runId;
+      // Tool visibility can drop all output before the steer, leaving no split.
+      const steerKey = steerFoldRunId(runId, steerId);
+      return presented.some((row) => row.type === "run-fold" && row.runId === steerKey)
+        ? steerKey
         : runId;
-    } else if (feedEntryIsAgentReply(entry)) {
-      const runId = feedEntryFoldRunId(entry, runlessKey);
-      if (runId !== null) lastSplitByRunId.set(runId, `reply:${entry.id}`);
     }
   }
   return null;
 }
 
-// Only a provider that labels progress notes (Codex commentary) gets them folded;
-// any other non-empty reply was written for the user and stays in view.
-function feedEntryIsAgentReply(entry: ThreadFeedEntry): boolean {
-  return (
-    entry.type === "message" &&
-    entry.message.role === "assistant" &&
-    entry.message.text.trim() !== "" &&
-    !(
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.phase === "commentary"
-    )
-  );
+function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
+  return RunId.make(`${runId}:steer:${steerEntryId}`);
 }
 
 function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): RunId | null {
@@ -1636,7 +1623,6 @@ function deriveThreadFeedRunFolds(
           }
           return (
             !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
-            !feedEntryIsAgentReply(entry) &&
             entry.id !== visibleCompactionId &&
             !staysOutOfFold(entry)
           );
@@ -1677,48 +1663,34 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
-    // The first row keeps the whole turn's time. Work after a steer or a reply
-    // folds under its own row below it, keyed apart so each segment opens alone.
-    const splits = [
-      ...group.steerSegments.map(({ startIndex, steer }) => ({
-        startIndex,
-        boundary: steer,
-        key: `steer:${steer.id}`,
-      })),
-      ...group.entries.flatMap((entry, index) =>
-        index < terminalEntryIndex && feedEntryIsAgentReply(entry)
-          ? [{ startIndex: index + 1, boundary: entry, key: `reply:${entry.id}` }]
-          : [],
-      ),
-    ]
-      .sort((left, right) => left.startIndex - right.startIndex)
-      // A steer right after a reply splits once, as the steer.
-      .filter((split, index, all) => all[index - 1]?.startIndex !== split.startIndex);
+    // The top row keeps the whole turn's time. Work after a steer folds under
+    // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
-      { runId, entries: group.entries.slice(0, splits[0]?.startIndex), start: null, end: null },
-      ...splits.map(({ startIndex, boundary, key }, index) => ({
-        runId: RunId.make(`${runId}:${key}`),
-        entries: group.entries.slice(startIndex, splits[index + 1]?.startIndex),
-        // After a reply, time counts from the work it folds, not from the reply's start.
-        start: feedEntryIsAgentReply(boundary) ? null : boundary.createdAt,
-        // A reply ends its segment, but ACP stretches its timestamps to the next one.
-        end: splits[index + 1]?.boundary.createdAt ?? null,
-      })),
+      {
+        runId,
+        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
+        label,
+      },
+      ...group.steerSegments.map(({ startIndex, steer }, index) => {
+        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+        const segmentMs = computeElapsedMs(
+          steer.createdAt,
+          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+        );
+        return {
+          runId: steerFoldRunId(runId, steer.id),
+          entries,
+          label:
+            segmentMs !== null
+              ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+              : resolve(msg("Continued")),
+        };
+      }),
     ];
-    let turnLabelShown = false;
     for (const segment of segments) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
       if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
       const lastHiddenEntry = segment.entries.findLast((entry) => hiddenEntryIds.has(entry.id));
-      const segmentStart = segment.start ?? firstHiddenEntry.createdAt;
-      const segmentMs = turnLabelShown
-        ? computeElapsedMs(
-            segmentStart,
-            segment.end ??
-              segment.entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ??
-              segmentStart,
-          )
-        : null;
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
           ? entry.activities.flatMap((activity) =>
@@ -1730,20 +1702,14 @@ function deriveThreadFeedRunFolds(
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-        // The first row shown keeps the run's key, so a live or interrupted turn opens in place.
-        runId: turnLabelShown ? segment.runId : runId,
+        runId: segment.runId,
         createdAt: firstHiddenEntry.createdAt,
         historyEndOrdinal: lastHiddenEntry && feedEntryHistoryEndOrdinal(lastHiddenEntry),
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
         ),
-        label: !turnLabelShown
-          ? label
-          : segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-            : resolve(msg("Continued")),
+        label: segment.label,
       });
-      turnLabelShown = true;
     }
   }
   const covered = new Set(
@@ -1832,7 +1798,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
   );
 }
 
-/** Rows a fold leaves in view besides replies; the live fold skips both, so settling keeps its place. */
+/** Rows a fold leaves in view; the live fold skips them too, so settling keeps its place. */
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
@@ -2047,9 +2013,7 @@ function zenAnswerMessageIds(
       .filter(
         ({ message, index }) =>
           keptAnswers.has(message.id) ||
-          ((terminal.has(message.id) ||
-            foldRetainedAssistantIds.has(message.id) ||
-            feedEntryIsAgentReply(feed[index]!)) &&
+          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
             index < answeringFrom &&
             (answeringRunId === null || message.runId !== answeringRunId)),
       )
@@ -2293,8 +2257,6 @@ export function deriveThreadFeedPresentation(
       } else if (
         liveFoldReady &&
         !staysOutOfFold(entry) &&
-        // A finished reply stays above the fold once the turn settles; a streaming one still holds it.
-        !(feedEntryIsAgentReply(entry) && entry.type === "message" && !entry.message.streaming) &&
         !(entry.type === "activity-group" && isContextCompactionActivityGroup(entry))
       ) {
         result.push(liveFold);
