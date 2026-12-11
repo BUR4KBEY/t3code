@@ -28,6 +28,8 @@ Upstream's Usage page has no session reader for ACP Registry agents, so omp thre
 
 omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. The reader is attached to the `acpRegistry` driver in `apps/server/src/provider/builtInDrivers.ts`.
 
+Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the omp instance there. The reader only runs for an ACP Registry instance whose command is `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
+
 Known gap: the Usage page links each usage provider to one driver, and omp shares `acpRegistry` with every other registry agent. Hiding omp on Usage also hides Limits rows of other ACP Registry agents, and those rows take omp's color.
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
