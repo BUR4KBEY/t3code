@@ -9,6 +9,7 @@ export interface ComposerContextActions {
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
+  retryFileUpload?: (fileId: string) => void;
   openMention: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
   /** Set where the composer can change a review comment it holds, such as a Markdown quote's comment. */

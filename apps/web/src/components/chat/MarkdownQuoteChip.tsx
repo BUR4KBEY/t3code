@@ -13,7 +13,7 @@ import {
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
-  type AssistantCitationCommentDictation,
+  type AssistantCitationCommentEditorHandle,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -37,7 +37,7 @@ export function MarkdownQuoteChip(props: {
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef<string | null>(null);
-  const dictationRef = useRef<AssistantCitationCommentDictation>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const save = (comment: string) => props.onSave({ ...record, text: comment.trim() });
   const close = () => {
     draftRef.current = null;
@@ -52,6 +52,19 @@ export function MarkdownQuoteChip(props: {
     });
     if (dismissal.kind === "commit") save(dismissal.comment);
     return dismissal.kind !== "keep-open";
+  };
+  // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
+  const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key") {
+      if (editorRef.current?.confirmDiscard()) return false;
+      editorRef.current?.cancelDictation();
+      return settleDraft(reason);
+    }
+    const finishing = editorRef.current?.finish((comment) => {
+      draftRef.current = comment;
+      if (settleDraft(reason)) close();
+    });
+    return !finishing && settleDraft(reason);
   };
 
   return (
@@ -84,14 +97,7 @@ export function MarkdownQuoteChip(props: {
             setOpen(true);
             return;
           }
-          // Closing unmounts the editor, which would discard its dictation, so wait for it.
-          const finishing =
-            eventDetails.reason !== "escape-key" &&
-            dictationRef.current?.finish((comment) => {
-              draftRef.current = comment;
-              if (settleDraft(eventDetails.reason)) close();
-            });
-          if (finishing || !settleDraft(eventDetails.reason)) {
+          if (!settleDraftOnClose(eventDetails.reason)) {
             eventDetails.cancel();
             return;
           }
@@ -130,7 +136,7 @@ export function MarkdownQuoteChip(props: {
               environmentId={props.environmentId}
               ownerKey={record.id}
               inputRef={inputRef}
-              dictationRef={dictationRef}
+              editorRef={editorRef}
               onVoiceSetupOpenChange={setVoiceSetupOpen}
               onDraftChange={(comment) => {
                 draftRef.current = comment;

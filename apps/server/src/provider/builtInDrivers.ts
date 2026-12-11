@@ -1,6 +1,7 @@
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
+  runsOmp,
 } from "@t3tools/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
@@ -10,7 +11,7 @@ import { FxDriver, type FxDriverEnv } from "@t3tools/provider-fx/server";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server";
 import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server";
 import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server";
-import { ompUsageReader } from "@t3tools/provider-pi/server/usage";
+import { makeOmpUsageReader } from "@t3tools/provider-pi/server/usage";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -59,7 +60,7 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   CodexDriver,
   PiDriver,
   // omp runs as an ACP registry agent; its usage lives in Pi-format transcripts.
-  { ...AcpRegistryDriver, usage: ompUsageReader },
+  { ...AcpRegistryDriver, usage: makeOmpUsageReader(runsOmp) },
   OpenCodeDriver,
   MuseDriver,
   AntigravityDriver,
