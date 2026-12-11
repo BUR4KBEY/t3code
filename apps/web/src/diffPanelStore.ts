@@ -11,6 +11,7 @@ import {
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { withNewFilesFolded } from "./lib/diffCollapse";
 import { resolveStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
@@ -79,7 +80,7 @@ function withGitRepositoryPath(
 
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
@@ -190,25 +191,25 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             repositoryPath,
           ),
         })),
-      reconcileTurnSelection: (ref, availableTurnIds) =>
-        set((state) => {
-          const threadKey = scopedThreadKey(ref);
-          const previous = state.byThreadKey[threadKey];
-          const latestTurnId = availableTurnIds[0];
-          if (
-            previous?.kind !== "turn" ||
-            latestTurnId === undefined ||
-            availableTurnIds.includes(previous.turnId)
-          ) {
-            return state;
-          }
-          return {
-            byThreadKey: {
-              ...state.byThreadKey,
-              [threadKey]: { ...previous, turnId: latestTurnId },
-            },
-          };
-        }),
+      reconcileTurnSelection: (ref, availableTurnIds) => {
+        const state = get();
+        const threadKey = scopedThreadKey(ref);
+        const previous = state.byThreadKey[threadKey];
+        const latestTurnId = availableTurnIds[0];
+        if (
+          previous?.kind !== "turn" ||
+          latestTurnId === undefined ||
+          availableTurnIds.includes(previous.turnId)
+        ) {
+          return;
+        }
+        set({
+          byThreadKey: {
+            ...state.byThreadKey,
+            [threadKey]: { ...previous, turnId: latestTurnId },
+          },
+        });
+      },
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -244,8 +245,11 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
 
 interface DiffPanelSessionStoreState {
   collapsedFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
+  // Every file present at a fold change; a file outside it starts folded as the default says.
+  knownFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
   updateCollapsedFileKeys: (
     scopeKey: string,
+    fileKeys: ReadonlyArray<string>,
     defaults: ReadonlySet<string>,
     update: (current: ReadonlySet<string>) => ReadonlySet<string>,
   ) => void;
@@ -258,13 +262,23 @@ interface DiffPanelSessionStoreState {
 // changing reload defaults.
 export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((set) => ({
   collapsedFileKeysByScopeKey: {},
-  updateCollapsedFileKeys: (scopeKey, defaults, update) =>
+  knownFileKeysByScopeKey: {},
+  updateCollapsedFileKeys: (scopeKey, fileKeys, defaults, update) =>
     set((state) => {
-      const current = state.collapsedFileKeysByScopeKey[scopeKey] ?? defaults;
+      const current = withNewFilesFolded(
+        state.collapsedFileKeysByScopeKey[scopeKey],
+        state.knownFileKeysByScopeKey[scopeKey],
+        defaults,
+      );
       const next = update(current);
       if (next === current) return state;
+      const known = state.knownFileKeysByScopeKey[scopeKey] ?? [];
       return {
         collapsedFileKeysByScopeKey: { ...state.collapsedFileKeysByScopeKey, [scopeKey]: next },
+        knownFileKeysByScopeKey: {
+          ...state.knownFileKeysByScopeKey,
+          [scopeKey]: new Set([...known, ...fileKeys]),
+        },
       };
     }),
   ignoreWhitespace: null,

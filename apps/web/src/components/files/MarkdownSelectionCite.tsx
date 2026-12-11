@@ -6,12 +6,12 @@ import { createPortal } from "react-dom";
 
 import {
   observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import {
   AssistantCitationCommentEditor,
-  type AssistantCitationCommentDictation,
+  type AssistantCitationCommentEditorHandle,
 } from "../chat/AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "../chat/assistantCitationCommentDismissal";
 import { Button } from "../ui/button";
@@ -54,7 +54,10 @@ export function MarkdownSelectionCite(props: {
   const [selection, setSelection] = useState<{
     lines: Lines;
     range: Range;
-    position: SelectionActionPoint;
+    placement: Pick<
+      Parameters<typeof resolveSelectionToolbarPosition>[0],
+      "bounds" | "selection" | "anchorLeft"
+    >;
   } | null>(null);
   const [commenting, setCommenting] = useState<{
     lines: Lines;
@@ -64,18 +67,24 @@ export function MarkdownSelectionCite(props: {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const draftRef = useRef<string | null>(null);
-  const dictationRef = useRef<AssistantCitationCommentDictation>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const gt = useGT();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the button DOM node and clamps its position inside the window before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the button DOM node and places it beside the selection before paint
   useLayoutEffect(() => {
     const button = buttonRef.current;
     if (!button || !selection) return;
-    const rect = button.getBoundingClientRect();
-    button.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    button.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    button.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const position = resolveSelectionToolbarPosition({
+      ...selection.placement,
+      size: { width: button.offsetWidth, height: button.offsetHeight },
+      viewport,
+    });
+    button.style.left = `${position.x}px`;
+    button.style.top = `${position.y}px`;
   }, [selection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track text selections in the rendered file
@@ -86,7 +95,7 @@ export function MarkdownSelectionCite(props: {
       element: container,
       getActionElement: () => buttonRef.current,
       immediateMultiClick: true,
-      onSelection: (pointer) => {
+      onSelection: () => {
         const native = window.getSelection();
         const range = native && native.rangeCount > 0 ? native.getRangeAt(0) : null;
         const lines =
@@ -99,15 +108,16 @@ export function MarkdownSelectionCite(props: {
           clear();
           return;
         }
+        const selectionRect = range.getBoundingClientRect();
         setSelection({
           lines,
           range,
-          position: resolveSelectionActionPosition({
+          placement: {
             bounds: container.getBoundingClientRect(),
-            selectionRect: selectionRects(range, container).at(-1) ?? range.getBoundingClientRect(),
-            pointer,
-            viewport: { width: window.innerWidth, height: window.innerHeight },
-          }),
+            selection: selectionRect,
+            // The selection's own edge, so the button stays put while the selection keeps its lines.
+            anchorLeft: selectionRect.left,
+          },
         });
       },
       onDismiss: clear,
@@ -136,6 +146,18 @@ export function MarkdownSelectionCite(props: {
     if (dismissal.kind === "commit") commenting?.citation.save(dismissal.comment);
     return true;
   };
+  const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key") {
+      if (editorRef.current?.confirmDiscard()) return false;
+      editorRef.current?.cancelDictation();
+      return settleDraft(reason);
+    }
+    const finishing = editorRef.current?.finish((comment) => {
+      draftRef.current = comment;
+      if (settleDraft(reason)) closeComment();
+    });
+    return !finishing && settleDraft(reason);
+  };
 
   const commentBox =
     commenting && container ? (
@@ -143,14 +165,8 @@ export function MarkdownSelectionCite(props: {
         open={!voiceSetupOpen}
         onOpenChange={(open, eventDetails) => {
           if (open) return;
-          // Closing unmounts the editor, which would discard its dictation, so wait for it.
-          const finishing =
-            eventDetails.reason !== "escape-key" &&
-            dictationRef.current?.finish((comment) => {
-              draftRef.current = comment;
-              if (settleDraft(eventDetails.reason)) closeComment();
-            });
-          if (finishing || !settleDraft(eventDetails.reason)) {
+          // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
+          if (!settleDraftOnClose(eventDetails.reason)) {
             eventDetails.cancel();
             return;
           }
@@ -184,7 +200,7 @@ export function MarkdownSelectionCite(props: {
               commenting.lines.startLine,
               commenting.lines.endLine,
             ])}
-            dictationRef={dictationRef}
+            editorRef={editorRef}
             onVoiceSetupOpenChange={setVoiceSetupOpen}
             onDraftChange={(comment) => {
               draftRef.current = comment;
@@ -215,8 +231,7 @@ export function MarkdownSelectionCite(props: {
       size="xs"
       variant="glass"
       aria-label={gt`Cite selection in composer`}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
-      style={{ left: selection.position.x, top: selection.position.y }}
+      className="fixed z-50"
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
         // A citation still being commented keeps what was typed, as clicking away does.
