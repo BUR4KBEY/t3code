@@ -13439,6 +13439,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           context === null &&
                           hardRestart &&
                           turnInput.requestRuntimeRestart === true;
+                        // Fork: for omp this restarts the whole process, unlike the per-child bridge
+                        // cancel on an active turn; see README "omp subagents and background jobs".
                         const clearSettledBackgroundWork =
                           context === null &&
                           !hardRestart &&
