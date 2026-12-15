@@ -36,6 +36,14 @@ export function isOmpCommand(commandPath: string): boolean {
   return /^omp(?:-[\w.-]+)?(?:\.exe|\.cmd)?$/i.test(commandPath.split(/[\\/]/).pop() ?? "");
 }
 
+const isLocalCommand = Schema.is(
+  Schema.Struct({ source: Schema.Literal("local"), commandPath: Schema.String }),
+);
+
+/** Whether an ACP registry instance's settings launch omp. */
+export const runsOmp = (config: unknown): boolean =>
+  isLocalCommand(config) && isOmpCommand(config.commandPath);
+
 const isForm = Schema.is(
   Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),
 );

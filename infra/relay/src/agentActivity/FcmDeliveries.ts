@@ -149,9 +149,13 @@ const make = Effect.gen(function* () {
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+      // A cleared card still has a delivery timestamp. Compare all queued threads against
+      // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : null;
+        : target.last_live_activity_delivery_at && aggregate
+          ? { activities: [] }
+          : null;
       let alert: AndroidAgentActivityAlert | null = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;

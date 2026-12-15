@@ -161,14 +161,18 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
 };
 
 /** omp (oh-my-pi) runs over ACP but writes Pi's session JSONL under ~/.omp/agent. */
-export const ompUsageReader: ProviderUsageReader<unknown, Path.Path> = {
+export const makeOmpUsageReader = (
+  // Usage access is granted per instance, so only an instance that launches omp reads its files.
+  runsOmp: (config: unknown) => boolean,
+): ProviderUsageReader<unknown, Path.Path> => ({
   kind: "transcripts",
   provider: "omp",
   format: makePiFamilyUsageFormat("omp"),
-  directories: Effect.fn("ompUsageReader.directories")(function* ({ environment }) {
+  directories: Effect.fn("ompUsageReader.directories")(function* ({ config, environment }) {
     // Pi's overrides point omp at Pi's directory, which Pi's reader already counts; a directory
     // listed by two providers also keeps the Usage page from answering from its saved scan.
     if (
+      !runsOmp(config) ||
       environment.PI_CODING_AGENT_SESSION_DIR?.trim() ||
       environment.PI_CODING_AGENT_DIR?.trim()
     ) {
@@ -181,9 +185,9 @@ export const ompUsageReader: ProviderUsageReader<unknown, Path.Path> = {
       { dir: path.resolve(piHome(environment, home, platform), ".omp", "agent", "sessions") },
     ];
   }),
-};
+});
 
-function piLaunchSessionDir(launchArgs: string): string | undefined {
+export function piLaunchSessionDir(launchArgs: string): string | undefined {
   const resolved = resolvePiLaunchArgs(launchArgs);
   if (!resolved.ok) return undefined;
   let sessionDir: string | undefined;
@@ -211,9 +215,9 @@ export function resolvePiSessionsDir(
   home: string,
   path: Path.Path,
 ): string {
-  const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR?.trim();
+  const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR;
   if (sessionDir) return path.resolve(expandHomePath(sessionDir, home));
-  const agentDir = environment.PI_CODING_AGENT_DIR?.trim();
+  const agentDir = environment.PI_CODING_AGENT_DIR;
   return path.resolve(
     agentDir ? expandHomePath(agentDir, home) : path.join(home, ".pi", "agent"),
     "sessions",

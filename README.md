@@ -28,6 +28,8 @@ Upstream's Usage page has no session reader for ACP Registry agents, so omp thre
 
 omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. The reader is attached to the `acpRegistry` driver in `apps/server/src/provider/builtInDrivers.ts`.
 
+Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the omp instance there. The reader only runs for an ACP Registry instance whose command is `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
+
 Known gap: the Usage page links each usage provider to one driver, and omp shares `acpRegistry` with every other registry agent. Hiding omp on Usage also hides Limits rows of other ACP Registry agents, and those rows take omp's color.
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
@@ -79,6 +81,7 @@ Behavior worth knowing:
 - The follow-up after background work is a separate run in the thread ("N background tasks finished"), not part of the original run.
 - The follow-up is decided from omp's own timing: a job that ends after omp's turn ended gets one. Rarely omp has already picked that result up right after its turn, and the follow-up is one short extra turn with nothing new.
 - Stopping a subagent (directly or through the parent) also cancels the background jobs that subagent started, including a long `bash` call omp moved to the background after 60s. The extension does this through omp's `AgentRegistry`, which omp exports to extensions. **Stop** on the parent does not end the main agent's own async `bash` or `eval` jobs: their results still reach omp on its next prompt.
+- Overlaps upstream [#49409](https://github.com/pingdotgg/t3code/pull/49409): **Stop** on a thread whose turn already ended, with background work still pending, makes upstream restart the whole omp process (`clearSettledBackgroundWork` in `packages/provider-acp/src/server/adapter.ts`). The extension's per-subagent cancel above only runs while a turn is active. Check this path when upstream changes Stop again.
 - `bash` services started with a name (`name`/`ready`) are not jobs, so they never hold the thread.
 - Only direct children of the main session get cards. Deeper subagents show up as tool rows in their parent's thread.
 - Linux only: the extension talks to T3 over a Unix socket.
@@ -96,14 +99,6 @@ Behavior worth knowing:
 - Mobile has no file comments, so it has no Markdown citations either.
 
 Shared changes outside the new files: the chat citation comment editor takes its comment and dictation owner instead of a whole assistant citation, `addReviewComment` takes `focusComposer: false` so the comment box keeps focus, and the composer chip for a review comment whose `sectionId` starts with `markdown-quote:` gets the pencil.
-
-### Agent replies stay in view
-
-Upstream shows only a turn's last message once the turn ends and folds every earlier one under "Worked for". Codex marks its progress notes, so that works for Codex. omp, other ACP agents and mostly Claude don't mark anything, so a report written before a short closing note ("I stopped the `adb` server…") disappeared the moment the turn finished.
-
-The fork folds work, not messages. Every message the agent wrote stays on screen, and each stretch of tool calls between two messages folds under its own row: the first row keeps the whole turn's time ("Worked for 23m"), later rows show their own stretch ("Continued for 2m"). Codex messages marked `commentary` still fold. The "final answer only" tool view shows these messages too. Web (`MessagesTimeline.logic.ts`) and mobile (`threadActivity.ts`) carry the same rule.
-
-Upstream removed the old "keep the first message too" rule in [#8828](https://github.com/pingdotgg/t3code/pull/8828), so this is a deliberate difference; short progress notes such as "Now wire the layer." now show as one-line messages.
 
 ### Pages published through an unrecognized call
 

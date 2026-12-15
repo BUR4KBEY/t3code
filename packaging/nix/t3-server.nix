@@ -12,23 +12,38 @@
   makeWrapper,
   python3,
 }:
+let
+  # shortcut: upstream's lockfile needs pnpm >= 12.26 and nixpkgs ships 12.9.0;
+  # drop this override once nixpkgs' pnpm_12 reaches 12.26.
+  pnpm = pnpm_12.override {
+    version = "12.26.0";
+    srcHash = "sha256-2tfLwn9otsByuIEozksOVV9f7jcPhIkVveMd6CfkQdc=";
+    cargoHash = "sha256-VIwECY9es+86zTHN6nI+E8AakBn+1aB1+U0jbcV2H88=";
+    cargoPatches = [ ];
+  };
+in
 stdenv.mkDerivation (finalAttrs: {
   pname = "t3-server";
   version = (lib.importJSON "${src}/apps/server/package.json").version;
   inherit src;
 
   # `t3...` is the server package plus the workspace packages it depends on.
-  pnpmWorkspaces = ["t3..."];
+  pnpmWorkspaces = [ "t3..." ];
   pnpmDeps = fetchPnpmDeps {
-    inherit (finalAttrs) pname version src pnpmWorkspaces;
-    pnpm = pnpm_12;
+    inherit (finalAttrs)
+      pname
+      version
+      src
+      pnpmWorkspaces
+      ;
+    inherit pnpm;
     fetcherVersion = 4;
-    hash = "sha256-ppZjDIMBiDtLIUZyVd6WCNJP4yk6nSp5+m943Nlv1AI=";
+    hash = "sha256-y4wTQNq6PPm+35Z03buksCHECZUKusgyZ4uSWvDf0V8=";
   };
 
   nativeBuildInputs = [
     nodejs_24
-    pnpm_12
+    pnpm
     pnpmConfigHook
     makeWrapper
     python3
