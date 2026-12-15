@@ -112,6 +112,21 @@ Behavior worth knowing:
 
 The change is `takeHtmlRenders` in [`McpProviderSessions.ts`](./packages/provider-core/src/server/McpProviderSessions.ts) and the turn-end step in `finalizeTurn` in [`adapter.ts`](./packages/provider-acp/src/server/adapter.ts).
 
+## Fork CI and releases
+
+Pull requests and pushes to `main` build an x64 Linux AppImage and an arm64 Android APK on separate Ubuntu 24.04 runners. Download CI builds from the workflow run. The Android CI artifact uses the build's test signature; uninstall it before installing a release APK.
+
+To publish both as an unofficial GitHub prerelease, push a tag such as `v0.1.16-burak.1` from your fork's `main`. The release waits for both builds and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code`, uses no upstream Expo update feed, and is signed with your own key. Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
+
+```sh
+keytool -genkeypair -storetype PKCS12 -keystore fork-release.p12 -alias fork-release \
+  -keyalg RSA -keysize 3072 -validity 10000
+base64 -w0 fork-release.p12 | gh secret set FORK_ANDROID_KEYSTORE_BASE64 -R BUR4KBEY/t3code
+gh secret set FORK_ANDROID_KEYSTORE_PASSWORD -R BUR4KBEY/t3code
+```
+
+Keep the keystore and password backed up privately; future APKs need the same key to upgrade existing installations. Releases are manual downloads, not Google Play, Expo OTA, or desktop auto-updates.
+
 ## Installing on Arch Linux
 
 `packaging/fork/PKGBUILD` builds a package named `t3code-nightly-patched`. It replaces `t3code-nightly-bin`.
