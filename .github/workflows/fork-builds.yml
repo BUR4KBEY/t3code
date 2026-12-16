@@ -117,7 +117,7 @@ jobs:
           keystore=$(mktemp)
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$APK_KEYSTORE" | base64 --decode > "$keystore"
-          sdkmanager "build-tools;37.0.0"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" >/dev/null
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/zipalign" -P 16 -f 4 t3code-fork-ci-arm64.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias fork-release \

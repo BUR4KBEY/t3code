@@ -3,17 +3,15 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = {
-    self,
-    nixpkgs,
-  }: let
-    forAllSystems = nixpkgs.lib.genAttrs ["x86_64-linux" "aarch64-linux"];
-  in {
-    packages = forAllSystems (system: rec {
-      t3-server = nixpkgs.legacyPackages.${system}.callPackage ./packaging/nix/t3-server.nix {
-        src = self;
+  outputs =
+    { nixpkgs, ... }:
+    let
+      system = "x86_64-linux";
+    in
+    {
+      packages.${system} = rec {
+        t3-server = nixpkgs.legacyPackages.${system}.callPackage ./packaging/nix/t3-server.nix { };
+        default = t3-server;
       };
-      default = t3-server;
-    });
-  };
+    };
 }
