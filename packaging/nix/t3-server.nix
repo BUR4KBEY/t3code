@@ -1,75 +1,40 @@
-# The T3 Code server (`t3`) from this checkout, for NixOS hosts. It has no
-# web UI or desktop app; clients connect over the network. After a change to
-# pnpm-lock.yaml, run ./update-hash.sh to refresh the pnpmDeps hash.
+# The T3 Code server (`t3`) from the fork's published release, for NixOS hosts.
+# It unpacks the release AppImage's app.asar and runs the server on the bundled
+# Electron in Node mode, so nothing is rebuilt here. It has no web UI or
+# desktop app; clients connect over the network. Run ./update-release.sh <tag>
+# to point it at a newer release.
 {
   lib,
-  stdenv,
-  src,
-  nodejs_24,
-  pnpm_12,
-  fetchPnpmDeps,
-  pnpmConfigHook,
-  makeWrapper,
-  python3,
+  fetchurl,
+  appimageTools,
+  writeShellScript,
 }:
 let
-  # shortcut: upstream's lockfile needs pnpm >= 12.26 and nixpkgs ships 12.9.0;
-  # drop this override once nixpkgs' pnpm_12 reaches 12.26.
-  pnpm = pnpm_12.override {
-    version = "12.26.0";
-    srcHash = "sha256-2tfLwn9otsByuIEozksOVV9f7jcPhIkVveMd6CfkQdc=";
-    cargoHash = "sha256-VIwECY9es+86zTHN6nI+E8AakBn+1aB1+U0jbcV2H88=";
-    cargoPatches = [ ];
+  tag = "v0.1.16-burak.1";
+  asset = "T3-Code-Nightly-x86_64.AppImage";
+  hash = "";
+
+  pname = "t3";
+  version = lib.removePrefix "v" tag;
+  src = fetchurl {
+    url = "https://github.com/BUR4KBEY/t3code/releases/download/${tag}/${asset}";
+    inherit hash;
   };
+  extracted = appimageTools.extract { inherit pname version src; };
 in
-stdenv.mkDerivation (finalAttrs: {
-  pname = "t3-server";
-  version = (lib.importJSON "${src}/apps/server/package.json").version;
-  inherit src;
-
-  # `t3...` is the server package plus the workspace packages it depends on.
-  pnpmWorkspaces = [ "t3..." ];
-  pnpmDeps = fetchPnpmDeps {
-    inherit (finalAttrs)
-      pname
-      version
-      src
-      pnpmWorkspaces
-      ;
-    inherit pnpm;
-    fetcherVersion = 4;
-    hash = "sha256-y4wTQNq6PPm+35Z03buksCHECZUKusgyZ4uSWvDf0V8=";
-  };
-
-  nativeBuildInputs = [
-    nodejs_24
-    pnpm
-    pnpmConfigHook
-    makeWrapper
-    python3
-  ];
-
-  env.CI = "1";
-
-  buildPhase = ''
-    runHook preBuild
-    pnpm --filter t3 run build:bundle
-    runHook postBuild
+appimageTools.wrapAppImage {
+  inherit pname version;
+  src = extracted;
+  # The AppImage's native modules are built for Electron, so Node alone can't load them.
+  runScript = writeShellScript "t3" ''
+    export ELECTRON_RUN_AS_NODE=1
+    exec ${extracted}/t3code ${extracted}/resources/app.asar/apps/server/dist/bin.mjs "$@"
   '';
-
-  installPhase = ''
-    runHook preInstall
-    pnpm --filter t3 deploy --prod --offline "$out/lib/t3"
-    makeWrapper ${lib.getExe nodejs_24} "$out/bin/t3" \
-      --add-flags "$out/lib/t3/dist/bin.mjs"
-    runHook postInstall
-  '';
-
   meta = {
-    description = "T3 Code server, built from the BUR4KBEY fork";
+    description = "T3 Code server, from the BUR4KBEY fork release";
     homepage = "https://github.com/BUR4KBEY/t3code";
     license = lib.licenses.mit;
     mainProgram = "t3";
-    platforms = lib.platforms.linux;
+    platforms = [ "x86_64-linux" ];
   };
-})
+}
