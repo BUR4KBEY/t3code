@@ -11,8 +11,8 @@
 }:
 let
   tag = "v0.1.16-burak.1";
-  asset = "T3-Code-Nightly-x86_64.AppImage";
-  hash = "";
+  asset = "T3-Code-x86_64.AppImage";
+  hash = "sha256-k5Xk5i808gkfZB7V267c1Juxmgjn3aAGRWnWJS0Zxcw=";
 
   pname = "t3";
   version = lib.removePrefix "v" tag;
