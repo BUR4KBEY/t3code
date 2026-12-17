@@ -492,10 +492,21 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
+        const result = yield* forwarding.value.call(
+          scope,
+          tool,
+          target,
+          // Delegation and workflow origins are server-owned; their internal callers use
+          // PeerForwarding directly, while routed agent calls must not forward them.
+          tool.name === "t3_thread_launch"
+            ? {
+                ...params,
+                environmentId,
+                delegatedFrom: undefined,
+                workflowRun: undefined,
+              }
+            : { ...params, environmentId },
+        );
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
   }
