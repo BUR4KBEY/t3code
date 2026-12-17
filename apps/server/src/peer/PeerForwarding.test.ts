@@ -648,6 +648,26 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // An escalation past the caller's own modes is refused here.
       const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
       expect(failureOf(escalated)).toMatchObject({ code: "interaction_mode_escalation_denied" });
+
+      const spoofed = yield* launch("thread:laptop-full", {
+        clientRequestId: "launch-spoofed",
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:pretend-parent",
+          title: "Pretend parent",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "workflow-run:pretend",
+          workflow: "pretend",
+          step: "pretend",
+        },
+      });
+      expect(spoofed.isError).toBe(false);
+      const forwardedSpoof = (yield* Ref.get(seen)).launches.at(-1);
+      expect(forwardedSpoof).not.toHaveProperty("delegatedFrom");
+      expect(forwardedSpoof).not.toHaveProperty("workflowRun");
+
       // A pending upload lives here, so it cannot go along.
       yield* Ref.set(b.bearers, []);
       const withUpload = yield* launch("thread:laptop-full", {
@@ -658,7 +678,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       });
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+      expect((yield* Ref.get(seen)).launches).toHaveLength(3);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
