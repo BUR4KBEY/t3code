@@ -160,6 +160,7 @@ Read the matching doc before changing code in that area; code review enforces th
 
 This checkout is the fork `BUR4KBEY/t3code` (`origin`); `upstream` is `pingdotgg/t3code`.
 
+- **Mobile support is Android only.** Use Android for mobile verification. iOS-specific work and testing are out of scope for this fork.
 - **Never open, comment on, or push to anything on `pingdotgg/t3code`.** Fork PRs target `BUR4KBEY/t3code` `main`. T3's `pull_request_create` tool picks the upstream repository for this fork, so do not use it here: open PRs with `gh pr create -R BUR4KBEY/t3code --base main`, then link the PR. Pass `-R BUR4KBEY/t3code` (or `repository`) to every other PR and issue command too.
 - Most PR workflows do not run on the fork. The owner merges ready PRs and tests on his own machines.
 - Fork-only database tables must not take a numbered migration id; upstream reuses those ids. Create them where the owning service starts, with `CREATE TABLE IF NOT EXISTS`.

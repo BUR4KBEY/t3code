@@ -1,6 +1,8 @@
 # T3 Code (BUR4KBEY fork)
 
-A personal fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code), the desktop and web control surface for coding agents. For what T3 Code is, how to use it, and the official downloads, read the [upstream README](https://github.com/pingdotgg/t3code#readme). This file only covers how the fork differs.
+A personal fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) for controlling coding agents on desktop, web, and Android. This fork does not support iOS.
+
+For what T3 Code is, how to use it, and the official downloads, read the [upstream README](https://github.com/pingdotgg/t3code#readme). This file only covers how the fork differs.
 
 The fork follows upstream nightly releases. `main` is the newest upstream nightly tag with this fork's commits on top, and it is rebased (and force-pushed) every time it moves to a newer nightly.
 
