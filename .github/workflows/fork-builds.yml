@@ -65,6 +65,9 @@ jobs:
       - name: Exclude expo-observe from autolinking
         working-directory: apps/mobile
         run: npm pkg set 'expo.autolinking.android.exclude[]=expo-observe'
+      - name: Set APK versionName from tag
+        if: github.ref_type == 'tag'
+        run: echo "T3CODE_MOBILE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: Build standalone APK
         working-directory: apps/mobile
         run: |
@@ -76,6 +79,10 @@ jobs:
         run: |
           apk=(app-release*.apk)
           test "${#apk[@]}" -eq 1
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            aapt2=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+            "$aapt2" dump badging "${apk[0]}" | grep -F "versionName='${GITHUB_REF_NAME#v}'"
+          fi
           unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/apk-entries"
           grep -Fx assets/index.android.bundle "$RUNNER_TEMP/apk-entries"
           grep -Fx lib/arm64-v8a/libt3terminal.so "$RUNNER_TEMP/apk-entries"
