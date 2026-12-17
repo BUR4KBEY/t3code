@@ -127,6 +127,10 @@ gh secret set FORK_ANDROID_KEYSTORE_PASSWORD -R BUR4KBEY/t3code
 
 Keep the keystore and password backed up privately; future APKs need the same key to upgrade existing installations. Releases are manual downloads, not Google Play, Expo OTA, or desktop auto-updates.
 
+## Running the server on NixOS
+
+On x86_64 Linux, run `nix run .#t3-server -- --help` from this checkout to see the server options. `nix run .#default` runs the same `t3` CLI. Both use the fork's pinned AppImage release without opening the desktop app or requiring a display.
+
 ## Installing on Arch Linux
 
 `packaging/fork/PKGBUILD` builds a package named `t3code-nightly-patched`. It replaces `t3code-nightly-bin`.
