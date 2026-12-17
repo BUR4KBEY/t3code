@@ -7,7 +7,7 @@
   lib,
   fetchurl,
   appimageTools,
-  writeShellScript,
+  buildFHSEnv,
 }:
 let
   tag = "v0.1.16-burak.1";
@@ -22,18 +22,17 @@ let
   };
   extracted = appimageTools.extract { inherit pname version src; };
 in
-appimageTools.wrapAppImage {
+# wrapAppImage forces the desktop AppRun. Keep its libraries, but launch the CLI instead.
+buildFHSEnv {
   inherit pname version;
-  src = extracted;
+  inherit (appimageTools.defaultFhsEnvArgs) targetPkgs multiPkgs;
   # The AppImage's native modules are built for Electron, so Node alone can't load them.
-  runScript = writeShellScript "t3" ''
-    export ELECTRON_RUN_AS_NODE=1
-    exec ${extracted}/t3code ${extracted}/resources/app.asar/apps/server/dist/bin.mjs "$@"
-  '';
+  runScript = "env ELECTRON_RUN_AS_NODE=1 ${extracted}/t3code ${extracted}/resources/app.asar/apps/server/dist/bin.mjs";
   meta = {
     description = "T3 Code server, from the BUR4KBEY fork release";
     homepage = "https://github.com/BUR4KBEY/t3code";
     license = lib.licenses.mit;
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
     mainProgram = "t3";
     platforms = [ "x86_64-linux" ];
   };
