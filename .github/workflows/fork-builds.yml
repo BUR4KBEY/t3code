@@ -61,6 +61,10 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/mobile...
+      # expo-observe's native OnCreate throws without an EAS project ID, which fork builds lack (#28).
+      - name: Exclude expo-observe from autolinking
+        working-directory: apps/mobile
+        run: npm pkg set 'expo.autolinking.android.exclude[]=expo-observe'
       - name: Build standalone APK
         working-directory: apps/mobile
         run: |
@@ -75,6 +79,12 @@ jobs:
           unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/apk-entries"
           grep -Fx assets/index.android.bundle "$RUNNER_TEMP/apk-entries"
           grep -Fx lib/arm64-v8a/libt3terminal.so "$RUNNER_TEMP/apk-entries"
+          # R8 renames module classes, so match string constants. The first proves the dex scan works.
+          unzip -p "${apk[0]}" 'classes*.dex' | grep -aF 'AppContext was initialized' >/dev/null
+          if unzip -p "${apk[0]}" 'classes*.dex' | grep -aF 'Project ID is required to send observability metrics' >/dev/null; then
+            echo '::error::expo-observe is still linked; its native module crashes fork builds at launch (#28).'
+            exit 1
+          fi
           cp "${apk[0]}" "$RUNNER_TEMP/t3code-fork-ci-arm64.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
