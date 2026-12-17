@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -16,6 +17,59 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import * as DateTime from "effect/DateTime";
+
+export type PromptCacheWindow = {
+  readonly expiresAt: number;
+  readonly source: "provider" | "ttl" | "openai";
+};
+
+export function resolvePromptCacheWindow(
+  projection: ThreadStructure | null,
+  liveUsage: OrchestrationV2ProviderTurnTokenUsage | null,
+): PromptCacheWindow | null {
+  if (!projection) return null;
+  const activeId = projection.thread.activeProviderThreadId;
+  const provider = projection.providerThreads.find((entry) => entry.id === activeId);
+  if (!provider) return null;
+  // A fork can inherit its parent's token count before this session makes a request.
+  if (
+    liveUsage &&
+    !projection.providerTurns.some(
+      (turn) => turn.providerThreadId === activeId && turn.tokenUsage === liveUsage,
+    )
+  )
+    return null;
+  if (liveUsage?.promptCacheExpiresAt || liveUsage?.promptCacheTtlMs) {
+    const expiresAt = Date.parse(liveUsage.promptCacheExpiresAt ?? "");
+    if (Number.isFinite(expiresAt)) return { expiresAt, source: "provider" };
+    const updatedAt = Date.parse(liveUsage.updatedAt);
+    if (liveUsage.promptCacheTtlMs && Number.isFinite(updatedAt)) {
+      return { expiresAt: updatedAt + liveUsage.promptCacheTtlMs, source: "ttl" };
+    }
+  }
+  if ((liveUsage?.inputTokens ?? provider.contextUsage?.usedTokens ?? 0) < 1024) return null;
+
+  // ACP has no cache clock. Use the start of model output, never the thread's metadata timestamp.
+  const output = projection.visibleTurnItems.findLast(
+    ({ item, visibility }) =>
+      visibility === "local" &&
+      item.providerThreadId === activeId &&
+      item.parentItemId === null &&
+      (item.type === "reasoning" ||
+        (item.type === "assistant_message" && item.delivery !== "async") ||
+        (item.type === "compaction" && item.status === "completed")),
+  )?.item;
+  if (!output?.startedAt || output.type === "compaction") return null;
+  const run = projection.runs.findLast((entry) => entry.id === output.runId);
+  if (!run || run.status === "rolled_back") return null;
+  const turn = projection.providerTurns.findLast((entry) => entry.id === output.providerTurnId);
+  const model = turn?.model ?? run.modelSelection.model;
+  // https://developers.openai.com/api/docs/guides/prompt-caching/#cache-lifetime
+  if (!/^(?:openai\/)?gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-|$)/i.test(model)) return null;
+  return { expiresAt: DateTime.toEpochMillis(output.startedAt) + 30 * 60_000, source: "openai" };
+}
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }

@@ -16,6 +16,13 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
+## Check the current session
+
+On web and desktop, turn on either row in **Settings → Appearance → Thread details**. Drag a row by its left edge to move it. Rows stay hidden when there’s no data.
+
+- **Session cost** shows the amount and currency the provider reports for this session. It may differ from subscription credits.
+- **Cache window** counts down using provider timing when available. `~` means estimated. For example, with omp and GPT-6.3 Astra it counts 30 minutes from the latest model output, based on the OpenAI API default. Subscriptions can differ. A matching prompt may still miss, and **Possibly expired** doesn’t mean the cache is gone.
+
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.

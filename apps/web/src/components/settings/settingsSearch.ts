@@ -418,6 +418,8 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
       ),
+      msg("Session cost"),
+      msg("Cache window"),
     ],
   },
   {
