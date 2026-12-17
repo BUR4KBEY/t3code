@@ -124,6 +124,7 @@ To publish both as an unofficial GitHub prerelease, push a tag from your fork's 
 - The APK `versionName` is the tag without the leading `v`. CI checks the built APK and stops the release on a mismatch.
 - Android requires an increasing `versionCode` for upgrades. It comes from `GITHUB_RUN_NUMBER`, which counts runs per workflow file. Renaming or recreating `fork-builds.yml` can restart the count at `1`. Before releasing from a reset counter, add a fixed offset above the last shipped `versionCode` to the run number in `apps/mobile/app.config.ts`, or Android will reject the update.
 - Always sign with the same `fork-release` keystore (`FORK_ANDROID_KEYSTORE_BASE64`). A different key forces users to uninstall before reinstalling, which wipes app data.
+- After the release is published, run `./packaging/nix/update-release.sh <tag>` and commit the updated `packaging/nix/t3-server.nix` to `main` as `chore(nix): point t3-server at <tag>`. The hash comes from the published AppImage, so this can't be part of the tagged commit.
 
 Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
 
