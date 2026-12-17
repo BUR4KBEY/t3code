@@ -118,7 +118,14 @@ Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage and arm
 
 The Android fork runs without an Expo project ID, so automatic crash reporting is unavailable. You can still copy error details from a failed screen for a bug report.
 
-To publish both as an unofficial GitHub prerelease, push a tag such as `v0.1.16-burak.1` from your fork's `main`. The release waits for both builds and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code`, uses no upstream Expo update feed, and is signed with your own key. Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
+To publish both as an unofficial GitHub prerelease, push a tag from your fork's `main`. The release waits for both builds and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code` and uses no upstream Expo update feed.
+
+- Use `v<upstream version>-burak.<n>`. Increment `n` by one for each release and reset it to `1` when the upstream version changes (for example, `v0.1.16-burak.3` → `v0.1.17-burak.1`). Never reuse a tag or move it to another commit.
+- The APK `versionName` is the tag without the leading `v`. CI checks the built APK and stops the release on a mismatch.
+- Android requires an increasing `versionCode` for upgrades. It comes from `GITHUB_RUN_NUMBER`, which counts runs per workflow file. Renaming or recreating `fork-builds.yml` can restart the count at `1`. Before releasing from a reset counter, add a fixed offset above the last shipped `versionCode` to the run number in `apps/mobile/app.config.ts`, or Android will reject the update.
+- Always sign with the same `fork-release` keystore (`FORK_ANDROID_KEYSTORE_BASE64`). A different key forces users to uninstall before reinstalling, which wipes app data.
+
+Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
 
 ```sh
 keytool -genkeypair -storetype PKCS12 -keystore fork-release.p12 -alias fork-release \
@@ -127,7 +134,7 @@ base64 -w0 fork-release.p12 | gh secret set FORK_ANDROID_KEYSTORE_BASE64 -R BUR4
 gh secret set FORK_ANDROID_KEYSTORE_PASSWORD -R BUR4KBEY/t3code
 ```
 
-Keep the keystore and password backed up privately; future APKs need the same key to upgrade existing installations. Releases are manual downloads, not Google Play, Expo OTA, or desktop auto-updates.
+Keep the keystore and password backed up privately. Releases are manual downloads, not Google Play, Expo OTA, or desktop auto-updates.
 
 ## Running the server on NixOS
 
