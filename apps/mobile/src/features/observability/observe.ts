@@ -1,11 +1,19 @@
 import Constants from "expo-constants";
-import { Observe } from "expo-observe";
+import type * as ExpoObserve from "expo-observe";
 
-// Importing expo-observe installs its global JS error handler; reports leave only through the relay.
-const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
-const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
+const extra = Constants.expoConfig?.extra;
+const relayUrl: unknown = extra?.relay?.url;
+const appVariant: unknown = extra?.appVariant;
+const projectId: unknown = extra?.eas?.projectId;
 
-export const crashReportingAvailable = typeof relayUrl === "string" && relayUrl.trim() !== "";
+// Observe installs its global error handler on import and throws on Android without a project ID.
+const Observe =
+  typeof projectId === "string" && projectId.trim() !== ""
+    ? (require("expo-observe") as typeof ExpoObserve).Observe
+    : undefined;
+
+export const crashReportingAvailable =
+  Observe !== undefined && typeof relayUrl === "string" && relayUrl.trim() !== "";
 
 interface PromiseRejectionTracker {
   readonly enablePromiseRejectionTracker?: (options: {
@@ -15,7 +23,7 @@ interface PromiseRejectionTracker {
 }
 
 // React Native tracks unhandled rejections only in development, for LogBox; Observe has no hook.
-if (!__DEV__) {
+if (Observe && !__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
@@ -28,6 +36,7 @@ let latestConfiguration = 0;
 // While sending is off, a dispatch pass drops what it finds, so one runs before turning it back on.
 // Best effort: Observe skips the pass while it is backing off from a failed send.
 export async function setCrashReportsEnabled(enabled: boolean) {
+  if (!Observe) return;
   const configuration = ++latestConfiguration;
   const dispatchingEnabled = crashReportingAvailable && enabled;
   if (dispatchingEnabled) {
@@ -40,9 +49,13 @@ export async function setCrashReportsEnabled(enabled: boolean) {
   });
 }
 
-if (!crashReportingAvailable) {
+export function reportCrashError(error: unknown) {
+  Observe?.reportError(error);
+}
+
+if (Observe && !crashReportingAvailable) {
   void setCrashReportsEnabled(false);
-} else {
+} else if (crashReportingAvailable) {
   // Observe keeps its last configuration across launches; configuring it off while the setting
   // loads would drop the last session's native crash. Imported lazily so the persistence graph
   // never runs ahead of the imports `index.ts` orders first.

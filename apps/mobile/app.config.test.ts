@@ -6,16 +6,24 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_FORK_ANDROID: process.env.T3CODE_FORK_ANDROID,
+    T3CODE_RELAY_URL: "https://relay.example.com",
+  }),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.doUnmock("expo-constants");
+  vi.doUnmock("expo-observe");
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(variant: string | undefined, forkAndroid = false) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+  vi.stubEnv("T3CODE_FORK_ANDROID", forkAndroid ? "1" : undefined);
   return (await import("./app.config.ts")).default;
 }
 
@@ -42,4 +50,18 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("starts the Android fork without Expo Observe even when a relay is configured", async () => {
+  const expoConfig = await loadConfig("preview", true);
+  expect(expoConfig.extra?.eas?.projectId).toBeUndefined();
+
+  // The native module fails at import time, before the app can register its root.
+  vi.stubGlobal("__DEV__", false);
+  vi.doMock("expo-constants", () => ({ default: { expoConfig } }));
+  vi.doMock("expo-observe", () => {
+    throw new Error("Project ID is required to send observability metrics.");
+  });
+  const { crashReportingAvailable } = await import("./src/features/observability/observe");
+  expect(crashReportingAvailable).toBe(false);
 });
