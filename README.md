@@ -114,7 +114,7 @@ The change is `takeHtmlRenders` in [`McpProviderSessions.ts`](./packages/provide
 
 ## Fork CI and releases
 
-Pushes to `main` build an x64 Linux AppImage and an arm64 Android APK on separate Ubuntu 24.04 runners. Download CI builds from the workflow run. The Android CI artifact uses the build's test signature; uninstall it before installing a release APK.
+Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage and arm64 Android APK. The APK in the workflow artifacts uses a test signature. If you installed it, uninstall it before installing the signed release APK.
 
 To publish both as an unofficial GitHub prerelease, push a tag such as `v0.1.16-burak.1` from your fork's `main`. The release waits for both builds and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code`, uses no upstream Expo update feed, and is signed with your own key. Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
 
