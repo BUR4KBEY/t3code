@@ -96,8 +96,16 @@ describe("live provider-turn usage (#8144)", () => {
       autoCompactThreshold: 150_000,
       updatedAt: "2026-08-27T00:00:00.000Z",
     });
-    const snapshot = deriveLatestContextWindowSnapshot([], usage);
-    expect(snapshot).not.toBeNull();
+    const cost = { amount: 0.000012, currency: "EUR" };
+    const provider = {
+      id: ProviderThreadId.make("provider-thread"),
+      contextUsage: { usedTokens: 10_000, cost },
+      updatedAt: DateTime.makeUnsafe(usage.updatedAt),
+    };
+    const snapshot = deriveLatestContextWindowSnapshot([], usage, provider);
+    expect(snapshot?.cost).toEqual(cost);
+    expect(deriveLatestContextWindowSnapshot([], null, provider)?.cost).toEqual(cost);
+    expect(deriveLatestContextWindowSnapshot([], usage)?.cost).toBeNull();
     expect(snapshot?.usedTokens).toBe(42_000);
     expect(snapshot?.maxTokens).toBe(200_000);
     expect(snapshot?.remainingTokens).toBe(158_000);

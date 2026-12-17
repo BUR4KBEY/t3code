@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
@@ -8,7 +9,12 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import {
+  poolSources,
+  resolvePromptCacheWindow,
+  resolveThreadDetailsLimits,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -110,6 +116,50 @@ function shown(
     })),
   };
 }
+
+it("anchors the Astra estimate to this session's model output, not later tool or thread updates", () => {
+  const base = makeThreadProjectionFixture();
+  const { visibleTurnItems, historyRunId, time } = makeStreamingTimelineFixture();
+  const id = ProviderThreadId.make("active");
+  const projection: typeof base = {
+    ...base,
+    thread: { ...base.thread, activeProviderThreadId: id },
+    providerThreads: [
+      { id, contextUsage: { usedTokens: 12_000 } } as (typeof base.providerThreads)[number],
+    ],
+    runs: [
+      {
+        id: historyRunId,
+        modelSelection: { instanceId, model: "openai/gpt-6.3-astra" },
+      } as (typeof base.runs)[number],
+    ],
+    visibleTurnItems: visibleTurnItems.slice(0, -1).map((row) => ({
+      ...row,
+      item: { ...row.item, providerThreadId: id },
+    })),
+  };
+  expect(resolvePromptCacheWindow(projection, null)).toEqual({
+    expiresAt: Date.parse(time(3)) + 30 * 60_000,
+    source: "openai",
+  });
+  expect(resolvePromptCacheWindow({ ...projection, providerThreads: [] }, null)).toBeNull();
+  const usage = {
+    usedTokens: 12_000,
+    updatedAt: time(4),
+    promptCacheTtlMs: 60_000,
+    promptCacheExpiresAt: time(60),
+  };
+  const reported = {
+    ...projection,
+    providerTurns: [
+      { providerThreadId: id, tokenUsage: usage } as (typeof base.providerTurns)[number],
+    ],
+  };
+  expect(resolvePromptCacheWindow(reported, usage)).toEqual({
+    expiresAt: Date.parse(time(60)),
+    source: "provider",
+  });
+});
 
 describe("resolveThreadDetailsLimits", () => {
   it("pools only the accounts the hub routes the model to, even of another driver", () => {

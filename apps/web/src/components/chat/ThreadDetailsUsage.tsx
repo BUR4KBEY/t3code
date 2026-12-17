@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -16,12 +17,17 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration as formatCountdown } from "@t3tools/shared/orchestrationTimingCopy";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowSecond } from "../../hooks/useNowSecond";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -38,6 +44,7 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  type PromptCacheWindow,
 } from "./ThreadDetailsUsage.logic";
 
 const PACE_LABEL: Record<LimitPace, string> = {
@@ -52,6 +59,9 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly sessionCost: ContextWindowSnapshot["cost"];
+  readonly projection: ThreadStructure | null;
+  readonly liveUsage: OrchestrationV2ProviderTurnTokenUsage | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -69,7 +79,7 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+}: ThreadDetailsUsageInput & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -240,6 +250,110 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
         />
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+function SessionRow({
+  label,
+  value,
+  tooltip,
+  tone = null,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly tooltip: string;
+  readonly tone?: UsageTone;
+}) {
+  const id = useId();
+  return (
+    <ThreadDetailsSection
+      headingId={id}
+      title={label}
+      showHeading={false}
+      data-thread-details-compact-rows
+    >
+      <div className="grid grid-cols-[minmax(0,auto)_1fr_auto] gap-x-1 text-xs">
+        <UsageRow
+          label={label}
+          value={value}
+          fill={null}
+          tone={tone}
+          description={[tooltip]}
+          tooltip={tooltip}
+        />
+      </div>
+    </ThreadDetailsSection>
+  );
+}
+
+export function ThreadDetailsCost({
+  cost,
+}: {
+  readonly cost: NonNullable<ContextWindowSnapshot["cost"]>;
+}) {
+  const gt = useGT();
+  const amount = cost.amount.toLocaleString(useFormattingLocale(), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 12,
+    ...(cost.amount !== 0 && Math.abs(cost.amount) < 1e-12 ? { notation: "scientific" } : {}),
+  });
+  return (
+    <SessionRow
+      label={gt`Session cost`}
+      value={`${cost.currency} ${amount}`}
+      tooltip={gt`Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.`}
+    />
+  );
+}
+
+export function ThreadDetailsCache({
+  cache,
+  environmentId,
+}: {
+  readonly cache: PromptCacheWindow;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const deadline = cache.expiresAt - toServerClock(environmentId, 0);
+  const expired = useDeadlinePassed(deadline);
+  const tooltip =
+    cache.source === "provider"
+      ? gt`Based on the provider’s cache timing. Reuse is not guaranteed.`
+      : cache.source === "ttl"
+        ? gt`Estimated from the provider’s cache lifetime and last usage report. Reuse is not guaranteed.`
+        : gt`Estimated from the last model output using OpenAI’s default 30-minute API minimum. Subscription timing can differ. Neither expiry nor reuse is guaranteed.`;
+  return expired ? (
+    <SessionRow
+      label={gt`Cache window`}
+      value={gt`Possibly expired`}
+      tooltip={tooltip}
+      tone="error"
+    />
+  ) : (
+    <CacheCountdown deadline={deadline} estimated={cache.source !== "provider"} tooltip={tooltip} />
+  );
+}
+
+function CacheCountdown({
+  deadline,
+  estimated,
+  tooltip,
+}: {
+  readonly deadline: number;
+  readonly estimated: boolean;
+  readonly tooltip: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const remaining = deadline - useNowSecond();
+  const duration = formatCountdown(Math.ceil(remaining / 1000) * 1000, m);
+  return (
+    <SessionRow
+      label={gt`Cache window`}
+      value={estimated ? gt`~${{ duration }} remaining` : gt`${{ duration }} remaining`}
+      tone={remaining <= 60_000 ? "error" : remaining <= 5 * 60_000 ? "warning" : null}
+      tooltip={tooltip}
+    />
   );
 }
 

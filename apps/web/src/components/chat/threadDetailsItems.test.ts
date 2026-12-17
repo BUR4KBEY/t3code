@@ -31,6 +31,8 @@ describe("thread details items", () => {
     });
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
+    expect(visibility.sessionCost).toBe(false);
+    expect(visibility.cacheWindow).toBe(false);
     expect(visibility.servers).toBe(true);
     expect(visibility.gitActions).toBe(row.gitActions);
     expect(visibility.repositories).toBe(false);
@@ -61,6 +63,8 @@ describe("thread details items", () => {
       "tasks",
       "usage",
       "context",
+      "sessionCost",
+      "cacheWindow",
       "machineLoad",
       "environment",
       "openIn",
