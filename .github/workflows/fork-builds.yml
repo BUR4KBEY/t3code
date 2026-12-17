@@ -1,7 +1,6 @@
 name: Fork builds
 
 on:
-  pull_request:
   push:
     branches: [main]
     tags: ["v*-burak.*"]
