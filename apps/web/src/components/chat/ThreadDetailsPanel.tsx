@@ -26,9 +26,7 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
-  ThreadDetailsCache,
-  ThreadDetailsCost,
-  ThreadDetailsContext,
+  ThreadDetailsSession,
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
@@ -109,10 +107,9 @@ interface ThreadDetailsPanelProps extends Pick<
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
-  const cache = visible.cacheWindow
+  const cache = visible.session
     ? resolvePromptCacheWindow(props.usage.projection, props.usage.liveUsage)
     : null;
-  const sessionCost = visible.sessionCost ? props.usage.sessionCost : null;
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
@@ -338,14 +335,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           usage: visible.usage ? (
             <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
           ) : null,
-          context:
-            visible.context && props.usage.contextWindow ? (
-              <ThreadDetailsContext usage={props.usage.contextWindow} />
+          session:
+            visible.session && props.usage.projection ? (
+              <ThreadDetailsSession
+                usage={props.usage.contextWindow}
+                cost={props.usage.sessionCost}
+                cache={cache}
+                environmentId={props.environmentId}
+              />
             ) : null,
-          sessionCost: sessionCost ? <ThreadDetailsCost cost={sessionCost} /> : null,
-          cacheWindow: cache ? (
-            <ThreadDetailsCache cache={cache} environmentId={props.environmentId} />
-          ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,

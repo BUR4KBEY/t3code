@@ -22,7 +22,7 @@ import * as DateTime from "effect/DateTime";
 
 export type PromptCacheWindow = {
   readonly expiresAt: number;
-  readonly source: "provider" | "ttl" | "openai";
+  readonly source: "provider" | "ttl" | "openai" | "anthropic";
 };
 
 export function resolvePromptCacheWindow(
@@ -49,7 +49,13 @@ export function resolvePromptCacheWindow(
       return { expiresAt: updatedAt + liveUsage.promptCacheTtlMs, source: "ttl" };
     }
   }
+  const request = provider.contextUsage?.lastModelRequest;
+  if (request?.promptCacheTtlMs) {
+    return { expiresAt: request.startedAt + request.promptCacheTtlMs, source: "provider" };
+  }
   if ((liveUsage?.inputTokens ?? provider.contextUsage?.usedTokens ?? 0) < 1024) return null;
+  // A tool-only reply can have no visible reasoning or assistant text.
+  if (request) return estimateCacheWindow(request.model, request.startedAt);
 
   // ACP has no cache clock. Use the start of model output, never the thread's metadata timestamp.
   const output = projection.visibleTurnItems.findLast(
@@ -65,10 +71,19 @@ export function resolvePromptCacheWindow(
   const run = projection.runs.findLast((entry) => entry.id === output.runId);
   if (!run || run.status === "rolled_back") return null;
   const turn = projection.providerTurns.findLast((entry) => entry.id === output.providerTurnId);
-  const model = turn?.model ?? run.modelSelection.model;
+  return estimateCacheWindow(
+    turn?.model ?? run.modelSelection.model,
+    DateTime.toEpochMillis(output.startedAt),
+  );
+}
+
+function estimateCacheWindow(model: string, startedAt: number): PromptCacheWindow | null {
+  if (/^(?:anthropic\/)?claude-/i.test(model)) {
+    return { expiresAt: startedAt + 5 * 60_000, source: "anthropic" };
+  }
   // https://developers.openai.com/api/docs/guides/prompt-caching/#cache-lifetime
   if (!/^(?:openai\/)?gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-|$)/i.test(model)) return null;
-  return { expiresAt: DateTime.toEpochMillis(output.startedAt) + 30 * 60_000, source: "openai" };
+  return { expiresAt: startedAt + 30 * 60_000, source: "openai" };
 }
 
 export type ThreadDetailsLimits =

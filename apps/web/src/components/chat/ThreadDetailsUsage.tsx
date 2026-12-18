@@ -192,64 +192,55 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+function ContextRow({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
-  const tick =
-    maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
-      ? (threshold / maxTokens) * 100
-      : null;
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, formattingLocale);
   return (
-    <ThreadDetailsSection
-      headingId="thread-details-context-heading"
-      title={gt`Context window`}
-      showHeading={false}
-      data-thread-details-compact-rows
-    >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        <UsageRow
-          label={gt({ context: "context window row label" })`Context`}
-          fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
-          muted
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}`
-              : usedTokens
-          }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt`Context: ${{ used }}% used`
-                  : gt`Context: ${{ usedTokens }} tokens used`}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
-                </span>
-              ) : null}
-            </>
-          }
-        />
-      </div>
-    </ThreadDetailsSection>
+    <UsageRow
+      label={gt({ context: "context window row label" })`Context`}
+      fill={used}
+      tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
+      tick={
+        maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
+          ? (threshold / maxTokens) * 100
+          : null
+      }
+      muted
+      value={
+        maxTokens !== null
+          ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}`
+          : usedTokens
+      }
+      ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+      tooltip={
+        <>
+          <span className="text-foreground">
+            {used !== null
+              ? gt`Context: ${{ used }}% used`
+              : gt`Context: ${{ usedTokens }} tokens used`}
+          </span>
+          {maxTokens !== null ? (
+            <span className="text-muted-foreground">
+              {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
+            </span>
+          ) : null}
+          {threshold !== null && threshold > 0 ? (
+            <span className="text-muted-foreground">
+              {formatContextWindowCompactionMessage(threshold, m)}
+            </span>
+          ) : null}
+        </>
+      }
+    />
   );
 }
 
@@ -264,35 +255,22 @@ function SessionRow({
   readonly tooltip: string;
   readonly tone?: UsageTone;
 }) {
-  const id = useId();
   return (
-    <ThreadDetailsSection
-      headingId={id}
-      title={label}
-      showHeading={false}
-      data-thread-details-compact-rows
-    >
-      <div className="grid grid-cols-[minmax(0,auto)_1fr_auto] gap-x-1 text-xs">
-        <UsageRow
-          label={label}
-          value={value}
-          fill={null}
-          tone={tone}
-          description={[tooltip]}
-          tooltip={tooltip}
-        />
-      </div>
-    </ThreadDetailsSection>
+    <UsageRow
+      label={label}
+      value={value}
+      fill={null}
+      tone={tone}
+      description={[tooltip]}
+      tooltip={tooltip}
+    />
   );
 }
 
-export function ThreadDetailsCost({
-  cost,
-}: {
-  readonly cost: NonNullable<ContextWindowSnapshot["cost"]>;
-}) {
+function CostRow({ cost }: { readonly cost: ContextWindowSnapshot["cost"] }) {
   const gt = useGT();
-  const amount = cost.amount.toLocaleString(useFormattingLocale(), {
+  const locale = useFormattingLocale();
+  const amount = cost?.amount.toLocaleString(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 12,
     ...(cost.amount !== 0 && Math.abs(cost.amount) < 1e-12 ? { notation: "scientific" } : {}),
@@ -300,13 +278,13 @@ export function ThreadDetailsCost({
   return (
     <SessionRow
       label={gt`Session cost`}
-      value={`${cost.currency} ${amount}`}
+      value={cost ? `${cost.currency} ${amount}` : gt`Unavailable`}
       tooltip={gt`Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.`}
     />
   );
 }
 
-export function ThreadDetailsCache({
+function CacheRow({
   cache,
   environmentId,
 }: {
@@ -321,7 +299,9 @@ export function ThreadDetailsCache({
       ? gt`Based on the provider’s cache timing. Reuse is not guaranteed.`
       : cache.source === "ttl"
         ? gt`Estimated from the provider’s cache lifetime and last usage report. Reuse is not guaranteed.`
-        : gt`Estimated from the last model output using OpenAI’s default 30-minute API minimum. Subscription timing can differ. Neither expiry nor reuse is guaranteed.`;
+        : cache.source === "anthropic"
+          ? gt`Estimated from Anthropic’s default five-minute cache lifetime. Subscription timing can differ. Reuse is not guaranteed.`
+          : gt`Estimated from the last model output using OpenAI’s default 30-minute API minimum. Subscription timing can differ. Neither expiry nor reuse is guaranteed.`;
   return expired ? (
     <SessionRow
       label={gt`Cache window`}
@@ -354,6 +334,34 @@ function CacheCountdown({
       tone={remaining <= 60_000 ? "error" : remaining <= 5 * 60_000 ? "warning" : null}
       tooltip={tooltip}
     />
+  );
+}
+
+export function ThreadDetailsSession({
+  usage,
+  cost,
+  cache,
+  environmentId,
+}: {
+  readonly usage: ContextWindowSnapshot | null;
+  readonly cost: ContextWindowSnapshot["cost"];
+  readonly cache: PromptCacheWindow | null;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  return (
+    <ThreadDetailsSection
+      headingId="thread-details-session-heading"
+      title={gt`Session`}
+      showHeading={false}
+      data-thread-details-compact-rows
+    >
+      <div className="grid grid-cols-[minmax(0,auto)_1fr_auto] gap-x-2 text-xs">
+        {usage ? <ContextRow usage={usage} /> : null}
+        <CostRow cost={cost} />
+        {cache ? <CacheRow cache={cache} environmentId={environmentId} /> : null}
+      </div>
+    </ThreadDetailsSection>
   );
 }
 

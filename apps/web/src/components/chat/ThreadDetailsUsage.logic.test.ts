@@ -117,7 +117,7 @@ function shown(
   };
 }
 
-it("anchors the Astra estimate to this session's model output, not later tool or thread updates", () => {
+it("anchors cache estimates to this session's model output and prefers provider deadlines", () => {
   const base = makeThreadProjectionFixture();
   const { visibleTurnItems, historyRunId, time } = makeStreamingTimelineFixture();
   const id = ProviderThreadId.make("active");
@@ -143,6 +143,42 @@ it("anchors the Astra estimate to this session's model output, not later tool or
     source: "openai",
   });
   expect(resolvePromptCacheWindow({ ...projection, providerThreads: [] }, null)).toBeNull();
+  const claude = {
+    ...projection,
+    runs: [
+      {
+        ...projection.runs[0]!,
+        modelSelection: { instanceId, model: "anthropic/claude-opus-5-5" },
+      },
+    ],
+  };
+  expect(resolvePromptCacheWindow(claude, null)).toEqual({
+    expiresAt: Date.parse(time(3)) + 5 * 60_000,
+    source: "anthropic",
+  });
+  const toolOnly = (promptCacheTtlMs?: number) =>
+    resolvePromptCacheWindow(
+      {
+        ...claude,
+        visibleTurnItems: [],
+        providerThreads: [
+          {
+            ...claude.providerThreads[0]!,
+            contextUsage: {
+              usedTokens: 12_000,
+              lastModelRequest: {
+                model: "claude-haiku-5-5",
+                startedAt: Date.parse(time(0)),
+                promptCacheTtlMs,
+              },
+            },
+          },
+        ],
+      },
+      null,
+    );
+  expect(toolOnly()).toEqual({ expiresAt: Date.parse(time(300)), source: "anthropic" });
+  expect(toolOnly(3_600_000)).toEqual({ expiresAt: Date.parse(time(3600)), source: "provider" });
   const usage = {
     usedTokens: 12_000,
     updatedAt: time(4),
