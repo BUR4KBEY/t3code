@@ -44,6 +44,13 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
   durationMs: Schema.optional(NonNegativeInt),
   compactsAutomatically: Schema.optional(Schema.Boolean),
   autoCompactThreshold: Schema.optional(PositiveInt),
+  lastModelRequest: Schema.optional(
+    Schema.Struct({
+      model: TrimmedNonEmptyString,
+      startedAt: NonNegativeInt,
+      promptCacheTtlMs: Schema.optional(PositiveInt),
+    }),
+  ),
   cost: Schema.optional(
     Schema.Struct({
       amount: Schema.Number.check(Schema.isFinite()),
