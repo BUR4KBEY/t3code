@@ -18,10 +18,11 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Check the current session
 
-On web and desktop, turn on either row in **Settings → Appearance → Thread details**. Drag a row by its left edge to move it. Rows stay hidden when there’s no data.
+On web and desktop, turn on **Session** in **Settings → Appearance → Thread details**. Drag the group by its left edge to move it. If you previously enabled any of these rows, the group is already on. With omp’s bridge, usage updates after each model reply, without waiting for the whole turn to finish.
 
-- **Session cost** shows the amount and currency the provider reports for this session. It may differ from subscription credits.
-- **Cache window** counts down using provider timing when available. `~` means estimated. For example, with omp and GPT-6.3 Astra it counts 30 minutes from the latest model output, based on the OpenAI API default. Subscriptions can differ. A matching prompt may still miss, and **Possibly expired** doesn’t mean the cache is gone.
+- **Context** shows how much of the model’s context window is in use.
+- **Session cost** shows the last amount and currency reported for this session, or **Unavailable** if none was reported. It may differ from subscription credits.
+- **Cache window** uses provider timing when available, including Claude’s five-minute and one-hour cache writes. `~` marks an estimate. Without timing, the countdown starts from the latest model output and uses five minutes for Claude or 30 minutes for GPT-6.3 Astra. Subscriptions can differ. A matching prompt may still miss, and **Possibly expired** doesn’t mean the cache is gone.
 
 ## Custom model prices and filtering
 
