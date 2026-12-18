@@ -30,9 +30,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
-  { id: "context", label: msg("Context window"), defaultVisible: false },
-  { id: "sessionCost", label: msg("Session cost"), defaultVisible: false },
-  { id: "cacheWindow", label: msg("Cache window"), defaultVisible: false },
+  { id: "session", label: msg("Session"), defaultVisible: false },
   {
     id: "machineLoad",
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
@@ -49,9 +47,16 @@ type ThreadDetailsItemSettings = Pick<
   "threadDetailsItems" | "threadDetailsUsageEnabled"
 >;
 
-// People who turned on the retired Labs toggle keep Usage and Context until they change them here.
+// Keep the session visible if any of its former rows was enabled.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "usage") return settings.threadDetailsUsageEnabled;
+  if (item.id === "session") {
+    return (
+      (settings.threadDetailsItems.context ?? settings.threadDetailsUsageEnabled) ||
+      settings.threadDetailsItems.sessionCost === true ||
+      settings.threadDetailsItems.cacheWindow === true
+    );
+  }
   if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
   return item.defaultVisible;
 }
@@ -74,6 +79,17 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
+  if (item.id === "session") {
+    const {
+      context: _context,
+      sessionCost: _sessionCost,
+      cacheWindow: _cacheWindow,
+      ...withoutLegacySessionItems
+    } = rest;
+    return visible === settings.threadDetailsUsageEnabled
+      ? withoutLegacySessionItems
+      : { ...withoutLegacySessionItems, session: visible };
+  }
   const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
   return item.id === "gitActions" && rest.repositories === undefined
     ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
@@ -102,9 +118,7 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
   { id: "tasks", group: null, label: msg("Agent tasks") },
   { id: "usage", group: null, label: msg("Usage limits") },
-  { id: "context", group: null, label: msg("Context window") },
-  { id: "sessionCost", group: null, label: msg("Session cost") },
-  { id: "cacheWindow", group: null, label: msg("Cache window") },
+  { id: "session", group: null, label: msg("Session") },
   {
     id: "machineLoad",
     group: null,
@@ -122,9 +136,13 @@ export function resolveThreadDetailsOrder(
 ): ReadonlyArray<ThreadDetailsBlockId> {
   const order = [
     ...new Set(
-      settings.threadDetailsOrder.filter((id): id is ThreadDetailsBlockId =>
-        DEFAULT_BLOCK_ORDER.includes(id as ThreadDetailsBlockId),
-      ),
+      settings.threadDetailsOrder
+        .map((id) =>
+          id === "context" || id === "sessionCost" || id === "cacheWindow" ? "session" : id,
+        )
+        .filter((id): id is ThreadDetailsBlockId =>
+          DEFAULT_BLOCK_ORDER.includes(id as ThreadDetailsBlockId),
+        ),
     ),
   ];
   DEFAULT_BLOCK_ORDER.forEach((id, index) => {
@@ -149,7 +167,7 @@ export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBl
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
+/** Also clears the retired Labs flag, so Usage and Session return to off. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},
   threadDetailsOrder: [],

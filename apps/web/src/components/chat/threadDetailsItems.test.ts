@@ -24,18 +24,31 @@ describe("thread details items", () => {
       context: false,
       gitActions: false,
     },
-  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
+  ])("resolves Usage and Session from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
     });
     expect(visibility.usage).toBe(row.usage);
-    expect(visibility.context).toBe(row.context);
-    expect(visibility.sessionCost).toBe(false);
-    expect(visibility.cacheWindow).toBe(false);
+    expect(visibility.session).toBe(row.context);
     expect(visibility.servers).toBe(true);
     expect(visibility.gitActions).toBe(row.gitActions);
     expect(visibility.repositories).toBe(false);
+  });
+
+  it("keeps a previously enabled session row in place until the group is hidden", () => {
+    const settings = {
+      threadDetailsItems: { context: false, cacheWindow: true },
+      threadDetailsUsageEnabled: false,
+    };
+    expect(resolveThreadDetailsVisibility(settings).session).toBe(true);
+    const session = THREAD_DETAILS_ITEMS.find((item) => item.id === "session")!;
+    expect(setThreadDetailsItem(settings, session, false)).toEqual({});
+    expect(
+      resolveThreadDetailsOrder({
+        threadDetailsOrder: ["cacheWindow", "environment", "context"],
+      })[0],
+    ).toBe("session");
   });
 
   it.each([{}, { gitActions: false }])(
@@ -62,9 +75,7 @@ describe("thread details items", () => {
       "relationships",
       "tasks",
       "usage",
-      "context",
-      "sessionCost",
-      "cacheWindow",
+      "session",
       "machineLoad",
       "environment",
       "openIn",
