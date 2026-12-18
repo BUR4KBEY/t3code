@@ -2,7 +2,7 @@
  * Bumped on any wire change; T3 ignores a bridge that says another version.
  * The extension source is embedded so it ships inside every server build, single executables included.
  */
-export const OMP_BRIDGE_PROTOCOL_VERSION = 1;
+export const OMP_BRIDGE_PROTOCOL_VERSION = 2;
 
 /** Environment variable that tells the extension where T3's bridge socket listens. */
 export const OMP_BRIDGE_SOCKET_ENV = "T3_OMP_BRIDGE_SOCKET";
@@ -145,8 +145,43 @@ export default function t3Bridge(pi) {
     if (ctx.agent.kind === "sub") children.set(ctx.agent.id, ctx);
   });
 
+  // ACP only sends usage when the entire prompt settles, possibly many tool rounds later.
   pi.on("message_end", (event, ctx) => {
-    if (ctx.agent.kind !== "sub" || event.message.role !== "assistant") return;
+    if (event.message.role !== "assistant") return;
+    if (ctx.agent.kind === "main") {
+      const context = ctx.getContextUsage();
+      if (context?.tokens == null) return;
+      const usage = ctx.sessionManager.getUsageStatistics();
+      // message_end can run before omp appends this reply to its usage index.
+      const leaf = ctx.sessionManager.getLeafEntry();
+      const indexed = leaf?.message?.role === "assistant" && leaf.message.timestamp === event.message.timestamp;
+      const pendingCost = indexed ? 0 : event.message.usage?.cost?.total ?? 0;
+      const session = omp?.AgentRegistry?.global().get(ctx.agent.id)?.session;
+      const tree = session?.getSubagentTreeSpend?.().cost ?? 0;
+      // As in omp ACP, task results already include some of the subagent tree's spend.
+      const children = usage.subagentCost ?? 0;
+      const amount = Math.max(0, usage.cost - children) + Math.max(tree, children) + pendingCost;
+      const split = event.message.usage?.cttl;
+      const minutes = split?.ephemeral1h > 0 ? 60 : split?.ephemeral5m > 0 ? 5 : 0;
+      send({
+        t: "usage",
+        agent: who(ctx),
+        usage: {
+          usedTokens: context.tokens,
+          maxTokens: context.contextWindow > 0 ? context.contextWindow : undefined,
+          cost: amount > 0 ? { amount, currency: "USD" } : undefined,
+          lastModelRequest: event.message.model && Number.isFinite(event.message.timestamp)
+            ? {
+                model: event.message.model,
+                startedAt: event.message.timestamp,
+                promptCacheTtlMs: minutes ? minutes * 60000 : undefined,
+              }
+            : undefined,
+        },
+      });
+      return;
+    }
+    if (ctx.agent.kind !== "sub") return;
     const body = text(event.message);
     if (body.trim().length === 0) return;
     nextMessage += 1;

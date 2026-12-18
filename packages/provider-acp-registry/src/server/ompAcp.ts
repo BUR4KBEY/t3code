@@ -4,6 +4,7 @@ import * as NodeNet from "node:net";
 import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2UserInputQuestion,
+  ThreadTokenUsageSnapshot,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import type {
@@ -192,6 +193,11 @@ const BridgeJob = Schema.Struct({
 const BridgeMessage = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), version: Schema.Number }),
   Schema.Struct({ t: Schema.Literal("closed") }),
+  Schema.Struct({
+    t: Schema.Literal("usage"),
+    agent: BridgeAgent,
+    usage: ThreadTokenUsageSnapshot,
+  }),
   Schema.Struct({
     t: Schema.Literal("message"),
     agent: BridgeAgent,
@@ -439,10 +445,12 @@ export function makeOmpBridgeHost(testHooks?: {
     if (!bridge.connected) return;
     // omp names a main agent after the session it first created, which a loaded or forked
     // session replaces; the runtime's root session is the one T3 knows.
-    if (message.t === "jobs") {
-      if (!message.agent.id.startsWith(MAIN_AGENT_PREFIX)) return;
+    if (message.t === "jobs" || message.t === "usage") {
+      if (message.agent.kind !== "main" || !message.agent.id.startsWith(MAIN_AGENT_PREFIX)) return;
       const sessionId = yield* context.rootSessionId;
       if (sessionId === null) return;
+      if (message.t === "usage")
+        return yield* context.publishContextUsage(sessionId, message.usage);
       return yield* publishJobs(context, state.jobs, sessionId, message);
     }
     // Cards exist only for direct children of the ACP session; deeper agents show in their parent's rows.

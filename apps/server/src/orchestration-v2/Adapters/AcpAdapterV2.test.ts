@@ -4458,7 +4458,7 @@ describe("AcpAdapterV2", () => {
                 client = NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!);
                 client.setEncoding("utf8");
                 client.on("data", (chunk: string) => Queue.offerUnsafe(fromT3, chunk));
-                yield* send({ t: "hello", version: 1 });
+                yield* send({ t: "hello", version: 2 });
               }
               const runtime = yield* makeMockRuntime({
                 childProcessSpawner,
@@ -4488,6 +4488,26 @@ describe("AcpAdapterV2", () => {
                         rawOutput: taskProgress,
                       });
                       if (bridged) {
+                        yield* send({
+                          t: "usage",
+                          agent: main,
+                          usage: {
+                            usedTokens: 12_000,
+                            maxTokens: 200_000,
+                            cost: { amount: 0.42, currency: "USD" },
+                            lastModelRequest: {
+                              model: "claude-haiku-5-5",
+                              startedAt: 1234,
+                              promptCacheTtlMs: 300_000,
+                            },
+                          },
+                        });
+                        yield* awaitHandled("usage");
+                        yield* update({
+                          sessionUpdate: "usage_update",
+                          used: 12_345,
+                          size: 200_000,
+                        });
                         const tool = { t: "tool", agent: alpha, id: "read-1", name: "read" };
                         yield* send({
                           ...tool,
@@ -4604,6 +4624,24 @@ describe("AcpAdapterV2", () => {
         yield* TestClock.adjust(yield* Deferred.await(omp.finalizeScheduled));
         const terminal = yield* omp.takeUntil((event) => event.type === "turn.terminal");
         assert.equal(terminal.type === "turn.terminal" && terminal.status, "completed");
+        const reports = omp.seen.flatMap((event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.id === omp.providerThread.id &&
+          event.providerThread.contextUsage
+            ? [event.providerThread.contextUsage]
+            : [],
+        );
+        assert.equal(reports[0]?.usedTokens, 12_000);
+        assert.deepEqual(reports.at(-1), {
+          usedTokens: 12_345,
+          maxTokens: 200_000,
+          cost: { amount: 0.42, currency: "USD" },
+          lastModelRequest: {
+            model: "claude-haiku-5-5",
+            startedAt: 1234,
+            promptCacheTtlMs: 300_000,
+          },
+        });
 
         // The job ends with no prompt open, so T3 prompts omp to read its result.
         yield* omp.send({

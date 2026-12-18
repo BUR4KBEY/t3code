@@ -356,6 +356,10 @@ export interface AcpAdapterV2ExtensionContext {
   readonly injectSessionUpdate: (
     notification: EffectAcpSchema.SessionNotification,
   ) => Effect.Effect<void>;
+  readonly publishContextUsage: (
+    sessionId: string,
+    usage: ThreadTokenUsageSnapshot,
+  ) => Effect.Effect<void>;
   /** Replaces the root session's `pendingBackgroundTasks`; needs `reportsBackgroundTasks`. */
   readonly publishBackgroundTasks: (input: {
     readonly sessionId: string;
@@ -3656,6 +3660,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Agents like Kimi report usage after the prompt settles, when no run receives it.
             ...(context === null ? { sessionScoped: true } : {}),
           });
+        });
+        const recordContextUsage = Effect.fnUntraced(function* (
+          sessionId: string,
+          context: ActiveAcpTurn | null,
+          report: ThreadTokenUsageSnapshot,
+        ) {
+          const active = context?.nativeThreadId === sessionId ? context : null;
+          const previous =
+            (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ?? active?.contextUsage;
+          // ACP reports cumulative cost optionally and has no cache clock of its own.
+          const usage = {
+            ...report,
+            ...(report.cost === undefined && previous?.cost ? { cost: previous.cost } : {}),
+            ...(report.lastModelRequest === undefined && previous?.lastModelRequest
+              ? { lastModelRequest: previous.lastModelRequest }
+              : {}),
+          };
+          yield* Ref.update(contextUsageBySessionId, (current) =>
+            new Map(current).set(sessionId, usage),
+          );
+          if (active) active.contextUsage = usage;
         });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
         const projectExtractedContextUsage = Effect.fnUntraced(function* (
@@ -7920,12 +7945,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
-              );
-              if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
-              }
+              yield* recordContextUsage(notification.sessionId, context, stateEvent.usage);
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
                 const merged = {
@@ -9871,6 +9891,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
                 ),
               ),
+              publishContextUsage: (sessionId, usage) =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const context = yield* Ref.get(activeTurn);
+                    if (context?.nativeThreadId !== sessionId || context.finalized) return;
+                    yield* recordContextUsage(sessionId, context, usage);
+                    yield* publishProviderThreadState(sessionId, context);
+                  }),
+                ).pipe(Effect.asVoid),
               publishBackgroundTasks: ({ sessionId, tasks }) =>
                 runRuntimeCallbackAtGeneration(
                   handlerGeneration,
