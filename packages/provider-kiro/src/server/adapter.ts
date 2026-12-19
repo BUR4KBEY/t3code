@@ -135,6 +135,7 @@ const decodeKiroSteeringInjected = Schema.decodeUnknownOption(KiroSteeringInject
 
 /** Kiro queues a steer, then reports `steering_injected` with its id once the model reads it. */
 const kiroSteering = {
+  supported: () => true,
   send: (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
     sessionId: string,
@@ -143,7 +144,7 @@ const kiroSteering = {
     runtime.request(KIRO_STEER_METHOD, { sessionId, message: text }).pipe(
       Effect.flatMap((result) =>
         Option.match(decodeKiroSteerResult(result), {
-          onSome: (decoded) => Effect.succeed(decoded.messageId),
+          onSome: (decoded) => Effect.succeed({ steerId: decoded.messageId }),
           onNone: () =>
             Effect.fail(
               new EffectAcpErrors.AcpRequestError({
