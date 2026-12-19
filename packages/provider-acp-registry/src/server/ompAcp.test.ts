@@ -1,7 +1,114 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
-import { extractOmpSubagentUpdates, isOmpCommand, ompUsageLimitResetAt } from "./ompAcp.ts";
+import {
+  extractOmpElicitationForm,
+  extractOmpSubagentUpdates,
+  isOmpCommand,
+  ompUsageLimitResetAt,
+} from "./ompAcp.ts";
+
+describe("extractOmpElicitationForm", () => {
+  const otherField = (title: string) => ({
+    type: "string",
+    title: `${title} — Other`,
+    description: "Your own answer instead",
+  });
+  // omp 19.8 `ask`, two fieldsets with radios named `a` and `b`, as sent to T3.
+  const htmlAsk = (message: string): Parameters<typeof extractOmpElicitationForm>[0] => ({
+    sessionId: "session-1",
+    mode: "form",
+    message,
+    requestedSchema: {
+      type: "object",
+      properties: {
+        a: {
+          type: "string",
+          title: "Test A: pick a color",
+          oneOf: [
+            { const: "red", title: "Red" },
+            { const: "blue", title: "Blue" },
+          ],
+        },
+        a__other: otherField("Test A: pick a color"),
+        b: {
+          type: "string",
+          title: "Test B: pick a size",
+          oneOf: [
+            { const: "small", title: "Small" },
+            { const: "large", title: "Large" },
+          ],
+        },
+        b__other: otherField("Test B: pick a size"),
+      },
+    },
+  });
+
+  it("asks each HTML fieldset by its legend and round-trips typed answers", () => {
+    const form = extractOmpElicitationForm(htmlAsk("Fill in the form"));
+    assert.deepEqual(
+      form?.questions.map(({ header, question, options }) => ({
+        header,
+        question,
+        options: options.map(({ label, value }) => [label, value]),
+      })),
+      [
+        {
+          header: "Question 1",
+          question: "Test A: pick a color",
+          options: [
+            ["Red", "red"],
+            ["Blue", "blue"],
+          ],
+        },
+        {
+          header: "Question 2",
+          question: "Test B: pick a size",
+          options: [
+            ["Small", "small"],
+            ["Large", "large"],
+          ],
+        },
+      ],
+    );
+    assert.deepEqual(form?.respond({ a: "red", b: "Medium, please" }), {
+      action: "accept",
+      content: { a: "red", b__other: "Medium, please" },
+    });
+    // A form's intro text heads its questions instead of the numbered label.
+    assert.deepEqual(
+      extractOmpElicitationForm(htmlAsk("Pick for the demo."))?.questions.map((q) => q.header),
+      ["Pick for the demo.", "Pick for the demo."],
+    );
+  });
+
+  it("keeps omp's askDialog qN form", () => {
+    const form = extractOmpElicitationForm({
+      sessionId: "session-1",
+      mode: "form",
+      message: "Questions",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "string",
+            title: "Which color?",
+            oneOf: [{ const: "red", title: "Red" }],
+          },
+          q1__other: { type: "string", title: "Other (type your own)" },
+        },
+      },
+    });
+    assert.deepEqual(
+      form?.questions.map(({ header, question }) => [header, question]),
+      [["Question 1", "Which color?"]],
+    );
+    assert.deepEqual(form?.respond({ q1: "Teal" }), {
+      action: "accept",
+      content: { q1__other: "Teal" },
+    });
+  });
+});
 
 describe("ompUsageLimitResetAt", () => {
   const now = Date.parse("2026-12-19T13:12:00.000Z");
