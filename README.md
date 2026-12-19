@@ -92,6 +92,10 @@ Behavior worth knowing:
 
 Shared changes outside the omp code: the ACP adapter's `extractSubagentUpdate` hook may return several subagents for one tool call, and subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude. The `t3_background_wait` MCP tool works for omp too, which raised `mcpToolListJsonBytes` in `apps/server/src/provider/agentContextBudget.json`.
 
+### Steering omp without stopping its work
+
+Upstream steers every ACP Registry agent by stopping its turn and sending the steer as a new prompt, which kills the command omp is running. omp 19.8.4 and newer announce native steering in `initialize` (`_meta.steering.supported`), and the fork then sends a steer with omp's `_session/steering` request instead. omp keeps the turn going, moves a running foreground command to the background, and reads the steer at its next step. Images in the steer go along; other attachments go as file paths in the text, as before. If omp answers that no turn is running (the turn ended just before the steer arrived), T3 sends the message as the next turn. Older omp builds keep the stop-and-restart behavior.
+
 ### Cite text in Markdown files
 
 Upstream lets you cite only assistant responses: select text, choose **Cite**, add a comment, and edit it later from the chip's pencil. The fork brings the same flow to Markdown files shown as rendered Markdown in the Files panel (web and desktop). Selecting text there shows **Cite**; it adds a file comment chip for the source lines behind the selection and opens the comment box at the quote. Cancel takes the citation back out, clicking away keeps what you typed, and the chip's pencil edits the comment until you send. The agent gets the file path, the line range, those lines and your comment.
