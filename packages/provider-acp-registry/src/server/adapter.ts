@@ -12,6 +12,7 @@ import {
   extractOmpElicitationForm,
   isOmpCommand,
   makeOmpBridgeHost,
+  ompUsageLimitResetAt,
   type OmpLaunch,
 } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -125,18 +126,24 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 }
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
+  const ompResetAt =
+    agentId === "omp"
+      ? // @effect-diagnostics-next-line globalDate:off -- promptFailure is a synchronous classifier.
+        ompUsageLimitResetAt(cause.errorMessage, Date.now())
+      : undefined;
   return makeProviderFailure({
     cause,
-    ...(isAcpRequestError(cause)
-      ? {
-          message: cause.errorMessage,
-          code: String(cause.code),
+    message: cause.errorMessage,
+    code: String(cause.code),
+    ...(ompResetAt !== undefined
+      ? { class: "usage_limit" as const, retryable: true, resetAt: ompResetAt }
+      : {
           class:
             agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
               ? ("usage_limit" as const)
               : ("provider_error" as const),
-        }
-      : { class: "provider_error" as const }),
+        }),
   });
 }
 
@@ -288,7 +295,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
     promptFailure: (cause) =>
-      acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
+      acpRegistryPromptFailure(isVibe ? "mistral-vibe" : isOmp ? "omp" : registryAgentId, cause),
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
       : isOmp

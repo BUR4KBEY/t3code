@@ -1,7 +1,26 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
-import { extractOmpSubagentUpdates, isOmpCommand } from "./ompAcp.ts";
+import { extractOmpSubagentUpdates, isOmpCommand, ompUsageLimitResetAt } from "./ompAcp.ts";
+
+describe("ompUsageLimitResetAt", () => {
+  const now = Date.parse("2026-12-19T13:12:00.000Z");
+  it("reads the reset time from a relayed 429", () => {
+    assert.equal(
+      ompUsageLimitResetAt(
+        "Internal error: Provider request failed: 429 All credentials for model gpt-6.3-astra are cooling down (type=rate_limit_error param=model_cooldown) retry-after-ms=7644000",
+        now,
+      ),
+      "2026-12-19T15:19:24.000Z",
+    );
+  });
+  it("ignores other failures", () => {
+    assert.isUndefined(
+      ompUsageLimitResetAt("Provider request failed: 500 retry-after-ms=1000", now),
+    );
+    assert.isUndefined(ompUsageLimitResetAt("Provider request failed: 429 slow down", now));
+  });
+});
 
 const taskCall = (
   toolCallId: string,
