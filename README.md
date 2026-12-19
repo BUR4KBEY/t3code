@@ -66,6 +66,10 @@ Behavior worth knowing:
 
 The worker is [`UsageThresholdPauseWorker.ts`](./apps/server/src/orchestration-v2/UsageThresholdPauseWorker.ts), on the existing scheduler tick. It reads usage through `collectDriverUsageLimits`, records `usagePause: { runId, resumeAt }` on the thread, and uses the existing `thread.stop`, manual continuation and `queue.resume` commands. Shared changes outside it: the `usageThresholdPause` setting and the thread's `usagePause` field in `packages/contracts`, two projection queries in `ProjectionStore.ts`, and `mayStartSubagentFollowup` in `Orchestrator.ts` now accepting manual continuations, so a resumed delegated agent still reports back to its parent.
 
+### omp `ask` cards
+
+omp's `ask` tool sends an HTML form, one `<fieldset>` per question. The generic ACP form mapping showed each legend as the card's small header and "Fill in the form" as every question. The fork's omp mapping in [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts) shows the legend as the question, numbers the questions, and uses the form's intro text as the header when there is one. Options and the typed "Other" answer work as before. The older `qN` / `qN__other` askDialog form is still mapped the same way.
+
 ### omp subagents and background jobs
 
 Upstream runs omp through the generic ACP Registry adapter, which shows a `task` call as a plain tool row and never shows background jobs. The fork gives omp the same subagent and background-work views Claude gets:
