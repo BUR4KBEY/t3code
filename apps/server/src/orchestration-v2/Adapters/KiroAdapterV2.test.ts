@@ -325,6 +325,11 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
     ) => Effect.Effect<void, ProviderAdapterV2Error>;
+    /** Steers turn 1 while it runs. */
+    readonly steer: (
+      providerTurnId: ProviderTurnId,
+      text: string,
+    ) => Effect.Effect<void, ProviderAdapterV2Error>;
     readonly respond: (
       requestId: RuntimeRequestId,
       decision: ProviderApprovalDecision,
@@ -460,6 +465,20 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       startTurnOn,
       compact,
       interrupt: (providerTurnId) => session.interruptTurn({ providerThread, providerTurnId }),
+      steer: (providerTurnId, text) =>
+        session.steerTurn({
+          threadId,
+          runId: turnInput(1, modelSelection.model).runId,
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`steer:${threadId}`),
+            text,
+            attachments: [],
+          },
+        }),
       respond: (requestId, decision) => session.respondToRuntimeRequest({ requestId, decision }),
     });
   }).pipe(Effect.scoped);
@@ -996,6 +1015,65 @@ describe("KiroAdapterV2 early Stop", () => {
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopFiber)));
         }),
     }),
+  );
+
+  it.effect.each([{ injected: true }, { injected: false }])(
+    "settles a Kiro steer on its steering_injected id (injected: $injected)",
+    ({ injected }) =>
+      Effect.gen(function* () {
+        const steerId = "steer-00000000-0000-4000-9000-000000000003";
+        const replayGate = makeProviderReplayGate(["finish"]);
+        yield* runKiroScript({
+          scenario: "steer",
+          replayGate,
+          frames: [
+            ...openSessionFrames({
+              initialize: KIRO_V3_INITIALIZE,
+              configOptions: [modeOption, autopilotOption("on")],
+            }),
+            turnPrompt,
+            messageIdEcho,
+            turnStart,
+            outbound("_session/steer", { sessionId: SESSION_ID, message: "Also say PINEAPPLE" }),
+            answer("_session/steer", { queued: true, messageId: steerId }),
+            ...(injected
+              ? [kiroInfo("injected", { kind: "steering_injected", messageId: steerId })]
+              : []),
+            { ...answer("session/prompt", { stopReason: "end_turn" }), label: "finish" },
+            ...closeSession,
+          ],
+          drive: ({ events, startTurn, steer }) =>
+            Effect.gen(function* () {
+              const running = yield* Deferred.make<ProviderTurnId>();
+              const turn = yield* collectTurn(
+                events.pipe(
+                  Stream.tap((event) => {
+                    const providerTurnId = runningProviderTurnId(event);
+                    return providerTurnId === undefined
+                      ? Effect.void
+                      : Deferred.succeed(running, providerTurnId);
+                  }),
+                ),
+              ).pipe(Effect.forkChild);
+              yield* startTurn;
+              const steering = yield* steer(
+                yield* Deferred.await(running),
+                "Also say PINEAPPLE",
+              ).pipe(Effect.exit, Effect.forkChild);
+              yield* Effect.promise(() => replayGate.waitForReached("finish"));
+              replayGate.release("finish");
+              const exit = yield* Fiber.join(steering);
+              // A steer Kiro never injected was dropped; the orchestrator resends it.
+              assert.equal(
+                Exit.isSuccess(exit)
+                  ? "read"
+                  : Option.getOrUndefined(Exit.findErrorOption(exit))?._tag,
+                injected ? "read" : "ProviderAdapterSteerRunError",
+              );
+              assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
+            }),
+        });
+      }).pipe(Effect.provide(testLayer), Effect.scoped),
   );
 
   it.effect("fails a Stop Kiro never acknowledges after the 10 s wait and keeps the turn", () =>
