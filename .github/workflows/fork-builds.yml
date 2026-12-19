@@ -74,6 +74,8 @@ jobs:
           vp exec expo prebuild --platform android --no-install
           cd android
           printf 'org.gradle.caching=true\norg.gradle.parallel=true\n' >> gradle.properties
+          # The Gradle Plugin Portal intermittently fails plugin lookups on runners; resolve them with one retry first.
+          ./gradlew help -q || ./gradlew help -q --refresh-dependencies
           ./gradlew :app:assembleRelease --max-workers=4 -PreactNativeArchitectures=arm64-v8a
       - name: Verify APK
         working-directory: apps/mobile/android/app/build/outputs/apk/release
