@@ -13,6 +13,10 @@ import type {
   AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  type ElicitationQuestionForm,
+  parseElicitationForm,
+} from "@t3tools/provider-acp/server/elicitationForm";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type { BackgroundWorkReport } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
@@ -73,11 +77,47 @@ const isQuestion = Schema.is(
 const isCompanion = Schema.is(
   Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other (type your own)") }),
 );
+const isTitledField = Schema.is(
+  Schema.Struct({ title: TrimmedNonEmptyString, description: Schema.optional(Schema.String) }),
+);
+/** omp's formDialog message when the form has no intro text. */
+const FORM_DIALOG_DEFAULT_MESSAGE = "Fill in the form";
 
-/** OMP askDialog pairs qN choices with qN__other and puts the question in title. */
+type ElicitationRequest = Parameters<NonNullable<AcpAdapterV2Flavor["extractElicitationForm"]>>[0];
+
 export const extractOmpElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
-> = (request) => {
+> = (request) => extractAskDialogForm(request) ?? extractFormDialogForm(request);
+
+/**
+ * omp's HTML `ask` names fields after the form's inputs and puts each legend in the field's
+ * title, with the form's intro (or a placeholder) as the message.
+ */
+function extractFormDialogForm(request: ElicitationRequest): ElicitationQuestionForm | undefined {
+  if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
+  const form = parseElicitationForm(request.requestedSchema, request.message);
+  if (form === undefined) return undefined;
+  const { properties } = request.requestedSchema;
+  const intro = request.message.trim();
+  return {
+    questions: form.questions.map((question, index) => {
+      const field = properties[question.id];
+      if (!isTitledField(field) || field.description?.trim()) return question;
+      return {
+        ...question,
+        header: intro && intro !== FORM_DIALOG_DEFAULT_MESSAGE ? intro : `Question ${index + 1}`,
+        question: field.title,
+      };
+    }),
+    respond: (answers) => {
+      const content = form.content(answers);
+      return content === undefined ? { action: "cancel" } : { action: "accept", content };
+    },
+  };
+}
+
+/** OMP askDialog pairs qN choices with qN__other and puts the question in title. */
+function extractAskDialogForm(request: ElicitationRequest): ElicitationQuestionForm | undefined {
   if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
   const { properties } = request.requestedSchema;
   const questions: OrchestrationV2UserInputQuestion[] = [];
@@ -115,7 +155,7 @@ export const extractOmpElicitationForm: NonNullable<
       return { action: "accept", content };
     },
   };
-};
+}
 
 const CHILD_SESSION_PREFIX = "omp:";
 const MAIN_AGENT_PREFIX = "acp:";
