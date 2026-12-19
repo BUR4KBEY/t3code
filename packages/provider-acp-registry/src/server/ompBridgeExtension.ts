@@ -163,6 +163,8 @@ export default function t3Bridge(pi) {
       const amount = Math.max(0, usage.cost - children) + Math.max(tree, children) + pendingCost;
       const split = event.message.usage?.cttl;
       const minutes = split?.ephemeral1h > 0 ? 60 : split?.ephemeral5m > 0 ? 5 : 0;
+      // A full cache hit has no split; omp's own tier (settings, OAuth 1h default) and catalog TTL apply.
+      const promptCacheTtlMs = minutes ? minutes * 60000 : session?.getPromptCacheStatus?.()?.ttlMs;
       send({
         t: "usage",
         agent: who(ctx),
@@ -174,7 +176,7 @@ export default function t3Bridge(pi) {
             ? {
                 model: event.message.model,
                 startedAt: event.message.timestamp,
-                promptCacheTtlMs: minutes ? minutes * 60000 : undefined,
+                promptCacheTtlMs: promptCacheTtlMs > 0 ? promptCacheTtlMs : undefined,
               }
             : undefined,
         },
