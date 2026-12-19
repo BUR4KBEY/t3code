@@ -15,6 +15,7 @@ import type {
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type { BackgroundWorkReport } from "@t3tools/provider-core/server/notification";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -35,6 +36,14 @@ type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
 /** omp is not in the ACP registry; local installs run `omp` or a wrapper named `omp-*`. */
 export function isOmpCommand(commandPath: string): boolean {
   return /^omp(?:-[\w.-]+)?(?:\.exe|\.cmd)?$/i.test(commandPath.split(/[\\/]/).pop() ?? "");
+}
+
+/** omp relays a provider 429 as an ACP internal error carrying the provider's retry hint. */
+export function ompUsageLimitResetAt(message: string, nowMs: number): string | undefined {
+  const retryMs = /\b429\b.*\bretry-after-ms=(\d+)/s.exec(message)?.[1];
+  return retryMs === undefined
+    ? undefined
+    : DateTime.formatIso(DateTime.makeUnsafe(nowMs + Number(retryMs)));
 }
 
 const isLocalCommand = Schema.is(
