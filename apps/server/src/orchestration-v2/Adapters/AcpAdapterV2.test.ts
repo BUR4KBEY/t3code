@@ -10936,6 +10936,7 @@ describe("AcpAdapterV2", () => {
               },
             },
             steering: {
+              supported: () => true,
               send: (_runtime, _sessionId, text) =>
                 Effect.gen(function* () {
                   steeredTexts.push(text);
@@ -10949,9 +10950,9 @@ describe("AcpAdapterV2", () => {
                   }
                   if (outcome._tag === "waitId") {
                     yield* Deferred.succeed(outcome.sent, undefined);
-                    return outcome.steerId;
+                    return { steerId: outcome.steerId };
                   }
-                  return undefined;
+                  return {};
                 }),
               injectedSteerId: (notification) => {
                 if (notification.update.sessionUpdate !== "session_info_update") return undefined;
