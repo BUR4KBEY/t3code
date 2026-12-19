@@ -128,6 +128,32 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 const string = (value: unknown) => (typeof value === "string" ? value : undefined);
 
+const isInjectedSteer = Schema.is(Schema.Struct({ outcome: Schema.Literal("injected") }));
+
+/**
+ * omp queues `_session/steering` into the running turn without stopping its tools. It returns
+ * no steer id. With no turn running (`promptRequired`) or on `failed`, the steer becomes a follow-up.
+ */
+export const ompSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
+  supported: (initializeResult) =>
+    record(record(initializeResult._meta)?.steering)?.supported === true,
+  send: (runtime, sessionId, text, images) =>
+    runtime
+      .request("_session/steering", {
+        sessionId,
+        prompt: [...(text.length > 0 ? [{ type: "text", text }] : []), ...images],
+      })
+      .pipe(
+        Effect.flatMap((result) =>
+          isInjectedSteer(result)
+            ? Effect.succeed({})
+            : Effect.logInfo("omp declined a steer", { result }).pipe(
+                Effect.as("declined" as const),
+              ),
+        ),
+      ),
+};
+
 const PROGRESS_STATUS: Record<string, AcpAdapterV2SubagentUpdate["status"]> = {
   pending: "pending",
   running: "running",

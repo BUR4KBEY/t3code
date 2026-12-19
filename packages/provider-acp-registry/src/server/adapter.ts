@@ -12,6 +12,7 @@ import {
   extractOmpElicitationForm,
   isOmpCommand,
   makeOmpBridgeHost,
+  ompSteering,
   ompUsageLimitResetAt,
   type OmpLaunch,
 } from "./ompAcp.ts";
@@ -367,6 +368,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       ? {}
       : {
           registerExtensions: ompHost.registerExtensions,
+          steering: ompSteering,
           extractSubagentUpdate: ompHost.extractSubagentUpdate,
           stopSubagent: ompHost.stopSubagent,
           reportsBackgroundTasks: true,

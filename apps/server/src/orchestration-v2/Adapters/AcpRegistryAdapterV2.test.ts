@@ -1375,6 +1375,109 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { reply: "injected", steers: "natively" },
+    { reply: "promptRequired", steers: "natively" },
+    { reply: "none", steers: "by interrupt-restart" },
+  ] as const)("omp steers $steers when its steer reply is $reply", ({ reply, steers }) =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["finish"]);
+      const native = steers === "natively";
+      const session = yield* openClaudeReplaySession(
+        [
+          claudeFrames.open[0],
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "omp", version: "19.8.4" },
+                agentCapabilities: { loadSession: false },
+                authMethods: [],
+                ...(native ? { _meta: { steering: { supported: true } } } : {}),
+              },
+            },
+          },
+          claudeFrames.open[2],
+          claudeFrames.open[3],
+          claudeFrames.prompt(1)[0],
+          claudeMarker("working"),
+          ...(native
+            ? [
+                {
+                  type: "expect_outbound",
+                  frame: {
+                    kind: "request",
+                    method: "_session/steering",
+                    params: {
+                      sessionId: CLAUDE_ROOT_SESSION,
+                      prompt: [{ type: "text", text: "Also say PINEAPPLE" }],
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  frame: {
+                    kind: "response",
+                    method: "_session/steering",
+                    result: { outcome: reply, queue: "steering" },
+                  },
+                },
+              ]
+            : []),
+          {
+            type: "emit_inbound",
+            label: "finish",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "/usr/bin/omp", commandArgs: ["acp"] },
+      );
+      const { turns } = session.runtime.providerSession.capabilities;
+      assert.equal(turns.supportsActiveSteering, native);
+      assert.isTrue(turns.supportsSteeringByInterruptRestart);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const running = (yield* session.throughMarker("working")).find(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+      );
+      if (running?.type !== "provider_turn.updated") throw new Error("Missing running turn");
+      const steer = session.runtime.steerTurn({
+        threadId: session.turnInput(1).threadId,
+        runId: session.turnInput(1).runId,
+        providerThread: session.providerThread,
+        providerTurnId: running.providerTurn.id,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("omp-steer-1"),
+          text: "Also say PINEAPPLE",
+          attachments: [],
+        },
+      });
+      if (reply === "injected") {
+        yield* steer;
+      } else {
+        // The orchestrator sends a declined steer as a follow-up and restarts an unsupported one.
+        assert.equal(
+          (yield* Effect.flip(steer))._tag,
+          native ? "ProviderAdapterSteerDeclinedError" : "ProviderAdapterSteerRunUnsupportedError",
+        );
+      }
+      // The running prompt is never cancelled: the replay rejects any other outbound frame.
+      gate.release("finish");
+      assert.equal((yield* session.terminal).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("gives HTTP-capable agents T3's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
