@@ -22,7 +22,7 @@ On web and desktop, turn on **Session** in **Settings → Appearance → Thread 
 
 - **Context** shows how much of the model’s context window is in use.
 - **Session cost** shows the last amount and currency reported for this session, or **Unavailable** if none was reported. It may differ from subscription credits.
-- **Cache window** uses provider timing when available, including Claude’s five-minute and one-hour cache writes. `~` marks an estimate. Without timing, the countdown starts from the latest model output and uses five minutes for Claude or 30 minutes for GPT-6.3 Astra. Subscriptions can differ. A matching prompt may still miss, and **Possibly expired** doesn’t mean the cache is gone.
+- **Cache window** uses provider timing when available, including Claude’s five-minute and one-hour cache writes and omp’s own cache lifetime for its model and retention setting. `~` marks an estimate. Without timing, the countdown starts from the latest model output and uses five minutes for Claude or 30 minutes for GPT-6.3 Astra. Subscriptions can differ. A matching prompt may still miss, and **Possibly expired** doesn’t mean the cache is gone.
 
 ## Custom model prices and filtering
 
