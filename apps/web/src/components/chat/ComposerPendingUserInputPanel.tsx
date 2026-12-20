@@ -13,7 +13,10 @@ import {
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  type PendingUserInputDraftAnswer,
+  pendingUserInputCustomAnswerKeepsSelections,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
@@ -110,10 +113,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
   const customAnswerActive = progress.customAnswer.trim().length > 0;
+  const selectionsShown =
+    !customAnswerActive ||
+    (activeQuestion !== null && pendingUserInputCustomAnswerKeepsSelections(activeQuestion));
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
-      !customAnswerActive && progress.selectedOptionValues.includes(option.value ?? option.label),
+      selectionsShown && progress.selectedOptionValues.includes(option.value ?? option.label),
   );
   const isCollapsed = collapsedQuestionId !== null && collapsedQuestionId === activeQuestion?.id;
 

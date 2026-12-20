@@ -82,6 +82,63 @@ describe("extractOmpElicitationForm", () => {
     );
   });
 
+  it("shows a text or number field's description as its placeholder, not its question", () => {
+    const form = extractOmpElicitationForm({
+      sessionId: "session-1",
+      mode: "form",
+      message: "Fill in the form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          width: { type: "number", title: "Tab width", minimum: 1, maximum: 8, default: 2 },
+          name: { type: "string", title: "Project name", description: "my-project" },
+          features: {
+            type: "array",
+            title: "Editor features",
+            items: { anyOf: [{ const: "lsp", title: "LSP" }] },
+          },
+          features__other: {
+            type: "string",
+            title: "Editor features — Other",
+            description: "Another answer, added to those checked",
+          },
+        },
+      },
+    });
+    assert.deepEqual(
+      form?.questions.map(({ id, header, question, placeholder, initialAnswer }) => ({
+        id,
+        header,
+        question,
+        placeholder,
+        initialAnswer,
+      })),
+      [
+        {
+          id: "width",
+          header: "Question 1",
+          question: "Tab width",
+          placeholder: undefined,
+          initialAnswer: "2",
+        },
+        {
+          id: "name",
+          header: "Question 2",
+          question: "Project name",
+          placeholder: "my-project",
+          initialAnswer: undefined,
+        },
+        {
+          id: "features",
+          header: "Question 3",
+          question: "Editor features",
+          placeholder: "Another answer, added to those checked",
+          initialAnswer: undefined,
+        },
+      ],
+    );
+  });
+
   it("keeps omp's askDialog qN form", () => {
     const form = extractOmpElicitationForm({
       sessionId: "session-1",

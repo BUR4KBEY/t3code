@@ -92,7 +92,8 @@ export const extractOmpElicitationForm: NonNullable<
 
 /**
  * omp's HTML `ask` names fields after the form's inputs and puts each legend in the field's
- * title, with the form's intro (or a placeholder) as the message.
+ * title, with the form's intro (or a placeholder) as the message. A text or number field's
+ * description is its input's placeholder, and a checkbox group's Other field describes its box.
  */
 function extractFormDialogForm(request: ElicitationRequest): ElicitationQuestionForm | undefined {
   if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
@@ -103,18 +104,36 @@ function extractFormDialogForm(request: ElicitationRequest): ElicitationQuestion
   return {
     questions: form.questions.map((question, index) => {
       const field = properties[question.id];
-      if (!isTitledField(field) || field.description?.trim()) return question;
-      return {
-        ...question,
-        header: intro && intro !== FORM_DIALOG_DEFAULT_MESSAGE ? intro : `Question ${index + 1}`,
-        question: field.title,
-      };
+      if (!isTitledField(field)) return question;
+      const description = field.description?.trim();
+      const typed = question.options.length === 0;
+      const asked =
+        description && !typed
+          ? question
+          : {
+              ...question,
+              header:
+                intro && intro !== FORM_DIALOG_DEFAULT_MESSAGE ? intro : `Question ${index + 1}`,
+              question: field.title,
+              ...(typed && description ? { placeholder: description } : {}),
+            };
+      return withOtherPlaceholder(asked, properties);
     }),
     respond: (answers) => {
       const content = form.content(answers);
       return content === undefined ? { action: "cancel" } : { action: "accept", content };
     },
   };
+}
+
+function withOtherPlaceholder(
+  question: OrchestrationV2UserInputQuestion,
+  properties: Readonly<Record<string, unknown>>,
+): OrchestrationV2UserInputQuestion {
+  if (question.customAnswerWithSelections !== true) return question;
+  const other = properties[`${question.id}__other`] ?? properties[`${question.id}_other`];
+  const placeholder = isTitledField(other) ? other.description?.trim() : undefined;
+  return placeholder ? { ...question, placeholder } : question;
 }
 
 /** OMP askDialog pairs qN choices with qN__other and puts the question in title. */

@@ -105,6 +105,51 @@ describe("setPendingUserInputCustomAnswer", () => {
   });
 });
 
+describe("multi-select with typed text beside the checked options", () => {
+  const features = {
+    id: "features",
+    options: [
+      { label: "LSP", value: "lsp" },
+      { label: "Format on save", value: "format" },
+    ],
+    multiSelect: true,
+    customAnswerWithSelections: true,
+  };
+
+  it("keeps the checked options while typing and sends the text as one more entry", () => {
+    const checked = togglePendingUserInputOptionSelection(
+      features,
+      { selectedOptionValues: ["lsp"] },
+      "format",
+    );
+    const typed = setPendingUserInputCustomAnswer(features, checked, " vim mode ");
+    expect(isPendingUserInputOptionSelected(features, typed, "lsp")).toBe(true);
+    expect(resolvePendingUserInputAnswer(features, typed)).toEqual(["lsp", "format", "vim mode"]);
+    const unchecked = togglePendingUserInputOptionSelection(features, typed, "lsp");
+    expect(resolvePendingUserInputAnswer(features, unchecked)).toEqual(["format", "vim mode"]);
+
+    // Without the flag, typed text still replaces the checked options.
+    const { customAnswerWithSelections: _, ...plain } = features;
+    expect(setPendingUserInputCustomAnswer(plain, checked, "vim mode")).toEqual({
+      customAnswer: "vim mode",
+    });
+  });
+});
+
+describe("prefilled answer", () => {
+  const tabWidth = { id: "width", options: [], initialAnswer: "2" };
+
+  it("submits the untouched prefill and blocks a cleared required one", () => {
+    expect(resolvePendingUserInputAnswer(tabWidth, { customAnswer: "2" })).toBe("2");
+    expect(
+      resolvePendingUserInputAnswer({ ...tabWidth, required: false }, { customAnswer: "" }),
+    ).toBe("");
+    expect(
+      resolvePendingUserInputAnswer({ ...tabWidth, required: true }, { customAnswer: "" }),
+    ).toBeNull();
+  });
+});
+
 const compatQuestion = {
   id: "compat",
   header: "Compat",

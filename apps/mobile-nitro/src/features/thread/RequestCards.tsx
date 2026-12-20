@@ -448,7 +448,7 @@ export function PendingUserInputCard(props: {
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
+                    placeholder={question.placeholder ?? m(msg("Or type a custom answer"))}
                     onTextChanged={(change) =>
                       setUserInputCustomAnswer(props.threadRef, request, question, change.text)
                     }

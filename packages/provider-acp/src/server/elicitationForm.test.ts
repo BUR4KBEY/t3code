@@ -74,30 +74,56 @@ describe("parseElicitationForm", () => {
     assert.deepStrictEqual(allowOther.content({ framework: "svelte" }), {
       framework_other: "svelte",
     });
+  });
 
-    // A multi-select answer can carry options and free text together, so both fields stay.
-    const multi = parseElicitationForm(
+  it("asks a checkbox group and its Other field as one question", () => {
+    // omp's checkbox group with an Other box.
+    const form = parseElicitationForm(
       {
         type: "object",
         properties: {
-          q0: { type: "array", title: "Databases?", items: { anyOf: [{ const: "Postgres" }] } },
-          q0__other: { type: "string", title: "Other (type your own)" },
+          features: {
+            type: "array",
+            title: "Editor features",
+            items: {
+              anyOf: [
+                { const: "lsp", title: "LSP" },
+                { const: "format", title: "Format on save" },
+                { const: "lint", title: "Lint" },
+              ],
+            },
+            default: ["lsp", "format"],
+          },
+          features__other: {
+            type: "string",
+            title: "Editor features — Other",
+            description: "Another answer, added to those checked",
+          },
         },
       },
-      "Databases?",
+      "Fill in the form",
     );
-    assert(multi !== undefined);
+    assert(form !== undefined);
+    const [question, ...rest] = form.questions;
+    assert(question !== undefined);
+    assert.deepStrictEqual(rest, []);
+    assert.strictEqual(question.customAnswerWithSelections, true);
+    assert.notStrictEqual(question.allowCustomAnswer, false);
     assert.deepStrictEqual(
-      multi.questions.map((question) => [question.id, question.required]),
-      [
-        ["q0", undefined],
-        ["q0__other", false],
-      ],
+      question.options.filter((option) => option.recommended).map((option) => option.value),
+      ["lsp", "format"],
     );
-    assert.deepStrictEqual(multi.content({ q0: ["Postgres"], q0__other: "SQLite" }), {
-      q0: ["Postgres"],
-      q0__other: "SQLite",
+    assert.deepStrictEqual(form.content({ features: ["lsp", "format", "vim mode"] }), {
+      features: ["lsp", "format"],
+      features__other: "vim mode",
     });
+    assert.deepStrictEqual(form.content({ features: ["lsp", "format"] }), {
+      features: ["lsp", "format"],
+    });
+    assert.deepStrictEqual(form.content({ features: ["vim mode"] }), {
+      features__other: "vim mode",
+    });
+    assert.isUndefined(form.content({ features: ["lsp", "vim mode", "emacs keys"] }));
   });
 
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
@@ -234,6 +260,51 @@ describe("parseElicitationForm defaults", () => {
     const lone = recommended({ type: "boolean", title: "Agree", default: true });
     assert.deepStrictEqual(lone.values, ["true"]);
     assert.deepStrictEqual(lone.content("true"), { pick: true });
+  });
+
+  const prefilled = (property: Record<string, unknown>, required = false) => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: { field: property },
+        ...(required ? { required: ["field"] } : {}),
+      },
+      "Fill in",
+    );
+    assert(form !== undefined);
+    const [question] = form.questions;
+    assert(question !== undefined);
+    return { question, content: (answer: unknown) => form.content({ field: answer }) };
+  };
+
+  it("prefills a valid text or number default, which submits typed", () => {
+    const tabWidth = prefilled(
+      { type: "number", title: "Tab width", minimum: 1, maximum: 8, default: 2 },
+      true,
+    );
+    assert.strictEqual(tabWidth.question.initialAnswer, "2");
+    assert.strictEqual(tabWidth.question.required, true);
+    assert.deepStrictEqual(tabWidth.content(tabWidth.question.initialAnswer), { field: 2 });
+
+    const name = prefilled({ type: "string", title: "Project name", default: "t3code" });
+    assert.strictEqual(name.question.initialAnswer, "t3code");
+    // An optional field can still be cleared.
+    assert.deepStrictEqual(name.content(""), { field: "" });
+    assert.isUndefined(prefilled({ type: "string", title: "Project name" }).question.initialAnswer);
+  });
+
+  it("ignores a text or number default that is not a valid answer", () => {
+    for (const property of [
+      { type: "number", minimum: 1, maximum: 8, default: 9 },
+      { type: "number", minimum: 1, default: 0 },
+      { type: "number", default: "two" },
+      { type: "integer", default: 2.5 },
+      { type: "string", maxLength: 3, default: "toolong" },
+      { type: "string", minLength: 5, default: "abc" },
+      { type: "string", default: 7 },
+    ]) {
+      assert.isUndefined(prefilled(property).question.initialAnswer, JSON.stringify(property));
+    }
   });
 
   it("ignores a default that is not a valid answer", () => {

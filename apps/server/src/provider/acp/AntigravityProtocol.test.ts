@@ -506,19 +506,22 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
-        id,
-        header,
-        question,
-        allowCustomAnswer,
-      })),
+      form?.questions.map(
+        ({ id, header, question, allowCustomAnswer, customAnswerWithSelections }) => ({
+          id,
+          header,
+          question,
+          allowCustomAnswer,
+          customAnswerWithSelections,
+        }),
+      ),
     ).toEqual([
       { id: "q1", header: "Question 1", question: singleChoiceField.title },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
-        allowCustomAnswer: true,
+        customAnswerWithSelections: true,
       },
       { id: "q10", header: "Question 3", question: "Ship it?" },
     ]);
@@ -535,6 +538,10 @@ describe("Antigravity permissions and questions", () => {
     expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
       action: "accept",
       content: { q2: ["1", "3"], q2_other: fileRef },
+    });
+    expect(form?.respond({ q2: ["1", "Also fuzz", fileRef] })).toEqual({
+      action: "accept",
+      content: { q2: ["1"], q2_other: `Also fuzz\n${fileRef}` },
     });
   });
 });
