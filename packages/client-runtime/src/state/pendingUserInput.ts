@@ -5,8 +5,20 @@ export interface PendingUserInputQuestion {
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
   readonly allowCustomAnswer?: boolean | undefined;
+  readonly customAnswerWithSelections?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
+}
+
+/** Whether typed text answers alongside the checked options instead of replacing them. */
+export function pendingUserInputCustomAnswerKeepsSelections(
+  question: PendingUserInputQuestion,
+): boolean {
+  return (
+    question.multiSelect === true &&
+    question.customAnswerWithSelections === true &&
+    question.allowCustomAnswer !== false
+  );
 }
 
 export interface PendingUserInputDraftAnswer {
@@ -69,10 +81,21 @@ export function resolvePendingUserInputAnswer(
     question.multiSelect === true &&
     question.required === true &&
     question.minSelections !== undefined;
+  if (pendingUserInputCustomAnswerKeepsSelections(question)) {
+    const typed = normalizeDraftAnswer(draft?.customAnswer);
+    if (typed !== null) {
+      const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+      const tooFew =
+        selected.length > 0 ? selected.length < (question.minSelections ?? 1) : selectionsRequired;
+      // The text goes last, as the one entry that names no option.
+      return tooFew ? null : [...selected, typed];
+    }
+  }
+  // A required prefilled answer cleared to blank is unanswered, not an empty answer.
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
-      : question.initialAnswer !== undefined
+      : question.initialAnswer !== undefined && question.required !== true
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
@@ -108,9 +131,10 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
-      ? undefined
-      : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+    question.initialAnswer === undefined &&
+    (customAnswer.trim().length === 0 || pendingUserInputCustomAnswerKeepsSelections(question))
+      ? normalizeSelectedOptionValues(question, draft?.selectedOptionValues)
+      : undefined;
   return {
     customAnswer,
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
@@ -122,7 +146,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    question.allowCustomAnswer !== false &&
+    !pendingUserInputCustomAnswerKeepsSelections(question) &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -156,7 +184,9 @@ export function togglePendingUserInputOptionSelection(
       : [...selectedOptionValues, resolvedOptionValue];
 
     return {
-      customAnswer: "",
+      customAnswer: pendingUserInputCustomAnswerKeepsSelections(question)
+        ? (draft?.customAnswer ?? "")
+        : "",
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),

@@ -1734,7 +1734,11 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
+  /** Multi-select only: typed text answers beside the checked options, as one more array entry. */
+  customAnswerWithSelections: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
+  /** Hint shown in the empty answer box; never the answer. */
+  placeholder: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;

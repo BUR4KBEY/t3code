@@ -14,6 +14,7 @@ import {
 import {
   derivePendingThreadRequests,
   seedUserInputDraftAnswers,
+  type ThreadUserInputQuestion,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -36,6 +37,7 @@ import {
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
+  pendingUserInputCustomAnswerKeepsSelections,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -131,6 +133,14 @@ const selectQuestionUploadsBlocked =
 const selectQuestionPreparations =
   (keys: ReadonlyArray<string>) => (state: { readonly counts: Record<string, number> }) =>
     Object.fromEntries(keys.map((key) => [key, state.counts[key] ?? 0]));
+
+// Writes start from the suggested answer the user was looking at.
+function seededDraft(
+  drafts: Record<string, PendingUserInputDraftAnswer> | undefined,
+  question: ThreadUserInputQuestion,
+): PendingUserInputDraftAnswer | undefined {
+  return seedUserInputDraftAnswers([question], drafts ?? {})[question.id];
+}
 
 function deriveActivePendingDraft(
   scope: PendingUserInputDraftScope,
@@ -268,7 +278,7 @@ function makePendingCustomAnswerSetter(input: {
         ...existing[activePendingRequestKey],
         [questionId]: setPendingUserInputCustomAnswer(
           question,
-          existing[activePendingRequestKey]?.[questionId],
+          seededDraft(existing[activePendingRequestKey], question),
           value,
         ),
       },
@@ -545,6 +555,29 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return false;
     }
+    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    const toggled = (existing: Record<string, Record<string, PendingUserInputDraftAnswer>>) => {
+      if (!question) {
+        return existing;
+      }
+
+      return {
+        ...existing,
+        [activePendingRequestKey]: {
+          ...existing[activePendingRequestKey],
+          [questionId]: togglePendingUserInputOptionSelection(
+            question,
+            seededDraft(existing[activePendingRequestKey], question),
+            optionValue,
+          ),
+        },
+      };
+    };
+    // Typed text and its attachments stay in the answer beside the checked options.
+    if (question && pendingUserInputCustomAnswerKeepsSelections(question)) {
+      setPendingUserInputAnswersByRequestId(toggled);
+      return true;
+    }
     // The option replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.
     const displacedAnswer =
@@ -603,24 +636,7 @@ export function usePendingThreadRequests(input: {
         );
       }
     }
-    setPendingUserInputAnswersByRequestId((existing) => {
-      const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
-      if (!question) {
-        return existing;
-      }
-
-      return {
-        ...existing,
-        [activePendingRequestKey]: {
-          ...existing[activePendingRequestKey],
-          [questionId]: togglePendingUserInputOptionSelection(
-            question,
-            existing[activePendingRequestKey]?.[questionId],
-            optionValue,
-          ),
-        },
-      };
-    });
+    setPendingUserInputAnswersByRequestId(toggled);
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
     return true;

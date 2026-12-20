@@ -199,6 +199,45 @@ it("lets active option digits answer the question before type-to-focus types int
   expect(composerKeys).toEqual(["2", "a", "1"]);
 });
 
+it("keeps checked options pressed while the Other answer is typed", async () => {
+  const features: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "features",
+        header: "Question 1",
+        question: "Editor features",
+        options: [
+          { label: "LSP", description: "LSP", value: "lsp" },
+          { label: "Format on save", description: "Format on save", value: "format" },
+        ],
+        multiSelect: true,
+        customAnswerWithSelections: true,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[features]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{ features: { selectedOptionValues: ["lsp"], customAnswer: "vim mode" } }}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("button", { name: /LSP/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(screen.getByRole("button", { name: /Format on save/ }))
+    .toHaveAttribute("aria-pressed", "false");
+});
+
 it("shows the agent's recommended option preselected", async () => {
   const recommended: PendingUserInput = {
     ...prompt,

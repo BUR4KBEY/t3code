@@ -176,6 +176,27 @@ function withRecommended(field: Field, options: Option[], value: unknown): Optio
       );
 }
 
+/** A text or number field's schema `default` as its prefilled answer, when it is a valid answer. */
+function initialAnswer(
+  field: Field,
+  property: Readonly<Record<string, unknown>>,
+): string | undefined {
+  if (field.kind !== "text" && field.kind !== "number") return undefined;
+  const typed = typedAnswer(field, property.default);
+  if (typeof typed === "number") {
+    const { minimum, maximum } = property;
+    if (typeof minimum === "number" && typed < minimum) return undefined;
+    if (typeof maximum === "number" && typed > maximum) return undefined;
+    return String(typed);
+  }
+  if (typeof typed !== "string" || typed === "") return undefined;
+  const { minLength, maxLength } = property;
+  const length = [...typed].length;
+  if (typeof minLength === "number" && length < minLength) return undefined;
+  if (typeof maxLength === "number" && length > maxLength) return undefined;
+  return typed;
+}
+
 function typedAnswer(
   field: Field,
   answer: unknown,
@@ -286,11 +307,11 @@ export function parseElicitationForm(
     });
   }
   // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
-  // single choice `<id>`: ask them as one question and send custom text to the companion.
-  // Multi-select keeps both fields, since it can answer with options and text.
+  // single choice `<id>`, or the extra answer beside multi-select `<id>`'s checked options:
+  // ask them as one question and send the typed text to the companion.
   const companions = new Map<string, string>();
   for (const [id, field] of fields) {
-    if (field.kind !== "choice" || required.has(id)) continue;
+    if (field.kind === "choice" ? required.has(id) : field.kind !== "multiChoice") continue;
     const companionId = [`${id}__other`, `${id}_other`].find(
       (candidate) => fields.get(candidate)?.kind === "text" && !required.has(candidate),
     );
@@ -304,6 +325,7 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
+    const prefilled = field === undefined ? undefined : initialAnswer(field, property);
     questions.push({
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
@@ -316,6 +338,8 @@ export function parseElicitationForm(
         ? {}
         : { allowCustomAnswer: false }),
       ...(kind === "multiChoice" ? { multiSelect: true } : {}),
+      ...(kind === "multiChoice" && companions.has(id) ? { customAnswerWithSelections: true } : {}),
+      ...(prefilled === undefined ? {} : { initialAnswer: prefilled }),
       ...(field?.kind === "multiChoice" && field.minItems > 1
         ? { minSelections: field.minItems }
         : {}),
@@ -324,6 +348,8 @@ export function parseElicitationForm(
         ? { required: true }
         : {}),
       ...(kind !== "multiChoice" && !required.has(id) ? { required: false } : {}),
+      // A cleared prefilled answer must not stand in for a required one.
+      ...(prefilled !== undefined && required.has(id) ? { required: true } : {}),
     });
   }
   return {
@@ -333,9 +359,33 @@ export function parseElicitationForm(
       for (const [id, field] of fields) {
         if (folded.has(id)) continue;
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
-        const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         const companionId = companions.get(id);
         const companion = companionId === undefined ? undefined : fields.get(companionId);
+        if (field.kind === "multiChoice" && companionId !== undefined && companion !== undefined) {
+          // The typed text arrives as the one entry that names no option.
+          const list = typeof answer === "string" ? (answer === "" ? undefined : [answer]) : answer;
+          const extras = Array.isArray(list)
+            ? list.filter(
+                (entry): entry is string => typeof entry === "string" && !field.values.has(entry),
+              )
+            : [];
+          if (extras.length > 1) return undefined;
+          const selected = Array.isArray(list)
+            ? list.filter((entry) => typeof entry === "string" && field.values.has(entry))
+            : undefined;
+          const other = extras[0] === undefined ? undefined : typedAnswer(companion, extras[0]);
+          // Text alone answers an optional field through its companion only.
+          const typed =
+            selected === undefined ||
+            (selected.length === 0 && other !== undefined && !required.has(id))
+              ? undefined
+              : typedAnswer(field, selected);
+          if (typed !== undefined) entries.push([id, typed]);
+          else if (required.has(id)) return undefined;
+          if (other !== undefined) entries.push([companionId, other]);
+          continue;
+        }
+        const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         if (typed !== undefined) entries.push([id, typed]);
         else if (companionId !== undefined && companion !== undefined) {
           const companionAnswer = typedAnswer(companion, answer);
