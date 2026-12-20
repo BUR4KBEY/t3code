@@ -1,6 +1,7 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+import { useOpenThreadFamily } from "../ThreadRouteView";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
@@ -640,6 +641,7 @@ function SubagentTimelineTooltip(
       ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
       : null;
   const child = useThreadShell(childRef)?.source;
+  useOpenThreadFamily(props.remote ? childRef : props.parentRef, childRef !== null && !child);
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );

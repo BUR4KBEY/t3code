@@ -82,6 +82,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatSessionCost } from "./ThreadDetailsUsage.logic";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -345,6 +347,7 @@ function RemoteSubagentRow(props: {
   const trigger = useSideThreadTrigger();
   const { row, subagent } = props;
   const { remoteChild } = subagent;
+  const locale = useFormattingLocale();
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childShell = useQuietThreadShell(childRef);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
@@ -419,6 +422,11 @@ function RemoteSubagentRow(props: {
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : gt`Open on ${{ label: remoteChild.label }}`}
             </span>
+            {childShell?.source.subagentCost ? (
+              <span className="block tabular-nums">
+                {formatSessionCost(childShell.source.subagentCost, locale)}
+              </span>
+            ) : null}
           </TooltipPopup>
         }
       />

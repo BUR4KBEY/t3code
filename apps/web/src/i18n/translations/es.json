@@ -10706,6 +10706,7 @@
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "178b8ab368ccdcb2": "Coste de la sesión",
   "3d39841c211a62b3": "Coste de esta sesión indicado por el proveedor. Puede diferir de los créditos descontados de tu suscripción.",
+  "4f73bb754f116319": "Agente principal",
   "8af40538c20b27b5": "Según los tiempos de caché del proveedor. No se garantiza la reutilización.",
   "2544eaf1263048e3": "Estimación basada en la duración de caché del proveedor y el último informe de uso. No se garantiza la reutilización.",
   "a0abae4374f0cbdc": "Estimación basada en la duración predeterminada de cinco minutos de la caché de Anthropic. Puede variar según la suscripción. No se garantiza la reutilización.",

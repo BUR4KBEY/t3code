@@ -10671,6 +10671,7 @@
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
   "178b8ab368ccdcb2": "Sessionskostnad",
   "3d39841c211a62b3": "Kostnaden för sessionen enligt leverantören. Den kan skilja sig från de krediter som dras från din prenumeration.",
+  "4f73bb754f116319": "Huvudagent",
   "8af40538c20b27b5": "Utgår från leverantörens tidsuppgifter för cachen. Återanvändning garanteras inte.",
   "2544eaf1263048e3": "Uppskattning utifrån leverantörens cachelivslängd och senaste användningsrapport. Återanvändning garanteras inte.",
   "a0abae4374f0cbdc": "Uppskattat utifrån Anthropics standardtid på fem minuter för cachelagring. Tiden kan variera med abonnemanget. Återanvändning garanteras inte.",

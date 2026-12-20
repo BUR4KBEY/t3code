@@ -514,6 +514,33 @@ export function useDescendantSubagentShells(
   );
 }
 
+const remoteSubagentFamilies = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents;
+    if (!tasks?.some((task) => task.remoteChild)) return [];
+    const seen = new Set<string>();
+    return tasks.flatMap(({ remoteChild, runId }) => {
+      if (!remoteChild || seen.has(threadKey(remoteChild))) return [];
+      seen.add(threadKey(remoteChild));
+      const child = get(environmentThreadShells.quietThreadShellAtom(remoteChild));
+      return child
+        ? [
+            {
+              runId,
+              thread: child.source,
+              descendants: get(environmentThreadShells.descendantSubagentsAtom(remoteChild)),
+            },
+          ]
+        : [];
+    });
+  });
+});
+
+export function useRemoteSubagentFamilies(ref: ScopedThreadRef) {
+  return useAtomValue(remoteSubagentFamilies(threadKey(ref)));
+}
+
 const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
 const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
 

@@ -339,7 +339,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.session && props.usage.projection ? (
               <ThreadDetailsSession
                 usage={props.usage.contextWindow}
-                cost={props.usage.sessionCost}
+                projection={props.usage.projection}
                 cache={cache}
                 environmentId={props.environmentId}
               />

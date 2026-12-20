@@ -26,6 +26,8 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { ThreadHoverCard } from "../ThreadHoverCard";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatSessionCost } from "./ThreadDetailsUsage.logic";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
@@ -43,7 +45,10 @@ export function SubagentTooltipContent(props: {
   elapsed?: ReactNode;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
-    | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
+    | Pick<
+        OrchestrationV2ThreadShell,
+        "branch" | "worktreePath" | "modelSelection" | "subagentCost"
+      >
     | undefined;
   parentProject?: Pick<OrchestrationProjectShell, "workspaceRoot"> | undefined;
   childProject?: Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot"> | undefined;
@@ -52,6 +57,8 @@ export function SubagentTooltipContent(props: {
   progress?: string | null | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
+  const cost = props.childThread?.subagentCost;
   const messages = useMessages();
   const childSelection =
     props.modelSelection ??
@@ -195,7 +202,10 @@ export function SubagentTooltipContent(props: {
                           ? gt({ context: "subagent status" })`interrupted`
                           : (props.status as string).replaceAll("_", " ")}
         </span>
-        {props.elapsed}
+        <span className="flex flex-wrap justify-end gap-x-2 tabular-nums">
+          {cost ? <span>{formatSessionCost(cost, locale)}</span> : null}
+          {props.elapsed}
+        </span>
       </div>
       {metadata.map(({ label, value }, index) => {
         const Icon =

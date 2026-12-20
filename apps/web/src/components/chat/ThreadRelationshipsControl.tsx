@@ -87,6 +87,8 @@ import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestr
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatSessionCost } from "./ThreadDetailsUsage.logic";
 import { AgentDevenvPill } from "./AgentDevenv";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
@@ -283,7 +285,7 @@ function LineageSubagentTooltip({
 }) {
   // Idle children may be omitted from the shell. Read their family only while the card is open.
   const family = useEnvironmentQuery(
-    props.origin === "app_owned" && props.childThread === undefined
+    props.childThread === undefined
       ? orchestrationEnvironment.threadFamily({
           environmentId: childRef.environmentId,
           input: { threadId: childRef.threadId },
@@ -322,6 +324,7 @@ function RemoteSubagentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
+  const locale = useFormattingLocale();
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const child = useQuietThreadShell(childRef);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
@@ -401,6 +404,11 @@ function RemoteSubagentRow(props: {
                 : gt`Open on ${{ label: remoteChild.label }}`
             }
           />
+          {child?.source.subagentCost ? (
+            <span className="block tabular-nums">
+              {formatSessionCost(child.source.subagentCost, locale)}
+            </span>
+          ) : null}
         </TooltipPopup>
       </Tooltip>
     </li>
