@@ -164,6 +164,18 @@ function optionValue(option: Option): string {
   return option.value ?? option.label;
 }
 
+/** Marks the options a schema `default` picks, when the default is a valid answer. */
+function withRecommended(field: Field, options: Option[], value: unknown): Option[] {
+  if (value === undefined || field.kind === "text" || field.kind === "number") return options;
+  const typed = typedAnswer(field, value);
+  const picked = new Set(Array.isArray(typed) ? typed : typed === undefined ? [] : [String(typed)]);
+  return picked.size === 0
+    ? options
+    : options.map((option) =>
+        picked.has(optionValue(option)) ? { ...option, recommended: true } : option,
+      );
+}
+
 function typedAnswer(
   field: Field,
   answer: unknown,
@@ -267,7 +279,11 @@ export function parseElicitationForm(
     // Question ids must survive the contract's trim to round-trip answers.
     if (property === undefined || parsed === undefined || text(id) !== id) return undefined;
     fields.set(id, parsed.field);
-    parsedFields.push({ id, property, options: parsed.options });
+    parsedFields.push({
+      id,
+      property,
+      options: withRecommended(parsed.field, parsed.options, property.default),
+    });
   }
   // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
   // single choice `<id>`: ask them as one question and send custom text to the companion.
