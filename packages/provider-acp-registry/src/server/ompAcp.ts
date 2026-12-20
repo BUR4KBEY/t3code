@@ -522,7 +522,7 @@ export function makeOmpBridgeHost(testHooks?: {
     if (!bridge.connected) return;
     // omp names a main agent after the session it first created, which a loaded or forked
     // session replaces; the runtime's root session is the one T3 knows.
-    if (message.t === "jobs" || message.t === "usage") {
+    if (message.t === "jobs" || (message.t === "usage" && message.agent.kind === "main")) {
       if (message.agent.kind !== "main" || !message.agent.id.startsWith(MAIN_AGENT_PREFIX)) return;
       const sessionId = yield* context.rootSessionId;
       if (sessionId === null) return;
@@ -536,6 +536,8 @@ export function makeOmpBridgeHost(testHooks?: {
     const sessionId = yield* context.rootSessionId;
     if (sessionId === null) return;
     const childSessionId = `${CHILD_SESSION_PREFIX}${message.agent.id}`;
+    if (message.t === "usage")
+      return yield* context.publishContextUsage(childSessionId, message.usage);
     if (message.t === "end") {
       state.liveChildren.delete(message.agent.id);
       return yield* context.finishSubagent({

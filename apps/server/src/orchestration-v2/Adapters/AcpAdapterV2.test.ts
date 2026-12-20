@@ -4458,7 +4458,7 @@ describe("AcpAdapterV2", () => {
                 client = NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!);
                 client.setEncoding("utf8");
                 client.on("data", (chunk: string) => Queue.offerUnsafe(fromT3, chunk));
-                yield* send({ t: "hello", version: 2 });
+                yield* send({ t: "hello", version: 3 });
               }
               const runtime = yield* makeMockRuntime({
                 childProcessSpawner,
@@ -4494,7 +4494,7 @@ describe("AcpAdapterV2", () => {
                           usage: {
                             usedTokens: 12_000,
                             maxTokens: 200_000,
-                            cost: { amount: 0.42, currency: "USD" },
+                            cost: { amount: 0.42, currency: "USD", subagentAmount: 0.12 },
                             lastModelRequest: {
                               model: "claude-haiku-5-5",
                               startedAt: 1234,
@@ -4503,10 +4503,17 @@ describe("AcpAdapterV2", () => {
                           },
                         });
                         yield* awaitHandled("usage");
+                        yield* send({
+                          t: "usage",
+                          agent: alpha,
+                          usage: { usedTokens: 400, cost: { amount: 0.12, currency: "USD" } },
+                        });
+                        yield* awaitHandled("usage");
                         yield* update({
                           sessionUpdate: "usage_update",
                           used: 12_345,
                           size: 200_000,
+                          cost: { amount: 0.42, currency: "USD" },
                         });
                         const tool = { t: "tool", agent: alpha, id: "read-1", name: "read" };
                         yield* send({
@@ -4632,10 +4639,19 @@ describe("AcpAdapterV2", () => {
             : [],
         );
         assert.equal(reports[0]?.usedTokens, 12_000);
+        const childId = subagentsByNativeId(omp.seen).get("task-1:0")?.providerThreadId;
+        assert.isTrue(
+          omp.seen.some(
+            (event) =>
+              event.type === "provider_thread.updated" &&
+              event.providerThread.id === childId &&
+              event.providerThread.contextUsage?.cost?.amount === 0.12,
+          ),
+        );
         assert.deepEqual(reports.at(-1), {
           usedTokens: 12_345,
           maxTokens: 200_000,
-          cost: { amount: 0.42, currency: "USD" },
+          cost: { amount: 0.42, currency: "USD", subagentAmount: 0.12 },
           lastModelRequest: {
             model: "claude-haiku-5-5",
             startedAt: 1234,
