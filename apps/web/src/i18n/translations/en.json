@@ -10548,8 +10548,6 @@
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],
   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
   "178b8ab368ccdcb2": "Session cost",
-  "3d39841c211a62b3": "Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.",
-  "4f73bb754f116319": "Main agent",
   "8af40538c20b27b5": "Based on the provider’s cache timing. Reuse is not guaranteed.",
   "2544eaf1263048e3": "Estimated from the provider’s cache lifetime and last usage report. Reuse is not guaranteed.",
   "a0abae4374f0cbdc": "Estimated from Anthropic’s default five-minute cache lifetime. Subscription timing can differ. Reuse is not guaranteed.",

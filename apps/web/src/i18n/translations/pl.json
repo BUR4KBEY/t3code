@@ -11704,8 +11704,6 @@
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
   "178b8ab368ccdcb2": "Koszt sesji",
-  "3d39841c211a62b3": "Koszt tej sesji podany przez dostawcę. Może różnić się od liczby kredytów odjętych z subskrypcji.",
-  "4f73bb754f116319": "Agent główny",
   "8af40538c20b27b5": "Na podstawie czasu pamięci podręcznej podanego przez dostawcę. Ponowne użycie nie jest gwarantowane.",
   "2544eaf1263048e3": "Szacunek na podstawie czasu przechowywania u dostawcy i ostatniego raportu użycia. Ponowne użycie nie jest gwarantowane.",
   "a0abae4374f0cbdc": "Szacunek na podstawie domyślnego czasu przechowywania w pamięci podręcznej Anthropic (5 minut). Czas może zależeć od subskrypcji. Ponowne użycie nie jest gwarantowane.",

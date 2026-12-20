@@ -27,12 +27,25 @@ import * as DateTime from "effect/DateTime";
 
 type Cost = NonNullable<ThreadTokenUsageSnapshot["cost"]>;
 
-export function formatSessionCost({ amount, currency }: Cost, locale: string | undefined) {
-  return `${currency} ${amount.toLocaleString(locale, {
+function formatAmount(amount: number, locale: string | undefined) {
+  return amount.toLocaleString(locale, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 12,
-    ...(amount !== 0 && Math.abs(amount) < 1e-12 ? { notation: "scientific" } : {}),
-  })}`;
+    maximumFractionDigits: 2,
+    roundingMode: "floor",
+  });
+}
+
+export function formatSessionCost({ amount, currency }: Cost, locale: string | undefined) {
+  const value = formatAmount(amount, locale);
+  return currency === "USD" ? `$${value}` : `${currency} ${value}`;
+}
+
+export function formatSessionCostRow(
+  cost: Cost & { mainAmount: number },
+  locale: string | undefined,
+) {
+  const main = formatSessionCost({ amount: cost.mainAmount, currency: cost.currency }, locale);
+  return cost.subagentAmount ? `${main} (+${formatAmount(cost.subagentAmount, locale)})` : main;
 }
 
 export function resolveSessionCost(
@@ -49,7 +62,8 @@ export function resolveSessionCost(
   );
   const cost = active?.contextUsage?.cost;
   if (!active || !cost) return null;
-  if (descendants.length === 0 && remote.length === 0) return cost;
+  const mainAmount = cost.amount - (cost.subagentAmount ?? 0);
+  if (descendants.length === 0 && remote.length === 0) return { ...cost, mainAmount };
 
   // The detail window can omit older runs. For those children use the session start as a boundary.
   const runs = new Map(projection.runs.map((run) => [run.id, run]));
@@ -89,13 +103,12 @@ export function resolveSessionCost(
     delegated += spend(family.thread);
     for (const child of family.descendants) delegated += spend(child);
   }
-  return delegated === 0
-    ? cost
-    : {
-        currency: cost.currency,
-        amount: cost.amount + delegated,
-        subagentAmount: (cost.subagentAmount ?? 0) + delegated,
-      };
+  return {
+    currency: cost.currency,
+    amount: cost.amount + delegated,
+    mainAmount,
+    subagentAmount: (cost.subagentAmount ?? 0) + delegated,
+  };
 }
 
 export type PromptCacheWindow = {
