@@ -139,6 +139,7 @@ const question = Schema.Struct({
       description: Schema.String,
       value: Schema.optional(Schema.String),
       preview: Schema.optional(Schema.String),
+      recommended: Schema.optional(Schema.Boolean),
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),

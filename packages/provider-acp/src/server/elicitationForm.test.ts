@@ -199,6 +199,61 @@ describe("parseElicitationForm", () => {
   });
 });
 
+describe("parseElicitationForm defaults", () => {
+  const recommended = (property: Record<string, unknown>) => {
+    const form = parseElicitationForm({ type: "object", properties: { pick: property } }, "Pick");
+    assert(form !== undefined);
+    const [question] = form.questions;
+    assert(question !== undefined);
+    return {
+      options: question.options,
+      values: question.options.filter((option) => option.recommended).map((option) => option.value),
+      content: (answer: unknown) => form.content({ pick: answer }),
+    };
+  };
+  const oneOf = [
+    { const: "a", title: "A" },
+    { const: "b", title: "B" },
+    { const: "c", title: "C" },
+  ];
+
+  it("marks a valid default as the recommended answer, which submits as typed", () => {
+    const single = recommended({ type: "string", title: "One", oneOf, default: "b" });
+    assert.deepStrictEqual(single.values, ["b"]);
+    assert.deepStrictEqual(single.content("b"), { pick: "b" });
+
+    const many = recommended({
+      type: "array",
+      title: "Many",
+      items: { anyOf: oneOf },
+      default: ["a", "zzz", "c"],
+    });
+    assert.deepStrictEqual(many.values, ["a", "c"]);
+    assert.deepStrictEqual(many.content(["a", "c"]), { pick: ["a", "c"] });
+
+    const lone = recommended({ type: "boolean", title: "Agree", default: true });
+    assert.deepStrictEqual(lone.values, ["true"]);
+    assert.deepStrictEqual(lone.content("true"), { pick: true });
+  });
+
+  it("ignores a default that is not a valid answer", () => {
+    const plain = recommended({ type: "string", title: "One", oneOf });
+    for (const property of [
+      { type: "string", title: "One", oneOf, default: "zzz" },
+      { type: "array", title: "Many", items: { anyOf: oneOf }, default: ["zzz"] },
+      { type: "array", title: "Many", items: { anyOf: oneOf }, maxItems: 1, default: ["a", "b"] },
+      { type: "boolean", title: "Agree", default: "maybe" },
+    ]) {
+      assert.deepStrictEqual(recommended(property).values, []);
+    }
+    assert.deepStrictEqual(plain.options, [
+      { label: "A", description: "A", value: "a" },
+      { label: "B", description: "B", value: "b" },
+      { label: "C", description: "C", value: "c" },
+    ]);
+  });
+});
+
 describe("withOptionalChoices", () => {
   const choice = (id: string) => ({
     id,

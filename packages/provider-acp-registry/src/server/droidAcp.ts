@@ -20,6 +20,7 @@ const isDroidQuestion = Schema.is(
         title: TrimmedNonEmptyString,
       }),
     ),
+    default: Schema.optional(Schema.Unknown),
   }),
 );
 const isDroidCompanion = Schema.is(Schema.Struct({ type: Schema.Literal("string") }));
@@ -37,7 +38,12 @@ export const extractDroidElicitationForm: NonNullable<
     if (!isDroidQuestion(field) || !isDroidCompanion(properties[`${id}_other`])) return undefined;
     const options = field.oneOf
       .filter((option) => option.const !== "other")
-      .map((option) => ({ label: option.title, description: option.title, value: option.const }));
+      .map((option) => ({
+        label: option.title,
+        description: option.title,
+        value: option.const,
+        ...(option.const === field.default ? { recommended: true } : {}),
+      }));
     if (options.length === 0 || !field.oneOf.some((option) => option.const === "other")) {
       return undefined;
     }

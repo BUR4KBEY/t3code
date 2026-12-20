@@ -72,6 +72,7 @@ const isQuestion = Schema.is(
     description: Schema.optional(Schema.String),
     type: Schema.Literal("string"),
     oneOf: Schema.Array(choice),
+    default: Schema.optional(Schema.Unknown),
   }),
 );
 const isCompanion = Schema.is(
@@ -134,6 +135,7 @@ function extractAskDialogForm(request: ElicitationRequest): ElicitationQuestionF
         label: option.title,
         value: option.const,
         description: option.description?.trim() || option.title,
+        ...(option.const === field.default ? { recommended: true } : {}),
       })),
     });
   }
