@@ -353,17 +353,31 @@ export interface PendingThreadRequests {
 
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
   questions: ReadonlyArray<
-    Pick<OrchestrationV2UserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">
+    Pick<
+      OrchestrationV2UserInputQuestion,
+      "id" | "options" | "multiSelect" | "allowCustomAnswer" | "initialAnswer"
+    >
   >,
   drafts: Record<string, Draft>,
-): Record<string, Draft | { customAnswer: string }> {
+): Record<string, Draft | { customAnswer: string } | { selectedOptionValues: string[] }> {
   // Entries, not assignment, so an id such as `__proto__` becomes an own draft.
-  const seeds = questions.flatMap((question) =>
-    question.initialAnswer === undefined ||
-    question.allowCustomAnswer === false ||
-    Object.hasOwn(drafts, question.id)
-      ? []
-      : [[question.id, { customAnswer: question.initialAnswer }] as const],
+  const seeds = questions.flatMap(
+    (question): Array<[string, { customAnswer: string } | { selectedOptionValues: string[] }]> => {
+      if (Object.hasOwn(drafts, question.id)) return [];
+      if (question.initialAnswer !== undefined && question.allowCustomAnswer !== false) {
+        return [[question.id, { customAnswer: question.initialAnswer }]];
+      }
+      const recommended = question.options
+        .filter((option) => option.recommended)
+        .map((option) => option.value ?? option.label);
+      if (recommended.length === 0) return [];
+      return [
+        [
+          question.id,
+          { selectedOptionValues: question.multiSelect ? recommended : recommended.slice(0, 1) },
+        ],
+      ];
+    },
   );
   return seeds.length === 0 ? drafts : { ...drafts, ...Object.fromEntries(seeds) };
 }

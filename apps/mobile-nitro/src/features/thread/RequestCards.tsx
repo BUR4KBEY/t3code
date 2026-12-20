@@ -424,6 +424,11 @@ export function PendingUserInputCard(props: {
                           >
                             {option.label}
                           </Text>
+                          {option.recommended ? (
+                            <Text fontSize={12} color={theme.primary}>
+                              {m(msg("Recommended"))}
+                            </Text>
+                          ) : null}
                           {description ? (
                             <Text fontSize={14} lineHeight={20} color={theme.muted}>
                               {description}
