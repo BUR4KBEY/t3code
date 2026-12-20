@@ -72,6 +72,8 @@ The worker is [`UsageThresholdPauseWorker.ts`](./apps/server/src/orchestration-v
 
 omp's `ask` tool sends an HTML form, one `<fieldset>` per question. The generic ACP form mapping showed each legend as the card's small header and "Fill in the form" as every question. The fork's omp mapping in [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts) shows the legend as the question, numbers the questions, and uses the form's intro text as the header when there is one. Options and the typed "Other" answer work as before. The older `qN` / `qN__other` askDialog form is still mapped the same way.
 
+A text or number input's `placeholder` shows as the grey placeholder of the answer box, not as the question, and its `value` opens as the answer (for any ACP agent, when the value is valid). A checkbox group with an "Other" box is one step: the typed text is sent beside the checked boxes, and the server splits it back into the `<id>__other` field. That rides on a fork-only question flag, `customAnswerWithSelections`, so Claude, Codex and other multi-selects keep replacing the checked boxes with typed text.
+
 ### omp subagents and background jobs
 
 Upstream runs omp through the generic ACP Registry adapter, which shows a `task` call as a plain tool row and never shows background jobs. The fork gives omp the same subagent and background-work views Claude gets:
