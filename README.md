@@ -28,6 +28,8 @@ Existing threads pick up the indicator on their next message.
 
 Enable **Session** in **Settings → Appearance → Thread details** on web or desktop to see context, session cost and the cache window together. With the omp bridge, the card updates after each model reply, even while tools are running, and the cache window uses omp’s own cache lifetime for the model and your retention setting. Cost is the provider’s session total, not subscription credits. When no cache timing is reported, `~` marks an estimate from the last model output: five minutes for Claude or 30 minutes for GPT-6.3 Astra. Reuse isn’t guaranteed.
 
+**Session cost** includes reported costs from delegated threads and their nested subagents in the same currency. Hover over the total for the main agent and subagent breakdown, or over a subagent for its own cost beside the elapsed time. Provider-native work already included in the provider total isn’t added again. Older sessions may lack a breakdown.
+
 For totals across threads, the fork adds an `omp` usage provider that reads omp's session files from `~/.omp/agent/sessions`. Each assistant message in those files records its tokens and `cost.total`, so the cost on Usage is omp's own number, not an estimate.
 
 omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. The reader is attached to the `acpRegistry` driver in `apps/server/src/provider/builtInDrivers.ts`.
