@@ -10840,8 +10840,6 @@
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " Tokens genutzt"],
   "e284d76bb8a2f715": [["used"], " von ", ["max"], " Tokens"],
   "178b8ab368ccdcb2": "Sitzungskosten",
-  "3d39841c211a62b3": "Vom Anbieter gemeldete Kosten für diese Sitzung. Sie können vom abgezogenen Abo-Guthaben abweichen.",
-  "4f73bb754f116319": "Hauptagent",
   "8af40538c20b27b5": "Basiert auf den Zeitangaben des Anbieters zum Cache. Eine Wiederverwendung ist nicht garantiert.",
   "2544eaf1263048e3": "Geschätzt anhand der Cache-Lebensdauer des Anbieters und des letzten Nutzungsberichts. Eine Wiederverwendung ist nicht garantiert.",
   "a0abae4374f0cbdc": "Schätzung anhand der standardmäßigen Cache-Dauer von fünf Minuten bei Anthropic. Bei Abos kann die Dauer abweichen. Die Wiederverwendung ist nicht garantiert.",

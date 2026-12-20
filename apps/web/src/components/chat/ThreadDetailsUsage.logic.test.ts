@@ -20,6 +20,7 @@ import {
   poolSources,
   resolvePromptCacheWindow,
   formatSessionCost,
+  formatSessionCostRow,
   resolveSessionCost,
   resolveThreadDetailsLimits,
 } from "./ThreadDetailsUsage.logic";
@@ -150,7 +151,23 @@ it("adds delegated session totals once without rebilling native work or previous
     },
     subagentCost: { amount: 8.3870794, currency: "USD" },
   };
-  expect(formatSessionCost(resolveSessionCost(projection, [child])!, "en")).toBe("USD 9.2148772");
+  const session = resolveSessionCost(projection, [child])!;
+  expect(formatSessionCost(session, "en")).toBe("$9.21");
+  expect(formatSessionCostRow(session, "en")).toBe("$0.82 (+8.38)");
+  expect(formatSessionCostRow(resolveSessionCost(projection, [])!, "en")).toBe("$0.82");
+  expect(
+    formatSessionCostRow(
+      { currency: "USD", amount: 1.42, mainAmount: 0.189, subagentAmount: 1.231 },
+      "en",
+    ),
+  ).toBe("$0.18 (+1.23)");
+  expect(
+    formatSessionCostRow(
+      { currency: "USD", amount: 12.168, mainAmount: 9.729, subagentAmount: 2.439 },
+      "en",
+    ),
+  ).toBe("$9.72 (+2.43)");
+  expect(formatSessionCost({ amount: 1.15, currency: "USD" }, "en")).toBe("$1.15");
   const nested = {
     ...child,
     id: ThreadId.make("nested"),
@@ -188,6 +205,7 @@ it("adds delegated session totals once without rebilling native work or previous
   );
   expect(linked?.amount).toBeCloseTo(10.2148772, 10);
   expect(linked?.subagentAmount).toBeCloseTo(9.5870794, 10);
+  expect(formatSessionCostRow(linked!, "en")).toBe("$0.62 (+9.58)");
   expect(resolveSessionCost(base, [child])).toBeNull();
 });
 

@@ -47,6 +47,7 @@ import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   formatSessionCost,
+  formatSessionCostRow,
   resolveSessionCost,
   nextPoolReset,
   poolSources,
@@ -294,35 +295,16 @@ function CostRow({
     useDescendantSubagentShells(ref),
     useRemoteSubagentFamilies(ref),
   );
-  const label = gt`Session cost`;
-  const value = cost ? formatSessionCost(cost, locale) : gt`Unavailable`;
-  const note = gt`Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.`;
-  if (!cost?.subagentAmount) return <SessionRow label={label} value={value} tooltip={note} />;
-  const main = gt`Main agent`;
-  const children = gt`Subagents`;
-  const mainValue = formatSessionCost(
-    { ...cost, amount: cost.amount - cost.subagentAmount },
-    locale,
-  );
-  const childrenValue = formatSessionCost({ ...cost, amount: cost.subagentAmount }, locale);
+  const value = cost ? formatSessionCostRow(cost, locale) : gt`Unavailable`;
   return (
     <UsageRow
-      label={label}
+      label={gt`Session cost`}
       value={value}
+      ariaValue={cost?.subagentAmount ? formatSessionCost(cost, locale) : value}
+      description={cost?.subagentAmount ? [value] : []}
       fill={null}
       tone={null}
-      description={[`${main}: ${mainValue}`, `${children}: ${childrenValue}`, note]}
-      tooltip={
-        <>
-          <div className="mb-1 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
-            <span>{main}</span>
-            <span className="text-end">{mainValue}</span>
-            <span>{children}</span>
-            <span className="text-end">{childrenValue}</span>
-          </div>
-          <span className="text-muted-foreground">{note}</span>
-        </>
-      }
+      tooltip={null}
     />
   );
 }
@@ -567,10 +549,14 @@ export function UsageRow({
     ),
   };
   return (
-    <Tooltip>
+    <Tooltip disabled={tooltip === null}>
       <TooltipTrigger
         render={
-          opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
+          opensUsage ? (
+            <Link to="/usage" {...rowProps} />
+          ) : (
+            <div tabIndex={tooltip === null ? undefined : 0} {...rowProps} />
+          )
         }
       >
         <span className="max-w-28 truncate text-muted-foreground group-hover:text-foreground">

@@ -10745,8 +10745,6 @@
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "178b8ab368ccdcb2": "Custo da sessão",
-  "3d39841c211a62b3": "Custo desta sessão informado pelo provedor. Pode ser diferente dos créditos descontados da assinatura.",
-  "4f73bb754f116319": "Agente principal",
   "8af40538c20b27b5": "Com base nos tempos de cache informados pelo provedor. A reutilização não é garantida.",
   "2544eaf1263048e3": "Estimativa com base na duração do cache do provedor e no último relatório de uso. A reutilização não é garantida.",
   "a0abae4374f0cbdc": "Estimativa baseada na duração padrão de cinco minutos do cache da Anthropic. O tempo pode variar conforme a assinatura. A reutilização não é garantida.",
