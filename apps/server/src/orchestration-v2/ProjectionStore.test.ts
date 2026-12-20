@@ -3111,6 +3111,34 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     yield* createThread({ name: "root", worktreePath });
     yield* createThread({ name: "child", parent: "root", root: "root", worktreePath });
     yield* createThread({ name: "grandchild", parent: "child", root: "root" });
+    const cost = { amount: 8.3870794, currency: "USD" };
+    yield* store.apply({
+      id: EventId.make("event:family:child-usage"),
+      type: "provider-thread.updated",
+      threadId: id("child"),
+      occurredAt: now,
+      payload: {
+        id: ProviderThreadId.make("provider-thread:family:child"),
+        appThreadId: id("child"),
+        driver,
+        providerInstanceId,
+        providerSessionId: null,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        status: "idle",
+        contextUsage: { usedTokens: 100, cost },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const snapshot = yield* store.getShellSnapshot({ location: "active", familyOf: id("root") });
+    assert.deepEqual(snapshot.threads.find((row) => row.id === id("child"))?.subagentCost, cost);
+    assert.deepEqual((yield* store.getThreadShell(id("child")))?.subagentCost, cost);
     yield* createThread({ name: "archived-child", parent: "root", root: "root", archived: true });
     yield* createThread({ name: "other", worktreePath: "/repo" });
     yield* createThread({ name: "other-child", parent: "other", root: "other", worktreePath });

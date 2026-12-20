@@ -55,6 +55,8 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
     Schema.Struct({
       amount: Schema.Number.check(Schema.isFinite()),
       currency: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(32)),
+      /** Native subagent spend already included in amount, when reported separately. */
+      subagentAmount: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
     }),
   ),
 });

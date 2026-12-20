@@ -2,7 +2,7 @@
  * Bumped on any wire change; T3 ignores a bridge that says another version.
  * The extension source is embedded so it ships inside every server build, single executables included.
  */
-export const OMP_BRIDGE_PROTOCOL_VERSION = 2;
+export const OMP_BRIDGE_PROTOCOL_VERSION = 3;
 
 /** Environment variable that tells the extension where T3's bridge socket listens. */
 export const OMP_BRIDGE_SOCKET_ENV = "T3_OMP_BRIDGE_SOCKET";
@@ -17,6 +17,7 @@ const socketPath = process.env.${OMP_BRIDGE_SOCKET_ENV};
 const children = new Map();
 // omp's package exports; set by the factory.
 let omp;
+let main;
 let socket;
 let pending = "";
 
@@ -117,6 +118,7 @@ export default function t3Bridge(pi) {
       return;
     }
     if (ctx.agent.kind !== "main") return;
+    main = ctx;
     // omp reports no event when a background job settles, so watch the roster.
     let last = "";
     ctx.setInterval(() => {
@@ -138,6 +140,7 @@ export default function t3Bridge(pi) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     if (ctx.agent.kind === "sub") children.delete(ctx.agent.id);
+    if (ctx.agent.kind === "main") main = undefined;
   });
 
   pi.on("agent_start", (_event, ctx) => {
@@ -145,45 +148,48 @@ export default function t3Bridge(pi) {
     if (ctx.agent.kind === "sub") children.set(ctx.agent.id, ctx);
   });
 
+  function publishUsage(ctx, message) {
+    const context = ctx.getContextUsage();
+    if (context?.tokens == null) return;
+    const usage = ctx.sessionManager.getUsageStatistics();
+    // message_end can run before omp appends this reply to its usage index.
+    const leaf = ctx.sessionManager.getLeafEntry();
+    const indexed = leaf?.message?.role === "assistant" && leaf.message.timestamp === message?.timestamp;
+    const pendingCost = indexed ? 0 : message?.usage?.cost?.total ?? 0;
+    const session = omp?.AgentRegistry?.global().get(ctx.agent.id)?.session;
+    const tree = session?.getSubagentTreeSpend?.().cost ?? 0;
+    // As in omp ACP, task results already include some of the subagent tree's spend.
+    const children = usage.subagentCost ?? 0;
+    const subagentAmount = Math.max(tree, children);
+    const amount = Math.max(0, usage.cost - children) + subagentAmount + pendingCost;
+    const split = message?.usage?.cttl;
+    const minutes = split?.ephemeral1h > 0 ? 60 : split?.ephemeral5m > 0 ? 5 : 0;
+    // A full cache hit has no split; use omp's own tier and catalog TTL.
+    const promptCacheTtlMs = minutes ? minutes * 60000 : session?.getPromptCacheStatus?.()?.ttlMs;
+    send({
+      t: "usage",
+      agent: who(ctx),
+      usage: {
+        usedTokens: context.tokens,
+        maxTokens: context.contextWindow > 0 ? context.contextWindow : undefined,
+        cost: amount > 0 ? { amount, currency: "USD", subagentAmount } : undefined,
+        lastModelRequest: message?.model && Number.isFinite(message.timestamp)
+          ? {
+              model: message.model,
+              startedAt: message.timestamp,
+              promptCacheTtlMs: promptCacheTtlMs > 0 ? promptCacheTtlMs : undefined,
+            }
+          : undefined,
+      },
+    });
+  }
+
   // ACP only sends usage when the entire prompt settles, possibly many tool rounds later.
   pi.on("message_end", (event, ctx) => {
     if (event.message.role !== "assistant") return;
-    if (ctx.agent.kind === "main") {
-      const context = ctx.getContextUsage();
-      if (context?.tokens == null) return;
-      const usage = ctx.sessionManager.getUsageStatistics();
-      // message_end can run before omp appends this reply to its usage index.
-      const leaf = ctx.sessionManager.getLeafEntry();
-      const indexed = leaf?.message?.role === "assistant" && leaf.message.timestamp === event.message.timestamp;
-      const pendingCost = indexed ? 0 : event.message.usage?.cost?.total ?? 0;
-      const session = omp?.AgentRegistry?.global().get(ctx.agent.id)?.session;
-      const tree = session?.getSubagentTreeSpend?.().cost ?? 0;
-      // As in omp ACP, task results already include some of the subagent tree's spend.
-      const children = usage.subagentCost ?? 0;
-      const amount = Math.max(0, usage.cost - children) + Math.max(tree, children) + pendingCost;
-      const split = event.message.usage?.cttl;
-      const minutes = split?.ephemeral1h > 0 ? 60 : split?.ephemeral5m > 0 ? 5 : 0;
-      // A full cache hit has no split; omp's own tier (settings, OAuth 1h default) and catalog TTL apply.
-      const promptCacheTtlMs = minutes ? minutes * 60000 : session?.getPromptCacheStatus?.()?.ttlMs;
-      send({
-        t: "usage",
-        agent: who(ctx),
-        usage: {
-          usedTokens: context.tokens,
-          maxTokens: context.contextWindow > 0 ? context.contextWindow : undefined,
-          cost: amount > 0 ? { amount, currency: "USD" } : undefined,
-          lastModelRequest: event.message.model && Number.isFinite(event.message.timestamp)
-            ? {
-                model: event.message.model,
-                startedAt: event.message.timestamp,
-                promptCacheTtlMs: promptCacheTtlMs > 0 ? promptCacheTtlMs : undefined,
-              }
-            : undefined,
-        },
-      });
-      return;
-    }
+    if (ctx.agent.kind === "main") return publishUsage(ctx, event.message);
     if (ctx.agent.kind !== "sub") return;
+    if (ctx.agent.parentId === main?.agent.id) publishUsage(ctx, event.message);
     const body = text(event.message);
     if (body.trim().length === 0) return;
     nextMessage += 1;
@@ -232,6 +238,8 @@ export default function t3Bridge(pi) {
           ? "failed"
           : "completed";
     const result = last ? text(last) || last.errorMessage || null : null;
+    // A background child can finish after the main session's final reply.
+    if (main && ctx.agent.parentId === main.agent.id) publishUsage(main);
     send({ t: "end", agent: who(ctx), status, result: result === null ? null : clip(result) });
   });
 }

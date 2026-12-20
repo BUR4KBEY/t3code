@@ -3678,7 +3678,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // ACP reports cumulative cost optionally and has no cache clock of its own.
           const usage = {
             ...report,
-            ...(report.cost === undefined && previous?.cost ? { cost: previous.cost } : {}),
+            ...(previous?.cost &&
+            (report.cost === undefined ||
+              (report.cost.subagentAmount === undefined &&
+                report.cost.currency === previous.cost.currency &&
+                report.cost.amount === previous.cost.amount))
+              ? { cost: previous.cost }
+              : {}),
             ...(report.lastModelRequest === undefined && previous?.lastModelRequest
               ? { lastModelRequest: previous.lastModelRequest }
               : {}),
@@ -9902,7 +9908,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   handlerGeneration,
                   Effect.gen(function* () {
                     const context = yield* Ref.get(activeTurn);
-                    if (context?.nativeThreadId !== sessionId || context.finalized) return;
+                    if (!context || context.finalized) return;
+                    if (
+                      context.nativeThreadId !== sessionId &&
+                      !context.subagentsBySessionId.has(sessionId)
+                    )
+                      return;
                     yield* recordContextUsage(sessionId, context, usage);
                     yield* publishProviderThreadState(sessionId, context);
                   }),

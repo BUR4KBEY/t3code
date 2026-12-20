@@ -66,6 +66,7 @@ import type {
 import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  isDelegatedAppThread,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -2267,11 +2268,7 @@ export function threadShellFromProjection(
       projection.providerThreads,
       projection.thread.activeProviderThreadId,
     ),
-    agentDevenv: providerDevenvForShell(
-      projection.thread.id,
-      projection.providerThreads,
-      projection.thread.activeProviderThreadId,
-    ),
+    ...providerDetailsForShell(projection.thread, projection.providerThreads),
     itemCount: activeLocalTurnItems(projection).length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: projection.thread.createdAt,
@@ -2330,16 +2327,19 @@ function activeProviderGoalForShell(
 }
 
 /** Provider-native subagent threads have no active provider thread; their own one carries it. */
-function providerDevenvForShell(
-  threadId: ThreadId,
-  providerThreads: ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>,
-  activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
-): OrchestrationV2ThreadShell["agentDevenv"] {
+function providerDetailsForShell(
+  thread: OrchestrationV2AppThread,
+  providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>,
+) {
   const providerThread =
-    activeProviderThreadId === null
-      ? providerThreads.findLast((thread) => thread.appThreadId === threadId)
-      : providerThreads.find((thread) => thread.id === activeProviderThreadId);
-  return providerThread?.nativeMetadata?.agentDevenv ?? null;
+    thread.activeProviderThreadId === null
+      ? providerThreads.findLast((entry) => entry.appThreadId === thread.id)
+      : providerThreads.find((entry) => entry.id === thread.activeProviderThreadId);
+  const cost = providerThread?.contextUsage?.cost;
+  return {
+    agentDevenv: providerThread?.nativeMetadata?.agentDevenv ?? null,
+    ...(cost && isDelegatedAppThread(thread) ? { subagentCost: cost } : {}),
+  };
 }
 
 function isSilentRunForShell(
@@ -2415,7 +2415,7 @@ type ShellThreadState = {
   readonly runningSubagentCount: number;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
-  readonly agentDevenv: OrchestrationV2ThreadShell["agentDevenv"];
+  readonly providerDetails: Pick<OrchestrationV2ThreadShell, "agentDevenv" | "subagentCost">;
   readonly itemCount: number;
   readonly runlessItemCount: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
@@ -2605,7 +2605,7 @@ function shellFromState(input: {
       : {}),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
-    agentDevenv: input.state.agentDevenv,
+    ...input.state.providerDetails,
     itemCount: input.state.itemCount,
     visibleItemCount: input.visibleItemCount,
     createdAt: input.state.thread.createdAt,
@@ -11603,11 +11603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerThreadsByThreadId.get(thread.id) ?? [],
             thread.activeProviderThreadId,
           ),
-          agentDevenv: providerDevenvForShell(
-            thread.id,
-            providerThreadsByThreadId.get(thread.id) ?? [],
-            thread.activeProviderThreadId,
-          ),
+          providerDetails: providerDetailsForShell(thread, providerThreads),
           itemCount: shellItemCountsByThreadId.get(thread.id)?.itemCount ?? 0,
           runlessItemCount: shellItemCountsByThreadId.get(thread.id)?.runlessItemCount ?? 0,
           updatedAt: thread.updatedAt,
