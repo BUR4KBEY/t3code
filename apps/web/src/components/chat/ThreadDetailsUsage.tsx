@@ -29,6 +29,12 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useEnvironmentScope } from "../../state/session";
+import {
+  useDescendantSubagentShells,
+  useRemoteSubagentFamilies,
+  useThreadHistory,
+} from "../../state/entities";
+import { useOpenThreadFamily } from "../ThreadRouteView";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -40,6 +46,8 @@ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  formatSessionCost,
+  resolveSessionCost,
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
@@ -59,7 +67,6 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
-  readonly sessionCost: ContextWindowSnapshot["cost"];
   readonly projection: ThreadStructure | null;
   readonly liveUsage: OrchestrationV2ProviderTurnTokenUsage | null;
 }
@@ -267,19 +274,55 @@ function SessionRow({
   );
 }
 
-function CostRow({ cost }: { readonly cost: ContextWindowSnapshot["cost"] }) {
+function CostRow({
+  projection,
+  environmentId,
+}: {
+  readonly projection: ThreadStructure;
+  readonly environmentId: EnvironmentId;
+}) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const amount = cost?.amount.toLocaleString(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 12,
-    ...(cost.amount !== 0 && Math.abs(cost.amount) < 1e-12 ? { notation: "scientific" } : {}),
-  });
+  const ref = { environmentId, threadId: projection.thread.id };
+  const history = useThreadHistory(ref);
+  useOpenThreadFamily(
+    ref,
+    history.hasMoreHistory || projection.subagents.some((task) => task.origin === "app_owned"),
+  );
+  const cost = resolveSessionCost(
+    projection,
+    useDescendantSubagentShells(ref),
+    useRemoteSubagentFamilies(ref),
+  );
+  const label = gt`Session cost`;
+  const value = cost ? formatSessionCost(cost, locale) : gt`Unavailable`;
+  const note = gt`Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.`;
+  if (!cost?.subagentAmount) return <SessionRow label={label} value={value} tooltip={note} />;
+  const main = gt`Main agent`;
+  const children = gt`Subagents`;
+  const mainValue = formatSessionCost(
+    { ...cost, amount: cost.amount - cost.subagentAmount },
+    locale,
+  );
+  const childrenValue = formatSessionCost({ ...cost, amount: cost.subagentAmount }, locale);
   return (
-    <SessionRow
-      label={gt`Session cost`}
-      value={cost ? `${cost.currency} ${amount}` : gt`Unavailable`}
-      tooltip={gt`Cost reported by the provider for this session. It may differ from the credits deducted from your subscription.`}
+    <UsageRow
+      label={label}
+      value={value}
+      fill={null}
+      tone={null}
+      description={[`${main}: ${mainValue}`, `${children}: ${childrenValue}`, note]}
+      tooltip={
+        <>
+          <div className="mb-1 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
+            <span>{main}</span>
+            <span className="text-end">{mainValue}</span>
+            <span>{children}</span>
+            <span className="text-end">{childrenValue}</span>
+          </div>
+          <span className="text-muted-foreground">{note}</span>
+        </>
+      }
     />
   );
 }
@@ -339,12 +382,12 @@ function CacheCountdown({
 
 export function ThreadDetailsSession({
   usage,
-  cost,
+  projection,
   cache,
   environmentId,
 }: {
   readonly usage: ContextWindowSnapshot | null;
-  readonly cost: ContextWindowSnapshot["cost"];
+  readonly projection: ThreadStructure;
   readonly cache: PromptCacheWindow | null;
   readonly environmentId: EnvironmentId;
 }) {
@@ -358,7 +401,7 @@ export function ThreadDetailsSession({
     >
       <div className="grid grid-cols-[minmax(0,auto)_1fr_auto] gap-x-2 text-xs">
         {usage ? <ContextRow usage={usage} /> : null}
-        <CostRow cost={cost} />
+        <CostRow projection={projection} environmentId={environmentId} />
         {cache ? <CacheRow cache={cache} environmentId={environmentId} /> : null}
       </div>
     </ThreadDetailsSection>

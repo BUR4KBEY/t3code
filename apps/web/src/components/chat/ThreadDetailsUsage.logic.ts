@@ -1,5 +1,10 @@
 import {
   EnvironmentId,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+  type RunId,
+  type ThreadId,
+  type ThreadTokenUsageSnapshot,
   type OrchestrationV2ProviderTurnTokenUsage,
   type ProviderInstanceId,
   type ServerProvider,
@@ -19,6 +24,79 @@ import {
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
+
+type Cost = NonNullable<ThreadTokenUsageSnapshot["cost"]>;
+
+export function formatSessionCost({ amount, currency }: Cost, locale: string | undefined) {
+  return `${currency} ${amount.toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 12,
+    ...(amount !== 0 && Math.abs(amount) < 1e-12 ? { notation: "scientific" } : {}),
+  })}`;
+}
+
+export function resolveSessionCost(
+  projection: ThreadStructure,
+  descendants: readonly OrchestrationV2ThreadShell[],
+  remote: ReadonlyArray<{
+    runId: RunId | null;
+    thread: OrchestrationV2ThreadShell;
+    descendants: readonly OrchestrationV2ThreadShell[];
+  }> = [],
+) {
+  const active = projection.providerThreads.find(
+    (entry) => entry.id === projection.thread.activeProviderThreadId,
+  );
+  const cost = active?.contextUsage?.cost;
+  if (!active || !cost) return null;
+  if (descendants.length === 0 && remote.length === 0) return cost;
+
+  // The detail window can omit older runs. For those children use the session start as a boundary.
+  const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  const belongs = (runId: RunId | null, child: OrchestrationV2ThreadShell) => {
+    const run = runId && runs.get(runId);
+    return run
+      ? run.status !== "rolled_back" && run.providerThreadId === active.id
+      : !DateTime.isLessThan(child.createdAt, active.createdAt);
+  };
+  const launched = new Map<ThreadId, RunId | null>();
+  for (const task of projection.subagents) {
+    if (task.childThreadId && !launched.has(task.childThreadId)) {
+      launched.set(task.childThreadId, task.runId);
+    }
+  }
+  const excluded = new Set<ThreadId>();
+
+  // descendantSubagentsAtom returns each child once, parent first, even after follow-up tasks.
+  const spend = (child: OrchestrationV2ThreadShell) =>
+    child.subagentCost?.currency === cost.currency && !isProviderNativeSubagentThread(child)
+      ? child.subagentCost.amount
+      : 0;
+  let delegated = 0;
+  for (const child of descendants) {
+    const parent = child.lineage.parentThreadId;
+    if (
+      (parent === projection.thread.id && !belongs(launched.get(child.id) ?? null, child)) ||
+      (parent !== null && excluded.has(parent))
+    ) {
+      excluded.add(child.id);
+      continue;
+    }
+    delegated += spend(child);
+  }
+  for (const family of remote) {
+    if (!belongs(family.runId, family.thread)) continue;
+    delegated += spend(family.thread);
+    for (const child of family.descendants) delegated += spend(child);
+  }
+  return delegated === 0
+    ? cost
+    : {
+        currency: cost.currency,
+        amount: cost.amount + delegated,
+        subagentAmount: (cost.subagentAmount ?? 0) + delegated,
+      };
+}
 
 export type PromptCacheWindow = {
   readonly expiresAt: number;

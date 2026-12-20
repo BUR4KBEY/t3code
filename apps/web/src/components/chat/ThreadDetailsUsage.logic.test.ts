@@ -2,17 +2,25 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ThreadId,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import {
+  makeStreamingTimelineFixture,
+  makeThreadFixture,
+  makeThreadProjectionFixture,
+} from "../../test-fixtures";
 import {
   poolSources,
   resolvePromptCacheWindow,
+  formatSessionCost,
+  resolveSessionCost,
   resolveThreadDetailsLimits,
 } from "./ThreadDetailsUsage.logic";
 
@@ -116,6 +124,72 @@ function shown(
     })),
   };
 }
+
+it("adds delegated session totals once without rebilling native work or previous sessions", () => {
+  const base = makeThreadProjectionFixture();
+  const id = ProviderThreadId.make("active");
+  const cost = { amount: 0.8277978, currency: "USD" };
+  const projection = {
+    ...base,
+    thread: { ...base.thread, activeProviderThreadId: id },
+    providerThreads: [
+      {
+        id,
+        createdAt: base.thread.createdAt,
+        contextUsage: { usedTokens: 10, cost },
+      } as (typeof base.providerThreads)[number],
+    ],
+  };
+  const child = {
+    ...makeThreadFixture({ id: ThreadId.make("child") }).source,
+    creationSource: "mcp" as const,
+    lineage: {
+      parentThreadId: base.thread.id,
+      relationshipToParent: "subagent" as const,
+      rootThreadId: base.thread.id,
+    },
+    subagentCost: { amount: 8.3870794, currency: "USD" },
+  };
+  expect(formatSessionCost(resolveSessionCost(projection, [child])!, "en")).toBe("USD 9.2148772");
+  const nested = {
+    ...child,
+    id: ThreadId.make("nested"),
+    lineage: { ...child.lineage, parentThreadId: child.id },
+    subagentCost: { amount: 1, currency: "USD" },
+  };
+  const previous = { ...child, id: ThreadId.make("old"), createdAt: DateTime.makeUnsafe(0) };
+  const combined = resolveSessionCost(projection, [
+    child,
+    nested,
+    previous,
+    { ...child, id: ThreadId.make("native"), creationSource: "provider" },
+    { ...child, id: ThreadId.make("other"), subagentCost: { amount: 100, currency: "EUR" } },
+    {
+      ...nested,
+      id: ThreadId.make("old-nested"),
+      lineage: { ...nested.lineage, parentThreadId: previous.id },
+    },
+  ]);
+  expect(combined?.amount).toBeCloseTo(10.2148772, 10);
+  expect(combined?.subagentAmount).toBeCloseTo(9.3870794, 10);
+  const inclusive = {
+    ...projection,
+    providerThreads: [
+      {
+        ...projection.providerThreads[0]!,
+        contextUsage: { usedTokens: 10, cost: { ...cost, subagentAmount: 0.2 } },
+      },
+    ],
+  };
+  const linked = resolveSessionCost(
+    inclusive,
+    [],
+    [{ runId: null, thread: child, descendants: [nested] }],
+  );
+  expect(linked?.amount).toBeCloseTo(10.2148772, 10);
+  expect(linked?.subagentAmount).toBeCloseTo(9.5870794, 10);
+  expect(resolveSessionCost(base, [child])).toBeNull();
+});
 
 it("anchors cache estimates to this session's model output and prefers provider deadlines", () => {
   const base = makeThreadProjectionFixture();

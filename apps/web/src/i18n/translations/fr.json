@@ -10783,6 +10783,7 @@
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
   "178b8ab368ccdcb2": "Coût de la session",
   "3d39841c211a62b3": "Coût de cette session indiqué par le fournisseur. Il peut différer des crédits déduits de votre abonnement.",
+  "4f73bb754f116319": "Agent principal",
   "8af40538c20b27b5": "Selon les délais de cache indiqués par le fournisseur. La réutilisation n’est pas garantie.",
   "2544eaf1263048e3": "Estimation basée sur la durée de cache du fournisseur et le dernier relevé d’utilisation. La réutilisation n’est pas garantie.",
   "a0abae4374f0cbdc": "Estimation basée sur la durée de cache par défaut de cinq minutes chez Anthropic. Elle peut varier selon l’abonnement. La réutilisation n’est pas garantie.",
