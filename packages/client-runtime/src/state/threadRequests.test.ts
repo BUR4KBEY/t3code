@@ -1,4 +1,5 @@
 import { presentThreadShell } from "./models.ts";
+import { buildPendingUserInputAnswers } from "./pendingUserInput.ts";
 import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
@@ -171,10 +172,10 @@ describe("announcing resolved thread requests", () => {
 
 describe("initial user input drafts", () => {
   const questions = [
-    { id: "editor", initialAnswer: "  Proposed commit\n\n" },
-    { id: "empty", initialAnswer: "" },
-    { id: "ordinary" },
-    { id: "choices", initialAnswer: "Ignore this", allowCustomAnswer: false },
+    { id: "editor", options: [], initialAnswer: "  Proposed commit\n\n" },
+    { id: "empty", options: [], initialAnswer: "" },
+    { id: "ordinary", options: [] },
+    { id: "choices", options: [], initialAnswer: "Ignore this", allowCustomAnswer: false },
   ];
 
   it("seeds editable answers and preserves edits and selections on later snapshots", () => {
@@ -195,6 +196,31 @@ describe("initial user input drafts", () => {
     expect(seedUserInputDraftAnswers(questions, {}).editor).toEqual({
       customAnswer: "  Proposed commit\n\n",
     });
+  });
+
+  it("preselects recommended options until the user picks another", () => {
+    const options = [
+      { label: "A", description: "A", value: "a", recommended: true },
+      { label: "B", description: "B", value: "b" },
+      { label: "C", description: "C", value: "c", recommended: true },
+    ];
+    const recommended = [
+      { id: "single", options, multiSelect: false },
+      { id: "multi", options, multiSelect: true },
+      {
+        id: "none",
+        options: options.map(({ recommended: _, ...option }) => option),
+        required: false,
+      },
+    ];
+    const seeded = seedUserInputDraftAnswers(recommended, {});
+    expect(seeded).not.toHaveProperty("none");
+    expect(buildPendingUserInputAnswers(recommended, seeded)).toEqual({
+      single: "a",
+      multi: ["a", "c"],
+    });
+    const picked = { customAnswer: "", selectedOptionValues: ["b"] };
+    expect(seedUserInputDraftAnswers(recommended, { single: picked }).single).toBe(picked);
   });
 });
 const projection: OrchestrationV2ThreadProjection = {

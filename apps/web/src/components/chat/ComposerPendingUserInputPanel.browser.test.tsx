@@ -1,3 +1,4 @@
+import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -196,4 +197,42 @@ it("lets active option digits answer the question before type-to-focus types int
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a", "1"]);
+});
+
+it("shows the agent's recommended option preselected", async () => {
+  const recommended: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "question",
+        header: "Rollout",
+        question: "How should this ship?",
+        options: [
+          { label: "Incremental", description: "One module at a time", recommended: true },
+          { label: "Big bang", description: "Everything at once" },
+        ],
+        multiSelect: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[recommended]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={seedUserInputDraftAnswers(recommended.questions, {})}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  const option = screen.getByRole("button", { name: /Incremental/ });
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+  await expect.element(option.getByText("Recommended")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Big bang/ }))
+    .toHaveAttribute("aria-pressed", "false");
 });
