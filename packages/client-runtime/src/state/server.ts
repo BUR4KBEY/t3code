@@ -1839,6 +1839,11 @@ export function createServerEnvironmentAtoms<R, E>(
       return `${get(mcpGatewayRevision(environmentId))}\n${addresses}`;
     }),
   );
+  const providerSecretsRevision = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.keepAlive),
+  );
+  const bumpProviderSecrets = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(providerSecretsRevision(environmentId), (n) => n + 1));
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -2560,6 +2565,22 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.providerId}`,
       },
+    }),
+    /** Names of the secrets a provider's agent keeps; `@s:<name>` uses one in a prompt. */
+    providerSecrets: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:provider:secrets",
+      tag: WS_METHODS.providerSecretsList,
+      refreshTrigger: ({ environmentId }) => providerSecretsRevision(environmentId),
+    }),
+    saveProviderSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:secrets-save",
+      tag: WS_METHODS.providerSecretsSave,
+      onSuccess: ({ environmentId }, registry) => bumpProviderSecrets(registry, environmentId),
+    }),
+    removeProviderSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:secrets-remove",
+      tag: WS_METHODS.providerSecretsRemove,
+      onSuccess: ({ environmentId }, registry) => bumpProviderSecrets(registry, environmentId),
     }),
     logoutAcpRegistry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:logout",

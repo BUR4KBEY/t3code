@@ -2,6 +2,7 @@ import { collectComposerContextReferences } from "./composerContextReferences.ts
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
+import { isSavedSecretMentionPath } from "./savedSecrets.ts";
 
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
@@ -172,7 +173,9 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     if (
       !path ||
       (quotedPath === undefined &&
-        (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
+        (isSavedSecretMentionPath(path) ||
+          SCOPED_PACKAGE_REFERENCE_REGEX.test(path) ||
+          DECORATOR_CALL_REFERENCE_REGEX.test(path)))
     ) {
       continue;
     }

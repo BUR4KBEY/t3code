@@ -9,10 +9,13 @@ import type {
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
   ProviderRuntimeModeLimit,
+  ProviderSecretsError,
+  ProviderSecretsResult,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -78,6 +81,15 @@ export interface ProviderInstance {
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
+  /** Named secrets the agent stores itself; each call answers with the names left. */
+  readonly secrets?: {
+    readonly list: Effect.Effect<ProviderSecretsResult, ProviderSecretsError>;
+    readonly save: (input: {
+      readonly name: string;
+      readonly value: Redacted.Redacted<string>;
+    }) => Effect.Effect<ProviderSecretsResult, ProviderSecretsError>;
+    readonly remove: (name: string) => Effect.Effect<ProviderSecretsResult, ProviderSecretsError>;
+  };
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

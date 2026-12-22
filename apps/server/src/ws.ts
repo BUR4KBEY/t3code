@@ -41,6 +41,8 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
+  ProviderSecretsError,
+  type ProviderInstanceId,
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
@@ -2134,6 +2136,13 @@ export const layerWsRpc = (
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+      const providerSecrets = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+        const secrets = (yield* providerInstances.getInstance(instanceId))?.secrets;
+        return (
+          secrets ??
+          (yield* new ProviderSecretsError({ message: "This provider does not save secrets." }))
+        );
+      });
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
         yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -3351,6 +3360,14 @@ export const layerWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.providerSecretsList]: (input) =>
+          providerSecrets(input.instanceId).pipe(Effect.flatMap((secrets) => secrets.list)),
+        [WS_METHODS.providerSecretsSave]: ({ instanceId, name, value }) =>
+          providerSecrets(instanceId).pipe(
+            Effect.flatMap((secrets) => secrets.save({ name, value })),
+          ),
+        [WS_METHODS.providerSecretsRemove]: ({ instanceId, name }) =>
+          providerSecrets(instanceId).pipe(Effect.flatMap((secrets) => secrets.remove(name))),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
