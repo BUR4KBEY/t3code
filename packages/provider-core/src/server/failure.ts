@@ -226,6 +226,21 @@ function curatedCauseMessages(cause: unknown): {
             processExited: true,
           };
         }
+        case "AcpTransportError": {
+          const { method, detail } = cause as Record<string, unknown>;
+          if (
+            method !== "initialize" ||
+            typeof detail !== "string" ||
+            !detail.includes("timed out")
+          ) {
+            break;
+          }
+          return {
+            known:
+              "The provider did not answer in time while starting. This happens when the computer running T3 Code is out of memory or very busy. Wait for other work to finish, then retry the turn.",
+            category: categoryMessage(),
+          };
+        }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
