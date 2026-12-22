@@ -9,11 +9,10 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { formatSavedSecretMention } from "@t3tools/shared/savedSecrets";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -30,6 +29,7 @@ export function ProviderSecretsSection(props: {
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [adding, setAdding] = useState(false);
   const canManage =
     useEnvironmentScope(props.environmentId, AuthProvidersManageScope) && !props.readOnly;

@@ -181,7 +181,7 @@ const makeSweep = Effect.gen(function* () {
   const warnedAccounts = new Set<string>();
   const due = DueHint.make();
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
       event.type === "thread.metadata-updated" ? due.invalidate : Effect.void,
     ),
   );

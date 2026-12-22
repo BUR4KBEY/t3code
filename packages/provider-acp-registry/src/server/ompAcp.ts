@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the bridge listens on a local socket the omp extension dials.
 import * as NodeNet from "node:net";
 
 import {
@@ -8,9 +7,9 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import type {
-  AcpAdapterV2ExtensionContext,
-  AcpAdapterV2Flavor,
-  AcpAdapterV2SubagentUpdate,
+  AcpAdapterExtensionContext,
+  AcpAdapterFlavor,
+  AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -94,11 +93,11 @@ const isTitledField = Schema.is(
 /** omp's formDialog message when the form has no intro text. */
 const FORM_DIALOG_DEFAULT_MESSAGE = "Fill in the form";
 
-type ElicitationRequest = Parameters<NonNullable<AcpAdapterV2Flavor["extractElicitationForm"]>>[0];
+type ElicitationRequest = Parameters<NonNullable<AcpAdapterFlavor["extractElicitationForm"]>>[0];
 
-export const extractOmpElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
-> = (request) => extractAskDialogForm(request) ?? extractFormDialogForm(request);
+export const extractOmpElicitationForm: NonNullable<AcpAdapterFlavor["extractElicitationForm"]> = (
+  request,
+) => extractAskDialogForm(request) ?? extractFormDialogForm(request);
 
 /**
  * omp's HTML `ask` names fields after the form's inputs and puts each legend in the field's
@@ -205,7 +204,7 @@ const isInjectedSteer = Schema.is(Schema.Struct({ outcome: Schema.Literal("injec
  * omp queues `_session/steering` into the running turn without stopping its tools. It returns
  * no steer id. With no turn running (`promptRequired`) or on `failed`, the steer becomes a follow-up.
  */
-export const ompSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
+export const ompSteering: NonNullable<AcpAdapterFlavor["steering"]> = {
   supported: (initializeResult) =>
     record(record(initializeResult._meta)?.steering)?.supported === true,
   send: (runtime, sessionId, text, images) =>
@@ -251,7 +250,7 @@ const OmpRetryStart = Schema.Struct({
 
 /** Shows omp's automatic compactions and provider retries, which it reports outside ACP's own updates. */
 export const registerOmpNotifications = Effect.fn("registerOmpNotifications")(function* (
-  context: AcpAdapterV2ExtensionContext,
+  context: AcpAdapterExtensionContext,
 ) {
   let open: string | undefined;
   yield* context.runtime.handleExtNotification(
@@ -310,7 +309,7 @@ export const registerOmpNotifications = Effect.fn("registerOmpNotifications")(fu
   );
 });
 
-const PROGRESS_STATUS: Record<string, AcpAdapterV2SubagentUpdate["status"]> = {
+const PROGRESS_STATUS: Record<string, AcpAdapterSubagentUpdate["status"]> = {
   pending: "pending",
   running: "running",
   completed: "completed",
@@ -325,7 +324,7 @@ const PROGRESS_STATUS: Record<string, AcpAdapterV2SubagentUpdate["status"]> = {
 export function extractOmpSubagentUpdates(
   tool: AcpToolCallState,
   bridged: boolean,
-): ReadonlyArray<AcpAdapterV2SubagentUpdate> | undefined {
+): ReadonlyArray<AcpAdapterSubagentUpdate> | undefined {
   if (tool.data.name !== "task") return undefined;
   const input = record(tool.data.rawInput);
   if (input === undefined) return undefined;
@@ -726,7 +725,7 @@ export function makeOmpBridgeHost(testHooks?: {
     runtime !== undefined && bridges.get(runtime)?.connected === true;
 
   const publishJobs = Effect.fn("OmpBridge.publishJobs")(function* (
-    context: AcpAdapterV2ExtensionContext,
+    context: AcpAdapterExtensionContext,
     jobs: Map<string, OmpSessionJobs>,
     sessionId: string,
     message: Extract<BridgeMessage, { readonly t: "jobs" }>,
@@ -771,7 +770,7 @@ export function makeOmpBridgeHost(testHooks?: {
 
   const handle = Effect.fn("OmpBridge.handle")(function* (
     bridge: OmpBridge,
-    context: AcpAdapterV2ExtensionContext,
+    context: AcpAdapterExtensionContext,
     state: OmpConsumerState,
     message: BridgeMessage,
   ) {
@@ -878,7 +877,7 @@ export function makeOmpBridgeHost(testHooks?: {
     });
   });
 
-  const consume = (bridge: OmpBridge, context: AcpAdapterV2ExtensionContext) => {
+  const consume = (bridge: OmpBridge, context: AcpAdapterExtensionContext) => {
     const state: OmpConsumerState = {
       jobs: new Map(),
       liveChildren: new Map(),
@@ -924,7 +923,7 @@ export function makeOmpBridgeHost(testHooks?: {
           ),
         ),
     connected,
-    registerExtensions: (context: AcpAdapterV2ExtensionContext) => {
+    registerExtensions: (context: AcpAdapterExtensionContext) => {
       const bridge = bridges.get(context.runtime);
       if (bridge === undefined || bridge.bound) return Effect.void;
       bridge.bound = true;

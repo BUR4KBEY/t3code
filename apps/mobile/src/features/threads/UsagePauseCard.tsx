@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -7,7 +7,6 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -35,7 +34,7 @@ export function UsagePauseCard({
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
-        cause instanceof Error ? cause.message : m(msg("Could not cancel automatic continuation.")),
+        cause instanceof Error ? cause.message : gt`Could not cancel automatic continuation.`,
       );
     }
   }

@@ -80,7 +80,7 @@ Upstream runs omp through the generic ACP Registry adapter, which shows a `task`
 
 - every child of a `task` call gets its own subagent card with live status, prompt, name, model and result, and a read-only child thread that streams its messages and tool calls
 - **Stop** on a running omp subagent cancels it, and **Stop** on the parent turn also cancels its still-running subagents (ACP cancel alone leaves them running in omp)
-- async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish
+- async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish; T3 does not close an idle omp while they run
 - when a job finishes after omp's turn ended, T3 sends omp a short follow-up message so it reads the result
 
 omp is detected by its command name: `omp`, or a wrapper named `omp-*` such as `omp-devenv`. Nothing changes in omp itself.
@@ -124,6 +124,8 @@ omp keeps named secrets (`omp secrets`), and `@s:name` in a prompt lets it use o
 - **Pick**: `@s:` in the composer lists saved names on web, desktop and Android.
 - **Paste protection**: pasting a known kind of credential (GitHub, OpenAI, Anthropic, AWS, Slack, npm, Stripe and similar keys, JWTs, private keys, connection URLs with a password) asks whether to save it before the draft stores it. Save, keep it as text, or cancel. omp's terminal also catches random-looking strings; T3 does not, to avoid stopping commit ids.
 - **Manage**: add, list and remove in Settings -> Providers -> OMP -> Secrets.
+
+Upstream has its own key handling (`/secret`, and pasted keys that become chips you secure before sending). It stores keys in private files on the server, not in omp. In an omp thread the fork's dialog comes first; upstream's chips cover other providers and the key types only upstream knows. A key pasted on its own while an agent's secret request is open answers that request.
 
 T3 runs `omp secrets` for all of it and passes the value on stdin, so it keeps no copy and no list of its own. The value crosses T3's connection once, when you save it. `@s:` works in messages, not in answers to omp's questions, and not with `secrets.enabled: off`. Saving and removing need the "manage providers" permission. On phones, a paste large enough to become an attachment is not checked, and removing a secret is done on web or desktop.
 
@@ -221,7 +223,7 @@ It expects a remote named `upstream` pointing at `https://github.com/pingdotgg/t
 
 Each fork change is an ordinary commit on `main`. Keep them few and self-contained so rebases stay cheap, and keep fork-only files under `packaging/fork/` so they never collide with upstream paths. The exceptions are `devenv.nix`, `devenv.yaml`, `devenv.lock`, and a few lines at the end of `.gitignore`, which devenv needs at the repository root.
 
-`devenv shell` gives you the Node version `package.json` pins, from the `cachix/devenv-nixpkgs` rolling channel, and pnpm, which switches itself to the `packageManager` version. pnpm's home, store, and cache live under `.devenv/state`, so nothing is written to your home directory. If upstream bumps `engines.node` past what the channel has, `devenv test` fails; run `devenv update` and try again.
+`devenv shell` gives you the Node version `package.json` pins, from nixpkgs `master` (the `nixpkgs-node` input; the `cachix/devenv-nixpkgs` rolling channel, which supplies everything else, lags behind), and pnpm, which switches itself to the `packageManager` version. pnpm's home, store, and cache live under `.devenv/state`, so nothing is written to your home directory. If upstream bumps `engines.node`, `devenv test` fails; run `devenv update nixpkgs-node` and try again.
 
 To run a change before packaging it, use upstream's dev server with a separate data directory so it doesn't touch your real `~/.t3`:
 

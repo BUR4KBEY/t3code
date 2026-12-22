@@ -317,7 +317,9 @@ it.effect("stops the crossed provider's running threads and continues them at re
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: (command) => Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
           }),
-          Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.fromQueue(events) }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamReactorEvents: () => Stream.fromQueue(events),
+          }),
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({ usageThresholdPause: settings() } as never),
           }),

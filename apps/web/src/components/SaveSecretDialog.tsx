@@ -10,10 +10,9 @@ import {
   savedSecretName,
 } from "@t3tools/shared/savedSecrets";
 import * as Redacted from "effect/Redacted";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
-import { m } from "../i18n/messages";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -42,6 +41,7 @@ export function SaveSecretDialog(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const formId = useId();
   const [rawName, setRawName] = useState(props.suggestedName);
   const [typedValue, setTypedValue] = useState("");

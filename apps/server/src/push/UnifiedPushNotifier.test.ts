@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's crypto modules have no ECDH, HKDF or AES-GCM to play the phone.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's crypto modules have no ECDH, HKDF or AES-GCM to play the phone.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

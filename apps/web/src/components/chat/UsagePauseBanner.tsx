@@ -1,5 +1,5 @@
-import { msg, useGT } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { msg, useGT, useMessages } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import { type OrchestrationV2UsagePause } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { PauseCircleIcon } from "lucide-react";
@@ -15,7 +15,7 @@ export function usagePauseBannerItem(
     timestampFormat: TimestampFormat;
     onCancel: () => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComposerBannerStackItem {
   const { pause, timestampFormat, onCancel } = props;
   return {
@@ -44,6 +44,7 @@ export function usagePauseBannerItem(
 
 function CancelAction({ onCancel }: { onCancel: () => Promise<void> }) {
   const gt = useGT();
+  const m = useMessages();
   const [pending, setPending] = useState(false);
   async function cancel() {
     setPending(true);
