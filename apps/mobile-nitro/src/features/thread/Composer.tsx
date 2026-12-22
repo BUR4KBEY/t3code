@@ -23,6 +23,7 @@ import {
   type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ProviderInstanceId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -46,6 +47,11 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import {
+  type HeldSecretsEdit,
+  holdInsertedSecrets,
+  insertHeldSecret,
+} from "@t3tools/shared/savedSecrets";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
@@ -140,6 +146,7 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import { askToSaveSecret } from "./SaveSecretSheet.tsx";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -509,7 +516,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -519,11 +526,38 @@ export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
   draftLoaders.get(draftKeyOf(ref))?.(text);
 }
 
+function writeComposerDraft(key: string, text: string, caret?: number): void {
+  const loader = draftLoaders.get(key);
+  if (loader) loader(text, caret);
+  else setComposerDraftText(key, text);
+}
+
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
 export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
-  if (loader) loader(text);
-  else setComposerDraftText(draftKeyOf(ref), text);
+  writeComposerDraft(draftKeyOf(ref), text);
+}
+
+/** Asks about each credential cut from a paste, and puts what the user chose in the same draft. */
+async function settleHeldSecrets(input: {
+  readonly key: string;
+  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly instanceId: ProviderInstanceId;
+  readonly held: HeldSecretsEdit;
+}): Promise<void> {
+  const { key, environmentId, instanceId, held } = input;
+  let expected = held.text;
+  let shift = 0;
+  for (const { secret, at } of held.secrets) {
+    const answer = await askToSaveSecret({ environmentId, instanceId, secret });
+    if (answer === "cancel") continue;
+    const current = readComposerDraft(key).text;
+    // A draft that changed meanwhile no longer has the place it was cut from.
+    const start = current === expected ? at + shift : current.length;
+    const next = insertHeldSecret(current, start, secret, answer === "text" ? null : answer.name);
+    writeComposerDraft(key, next.text, next.caret);
+    shift += next.text.length - current.length;
+    expected = next.text;
+  }
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -697,6 +731,24 @@ export function Composer(props: {
   const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
     restoreComposerDraft(composerKey, text, records);
     replaceDraft(text);
+  };
+
+  const canSaveSecrets = useAtomValue(
+    serverEnvironment.saveProviderSecret.permissionAtom(props.threadRef.environmentId),
+  );
+  /** Replaces the draft with `text` minus the credentials it adds and asks about them; null when it adds none. */
+  const holdSecrets = (text: string, range: Selection): HeldSecretsEdit | null => {
+    if (local.provider?.savedSecrets !== true || !canSaveSecrets) return null;
+    const held = holdInsertedSecrets(draftRef.current, text, range);
+    if (held === null) return null;
+    replaceDraft(held.text, held.selection.end);
+    void settleHeldSecrets({
+      key: composerKey,
+      environmentId: props.threadRef.environmentId,
+      instanceId: local.provider.instanceId,
+      held,
+    });
+    return held;
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -1103,7 +1155,10 @@ export function Composer(props: {
     const range = { start: state.selectionStart, end: state.selectionEnd };
     const insert = () => {
       const insertion = replaceTextSelection({ value: state.text, selection: range, text });
-      replaceDraft(insertion.value, insertion.cursor);
+      const caret = { start: insertion.cursor, end: insertion.cursor };
+      if (holdSecrets(insertion.value, caret) === null) {
+        replaceDraft(insertion.value, insertion.cursor);
+      }
     };
     const wouldExceedInputLimit = wouldTextPasteExceedLimit({
       valueLength: state.text.length,
@@ -1295,7 +1350,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1498,6 +1553,20 @@ export function Composer(props: {
                     replaceDraft(offeredPromptSuggestion);
                     // UIKit places its caret after the typed space once this edit returns.
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                    return;
+                  }
+                  const held = holdSecrets(state.text, {
+                    start: state.selectionStart,
+                    end: state.selectionEnd,
+                  });
+                  if (held !== null) {
+                    const caret = held.selection.end;
+                    // UIKit places its caret after the pasted text once this edit returns.
+                    requestAnimationFrame(() => {
+                      if (draftRef.current !== held.text) return;
+                      track(held.text, { start: caret, end: caret });
+                      editor.current?.setSelection(caret, caret);
+                    });
                     return;
                   }
                   draftRef.current = state.text;

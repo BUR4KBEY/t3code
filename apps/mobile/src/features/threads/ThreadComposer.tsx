@@ -109,6 +109,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { useSecretPaste } from "./use-secret-paste";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -458,6 +459,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
+  const secretPaste = useSecretPaste({
+    environmentId: props.environmentId,
+    draftKey: composerDraftKey,
+    provider: selectedProviderStatus,
+  });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
@@ -511,7 +517,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
-    (queuedEdit?.saving === true ? gt`Saving…` : null) ??
+    (queuedEdit?.saving === true || secretPaste.isHolding ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
@@ -984,6 +990,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       }
                       props.onChangeDraftMessage(text);
                     }}
+                    rewriteEdit={(text, selection) =>
+                      isSubmissionLocked ? null : secretPaste.holdSecrets(text, selection)
+                    }
                     onSelectionChange={composerMenu.onSelectionChange}
                     onPasteImages={(uris) => {
                       if (isSubmissionLocked) return;
@@ -1006,8 +1015,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           text: paste.text,
                         });
                         const selection = { start: insertion.cursor, end: insertion.cursor };
-                        props.onChangeDraftMessage(insertion.value);
-                        composerMenu.onSelectionChange(selection);
+                        const held = secretPaste.holdSecrets(insertion.value, selection);
+                        props.onChangeDraftMessage(held?.text ?? insertion.value);
+                        composerMenu.onSelectionChange(held?.selection ?? selection);
                       };
                       const capabilities = props.serverConfig?.environment.capabilities;
                       const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;

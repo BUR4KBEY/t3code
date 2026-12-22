@@ -14259,5 +14259,13 @@
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "7bc5223d35e7c6d7": "Secrets enregistrés",
+  "045c9363e47784ef": "Impossible d'enregistrer le secret. Réessayez.",
+  "524ee9e38f5a7f66": "Enregistrer ceci comme secret ?",
+  "5f78a143fcca191f": "Le texte collé ressemble à un identifiant secret. Enregistré comme secret, l'agent peut toujours l'utiliser, mais la valeur reste hors de cette discussion.",
+  "d4431bde4cbe748e": ["L'enregistrement remplace le secret enregistré ", ["mention"], "."],
+  "4b3f974c241a820f": "Enregistrer le secret",
+  "2d3b3dec2c8c998b": "Garder comme texte",
+  "2d46a76871927709": "Saisissez un nom contenant des lettres ou des chiffres."
 }

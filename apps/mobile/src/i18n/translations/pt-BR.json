@@ -14194,5 +14194,13 @@
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "c582e63ceef6b938": "Script de verificação (opcional)",
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "7bc5223d35e7c6d7": "Segredos salvos",
+  "045c9363e47784ef": "Não foi possível salvar o segredo. Tente novamente.",
+  "524ee9e38f5a7f66": "Salvar isto como segredo?",
+  "5f78a143fcca191f": "O que você colou parece uma credencial. Como segredo, o agente ainda pode usá-lo, mas o valor fica fora deste chat.",
+  "d4431bde4cbe748e": ["Ao salvar, o segredo salvo ", ["mention"], " será substituído."],
+  "4b3f974c241a820f": "Salvar segredo",
+  "2d3b3dec2c8c998b": "Manter como texto",
+  "2d46a76871927709": "Digite um nome com letras ou números."
 }

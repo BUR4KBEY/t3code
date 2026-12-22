@@ -15301,5 +15301,13 @@
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "7bc5223d35e7c6d7": "Zapisane sekrety",
+  "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
+  "524ee9e38f5a7f66": "Zapisać to jako sekret?",
+  "5f78a143fcca191f": "Wklejony tekst wygląda na dane uwierzytelniające. Jako sekretu agent nadal może go używać, ale wartość nie trafi do tego czatu.",
+  "d4431bde4cbe748e": ["Zapisanie zastąpi zapisany sekret ", ["mention"], "."],
+  "4b3f974c241a820f": "Zapisz sekret",
+  "2d3b3dec2c8c998b": "Zachowaj jako tekst",
+  "2d46a76871927709": "Wpisz nazwę zawierającą litery lub cyfry."
 }

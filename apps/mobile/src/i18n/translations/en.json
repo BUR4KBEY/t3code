@@ -13987,5 +13987,13 @@
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "c582e63ceef6b938": "Gate script (optional)",
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "7bc5223d35e7c6d7": "Saved secrets",
+  "045c9363e47784ef": "Could not save the secret. Try again.",
+  "524ee9e38f5a7f66": "Save this as a secret?",
+  "5f78a143fcca191f": "What you pasted looks like a credential. As a secret, the agent can still use it, but the value stays out of this chat.",
+  "d4431bde4cbe748e": ["Saving replaces the saved secret ", ["mention"], "."],
+  "4b3f974c241a820f": "Save secret",
+  "2d3b3dec2c8c998b": "Keep as text",
+  "2d46a76871927709": "Enter a name with letters or numbers."
 }

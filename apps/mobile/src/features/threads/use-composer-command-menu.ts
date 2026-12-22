@@ -34,6 +34,11 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
+import {
+  formatSavedSecretMention,
+  matchSavedSecrets,
+  savedSecretQuery,
+} from "@t3tools/shared/savedSecrets";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
@@ -71,6 +76,8 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
@@ -255,6 +262,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+  } else if (item.type === "secret") {
+    replacement = `${formatSavedSecretMention(item.name)} `;
   }
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
@@ -364,16 +373,29 @@ export function useComposerCommandMenu({
     }
     return detectComposerMenuTrigger(draftMessage, selection.end);
   })();
+  const secretQuery =
+    trigger?.kind === "path" && selectedProviderStatus?.savedSecrets === true
+      ? savedSecretQuery(trigger.query)
+      : null;
+  const savedSecrets = useEnvironmentQuery(
+    secretQuery !== null && environmentId && selectedProviderInstanceId
+      ? serverEnvironment.providerSecrets({
+          environmentId,
+          input: { instanceId: selectedProviderInstanceId },
+        })
+      : null,
+  );
+  const pathQuery = trigger?.kind === "path" && secretQuery === null ? trigger.query : null;
   const pathSearch = useComposerPathSearch({
     environmentId,
-    cwd: trigger?.kind === "path" ? projectCwd : null,
-    query: trigger?.kind === "path" ? trigger.query : null,
+    cwd: pathQuery === null ? null : projectCwd,
+    query: pathQuery,
   });
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
-    trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
-    trigger?.kind === "path" ? trigger.query : "",
+    pathQuery !== null && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
+    pathQuery ?? "",
     { titlesOnly: true },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
@@ -531,6 +553,16 @@ export function useComposerCommandMenu({
         skill,
         label: skill.displayName ?? skill.name,
         description: skill.shortDescription ?? skill.description ?? "",
+      }));
+    }
+
+    if (secretQuery !== null) {
+      return matchSavedSecrets(savedSecrets.data?.secrets ?? [], secretQuery).map(({ name }) => ({
+        id: `secret:${name}`,
+        type: "secret",
+        name,
+        label: formatSavedSecretMention(name),
+        description: "",
       }));
     }
 

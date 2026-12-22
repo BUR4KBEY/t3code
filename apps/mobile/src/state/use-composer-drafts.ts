@@ -33,6 +33,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { insertHeldSecret, type PastedSecret } from "@t3tools/shared/savedSecrets";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -1465,6 +1466,23 @@ export function insertComposerDraftText(
   const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
   setComposerDraftText(draftKey, text);
   rememberComposerDraftSelection(draftKey, text, caret);
+}
+
+/** Puts a held credential back where `target` says it was pasted; see `insertHeldSecret`. */
+export function insertComposerDraftSecret(
+  draftKey: string,
+  secret: PastedSecret,
+  savedName: string | null,
+  target: ComposerDraftInsertion,
+): void {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const { start } = contextInsertionRange(draftKey, draft, target);
+  const inserted = insertHeldSecret(draft.text, start, secret, savedName);
+  insertComposerDraftText(draftKey, inserted.text.slice(start, inserted.caret), {
+    text: draft.text,
+    start,
+    end: start,
+  });
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {

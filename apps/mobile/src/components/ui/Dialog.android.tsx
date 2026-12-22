@@ -138,10 +138,19 @@ export function Host() {
     );
   }
 
+  const alternate = presented?.kind === "text-input" ? presented.request.alternate : undefined;
   return presented ? (
     <DialogPresentation
       key={presented.id}
       request={presented.request}
+      alternate={
+        alternate && {
+          text: alternate.text,
+          onPress: () => {
+            if (dismiss(presented.id)) alternate.onPress();
+          },
+        }
+      }
       inputInitialValue={
         presented.kind === "text-input" ? presented.request.initialValue : undefined
       }
@@ -166,6 +175,7 @@ function DialogPresentation(props: DialogPresentationProps) {
   };
   const actions = props.alertActions ?? [
     { text: props.request.cancelText ?? gt`Cancel`, onPress: props.onCancel },
+    ...(props.alternate ? [{ ...props.alternate, style: "default" as const }] : []),
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
@@ -292,6 +302,7 @@ interface DialogPresentationProps {
     ConfirmDialogRequest,
     "title" | "message" | "cancelText" | "confirmText" | "destructive"
   >;
+  readonly alternate?: TextInputDialogRequest["alternate"];
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
   readonly onCancel: () => void;

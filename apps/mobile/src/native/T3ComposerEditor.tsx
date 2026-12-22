@@ -14,6 +14,7 @@ export function ComposerEditor({
   onPasteImages,
   onPasteImagesPending: _onPasteImagesPending,
   onPasteText: _onPasteText,
+  rewriteEdit: _rewriteEdit,
   style,
   textStyle,
   contentInsetVertical = 0,

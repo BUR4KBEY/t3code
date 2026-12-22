@@ -65,6 +65,14 @@ export interface ComposerEditorProps {
   readonly textStyle?: StyleProp<TextStyle>;
   readonly onChangeText: (value: string) => void;
   /**
+   * Replaces a native edit before it is published, and the editor then shows the replacement; null
+   * publishes the edit unchanged.
+   */
+  readonly rewriteEdit?: (
+    text: string,
+    selection: ComposerEditorSelection,
+  ) => { readonly text: string; readonly selection: ComposerEditorSelection } | null;
+  /**
    * iOS: the owner's reset generation, raised synchronously when it replaces the text outright
    * (send, discard). Native edits the editor made before applying that reset are dropped.
    */

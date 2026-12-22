@@ -14056,5 +14056,13 @@
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
   "c582e63ceef6b938": "Kontrollskript (valfritt)",
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "7bc5223d35e7c6d7": "Sparade hemligheter",
+  "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
+  "524ee9e38f5a7f66": "Spara detta som en hemlighet?",
+  "5f78a143fcca191f": "Det du klistrade in ser ut som inloggningsuppgifter. Som hemlighet kan agenten fortfarande använda det, men värdet hålls utanför den här chatten.",
+  "d4431bde4cbe748e": ["När du sparar ersätts den sparade hemligheten ", ["mention"], "."],
+  "4b3f974c241a820f": "Spara hemlighet",
+  "2d3b3dec2c8c998b": "Behåll som text",
+  "2d46a76871927709": "Ange ett namn med bokstäver eller siffror."
 }

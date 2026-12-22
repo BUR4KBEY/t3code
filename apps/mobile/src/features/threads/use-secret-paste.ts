@@ -1,0 +1,171 @@
+import { useAtomValue } from "@effect/atom-react";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import {
+  formatSavedSecretMention,
+  type HeldSecretsEdit,
+  holdInsertedSecrets,
+  maskSecret,
+  type PastedSecret,
+  savedSecretName,
+} from "@t3tools/shared/savedSecrets";
+import * as Redacted from "effect/Redacted";
+import { msg } from "gt-react-native";
+import { useRef, useState } from "react";
+
+import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import {
+  getComposerDraftSnapshot,
+  insertComposerDraftSecret,
+} from "../../state/use-composer-drafts";
+
+const quiet = { reportFailure: false, reportDefect: false } as const;
+
+type Answer =
+  | { readonly type: "save"; readonly name: string }
+  | { readonly type: "text" }
+  | { readonly type: "cancel" };
+
+function promptForSecret(
+  secret: PastedSecret,
+  name: string,
+  notice: string | null,
+): Promise<Answer> {
+  return new Promise((resolve) =>
+    Dialog.prompt({
+      title: m(msg("Save this as a secret?")),
+      message: [
+        ...(notice === null ? [] : [notice]),
+        maskSecret(secret.value),
+        m(
+          msg(
+            "What you pasted looks like a credential. As a secret, the agent can still use it, but the value stays out of this chat.",
+          ),
+        ),
+      ].join("\n\n"),
+      initialValue: name,
+      confirmText: m(msg("Save secret")),
+      onConfirm: (typed) => resolve({ type: "save", name: typed }),
+      alternate: {
+        text: m(msg("Keep as text")),
+        onPress: () => resolve({ type: "text" }),
+      },
+      onCancel: () => resolve({ type: "cancel" }),
+    }),
+  );
+}
+
+/** Asks until the credential is saved, kept or dropped; a failed save asks again with its reason. */
+async function settleSecret(input: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly secret: PastedSecret;
+}): Promise<{ readonly savedName: string | null } | null> {
+  const { environmentId, instanceId, secret } = input;
+  const savedNames = executeAtomQuery(
+    appAtomRegistry,
+    serverEnvironment.providerSecrets({ environmentId, input: { instanceId } }),
+    // A cached list can miss a secret another client saved, and saving over it needs a warning.
+    { ...quiet, refresh: true },
+  ).then((result) =>
+    result._tag === "Success" ? result.value.secrets.map((saved) => saved.name) : [],
+  );
+  let name = secret.suggestedName;
+  let notice: string | null = null;
+  let replacing: string | null = null;
+  for (;;) {
+    const answer = await promptForSecret(secret, name, notice);
+    if (answer.type === "cancel") return null;
+    if (answer.type === "text") return { savedName: null };
+    name = savedSecretName(answer.name);
+    if (name === "") {
+      name = secret.suggestedName;
+      notice = m(msg("Enter a name with letters or numbers."));
+      continue;
+    }
+    if (replacing !== name && (await savedNames).includes(name)) {
+      replacing = name;
+      notice = m(
+        msg`Saving replaces the saved secret ${{ mention: formatSavedSecretMention(name) }}.`,
+      );
+      continue;
+    }
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.saveProviderSecret,
+      { environmentId, input: { instanceId, name, value: Redacted.make(secret.value) } },
+      quiet,
+    );
+    if (result._tag === "Success") return { savedName: name };
+    notice = formatEnvironmentQueryError(result.cause);
+  }
+}
+
+interface HeldPaste {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly draftKey: string;
+  readonly held: HeldSecretsEdit;
+}
+
+let lastPaste: Promise<unknown> = Promise.resolve();
+
+/** One paste at a time: on Android a second dialog would cancel the first and lose its value. */
+function settleInTurn(paste: HeldPaste): Promise<void> {
+  const settled = lastPaste.then(() => settleHeldSecrets(paste));
+  lastPaste = settled.catch(() => undefined);
+  return settled;
+}
+
+async function settleHeldSecrets(input: HeldPaste): Promise<void> {
+  const { held, draftKey, ...target } = input;
+  for (const { secret, at } of held.secrets) {
+    const settled = await settleSecret({ ...target, secret });
+    if (settled === null) continue;
+    insertComposerDraftSecret(draftKey, secret, settled.savedName, {
+      text: held.text,
+      start: at,
+      end: at,
+    });
+  }
+}
+
+/** Keeps a pasted credential out of the draft while asking whether to save it as a secret. */
+export function useSecretPaste(input: {
+  readonly environmentId: EnvironmentId;
+  readonly draftKey: string;
+  readonly provider: ServerProvider | null;
+}) {
+  const { environmentId, draftKey, provider } = input;
+  const canSave = useAtomValue(serverEnvironment.saveProviderSecret.permissionAtom(environmentId));
+  const instanceId = provider?.savedSecrets === true && canSave ? provider.instanceId : null;
+  const [heldDrafts, setHeldDrafts] = useState<ReadonlyArray<string>>([]);
+  const heldValues = useRef(new Set<string>());
+
+  const holdSecrets = (text: string, selection: ComposerEditorSelection) => {
+    if (instanceId === null) return null;
+    const held = holdInsertedSecrets(getComposerDraftSnapshot(draftKey).text, text, selection);
+    if (held === null) return null;
+    // Native reports one paste as a caret move and an edit; the second must not ask again.
+    if (held.secrets.every(({ secret }) => heldValues.current.has(secret.value))) return held;
+    for (const { secret } of held.secrets) heldValues.current.add(secret.value);
+    setHeldDrafts((keys) => [...keys, draftKey]);
+    void settleInTurn({ environmentId, instanceId, draftKey, held }).finally(() => {
+      for (const { secret } of held.secrets) heldValues.current.delete(secret.value);
+      setHeldDrafts((keys) => keys.filter((_, index) => index !== keys.indexOf(draftKey)));
+    });
+    return held;
+  };
+
+  return {
+    /** The edit without its credentials, which are being asked about; null when it adds none. */
+    holdSecrets,
+    /** Whether this draft is missing text that an answer or a save will put back. */
+    isHolding: heldDrafts.includes(draftKey),
+  };
+}
