@@ -1,4 +1,5 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import {
   CommandId,
   isProviderNativeSubagentThread,
@@ -1184,6 +1185,7 @@ export const make = Effect.gen(function* () {
           ),
         );
       for (const thread of limited) {
+        if (thread.lastErrorCode === PROVIDER_OUTAGE_CODE) continue;
         yield* launches.value.observe(thread.providerInstanceId, {
           resetAt: thread.usageLimitResetAt ?? null,
           model: thread.latestRunModel,

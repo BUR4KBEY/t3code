@@ -557,6 +557,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "auto-continue-after-outage",
+    title: msg("Continue after provider outages"),
+    to: "/settings/threads",
+    searchTerms: [msg("overloaded unavailable down retry recover resume")],
+  },
+  {
     id: "usage-threshold-pause",
     title: msg("Pause agents at a usage threshold"),
     to: "/settings/threads",

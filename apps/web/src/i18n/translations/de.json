@@ -24251,5 +24251,12 @@
   "52a5014fadc8d4f0": [["mention"], " entfernen"],
   "458599e5284ae087": "Gib @s: in einer Nachricht ein, um eines zu verwenden. Der Agent erhält den Wert, der Chat und das Modell nicht.",
   "4fea7609a3525d6c": "Der Agent hat keinen Schlüsselbund des Systems gefunden und speichert die Werte daher unverschlüsselt.",
-  "2a3fb5d7391611a6": "Geheimnis hinzufügen"
+  "2a3fb5d7391611a6": "Geheimnis hinzufügen",
+  "4110c541452ab318": "Anbieter ist ausgefallen",
+  "8c5bda0315aa774c": ["Neuer Versuch ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code versucht es nicht von selbst erneut",
+  "6a5266e154d75f86": "Automatisch fortsetzen",
+  "a4dec2168b835612": "Nach Anbieterausfällen fortsetzen",
+  "ba1d92c4a7f74fcd": "Wenn omp stoppt, weil der Anbieter ausgefallen ist, einige Minuten warten und fortfahren. T3 Code versucht es bis zu 5-mal über etwa 4 Stunden. Du kannst das in jedem Thread abbrechen.",
+  "c1112a493375dac2": "überlastet nicht verfügbar ausgefallen erneut wiederherstellen fortsetzen"
 }

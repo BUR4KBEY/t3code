@@ -758,6 +758,15 @@ export function ServerSettingsScreen() {
                   ),
                 )}
                 {toggle(
+                  "autoContinueAfterOutage",
+                  m(msg("Continue after provider outages")),
+                  m(
+                    msg(
+                      "When omp stops because its provider is down, wait a few minutes and continue. T3 Code tries up to 5 times over about 4 hours. You can cancel in each thread.",
+                    ),
+                  ),
+                )}
+                {toggle(
                   "snoozeLimitedThreads",
                   m(msg("Snooze until limits reset")),
                   m(

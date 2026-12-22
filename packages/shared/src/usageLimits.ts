@@ -188,6 +188,12 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/**
+ * Marks a run that ended because the provider was down. While T3 still means to try again it has
+ * the `usage_limit` class, whose `resetAt` is then T3's own next try.
+ */
+export const PROVIDER_OUTAGE_CODE = "provider_outage";
+
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */

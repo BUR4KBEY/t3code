@@ -16,6 +16,7 @@ import {
   isOmpCommand,
   makeOmpBridgeHost,
   omitsOmpToolRow,
+  ompOutageRetryAt,
   ompUsageLimitResetAt,
   restoreFolderNames,
 } from "./ompAcp.ts";
@@ -195,6 +196,34 @@ describe("ompUsageLimitResetAt", () => {
       ompUsageLimitResetAt("Provider request failed: 500 retry-after-ms=1000", now),
     );
     assert.isUndefined(ompUsageLimitResetAt("Provider request failed: 429 slow down", now));
+  });
+});
+
+describe("ompOutageRetryAt", () => {
+  const now = Date.parse("2026-12-18T06:53:00.000Z");
+  const failed = "Internal error: Provider request failed: ";
+  it.each([
+    "Our servers are currently overloaded. Please try again later. (server_is_overloaded)",
+    "503 circuit breaker is open - provider codex temporarily unavailable (type=provider_error)",
+    "Error Code stream_incomplete: provider stream ended before completion",
+  ])("recognizes an outage: %s", (reason) => {
+    assert.isNull(ompOutageRetryAt(`${failed}${reason}`, now));
+  });
+  it("keeps the provider's own retry time", () => {
+    assert.equal(
+      ompOutageRetryAt(
+        `${failed}503 Our servers are currently overloaded. (type=provider_error param=server_is_overloaded) retry-after-ms=213000`,
+        now,
+      ),
+      "2026-12-18T06:56:33.000Z",
+    );
+  });
+  it.each([
+    "404 unsupported model: gpt-6.3-astra (type=not_found_error param=model_not_found)",
+    "429 The usage limit has been reached (type=rate_limit_error) retry-after-ms=7666000",
+    "400 invalid request: the text says server_is_overloaded",
+  ])("leaves other failures alone: %s", (reason) => {
+    assert.isUndefined(ompOutageRetryAt(`${failed}${reason}`, now));
   });
 });
 

@@ -14874,5 +14874,11 @@
   "d4431bde4cbe748e": ["Beim Speichern wird das gespeicherte Geheimnis ", ["mention"], " ersetzt."],
   "4b3f974c241a820f": "Geheimnis speichern",
   "2d3b3dec2c8c998b": "Als Text behalten",
-  "2d46a76871927709": "Gib einen Namen mit Buchstaben oder Zahlen ein."
+  "2d46a76871927709": "Gib einen Namen mit Buchstaben oder Zahlen ein.",
+  "a4dec2168b835612": "Nach Anbieterausfällen fortsetzen",
+  "ba1d92c4a7f74fcd": "Wenn omp stoppt, weil der Anbieter ausgefallen ist, einige Minuten warten und fortfahren. T3 Code versucht es bis zu 5-mal über etwa 4 Stunden. Du kannst das in jedem Thread abbrechen.",
+  "a3702c5a4d4f5366": ["Anbieter ist ausgefallen. Neuer Versuch ", ["date"], "."],
+  "fd81fae81bd7cb9e": "Anbieter ist ausgefallen. T3 Code versucht es nicht von selbst erneut.",
+  "6a5266e154d75f86": "Automatisch fortsetzen",
+  "4110c541452ab318": "Anbieter ist ausgefallen"
 }

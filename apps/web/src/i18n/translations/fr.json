@@ -24296,5 +24296,12 @@
   "52a5014fadc8d4f0": ["Supprimer ", ["mention"]],
   "458599e5284ae087": "Saisissez @s: dans un message pour en utiliser un. L'agent reçoit la valeur, pas la discussion ni le modèle.",
   "4fea7609a3525d6c": "L'agent n'a trouvé aucun trousseau système : il conserve les valeurs sans chiffrement.",
-  "2a3fb5d7391611a6": "Ajouter un secret"
+  "2a3fb5d7391611a6": "Ajouter un secret",
+  "4110c541452ab318": "Le fournisseur est indisponible",
+  "8c5bda0315aa774c": ["Nouvel essai ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code ne réessaiera pas de lui-même",
+  "6a5266e154d75f86": "Reprendre automatiquement",
+  "a4dec2168b835612": "Continuer après une panne du fournisseur",
+  "ba1d92c4a7f74fcd": "Quand omp s’arrête parce que son fournisseur est indisponible, attend quelques minutes puis continue. T3 Code essaie jusqu’à 5 fois sur environ 4 heures. Vous pouvez annuler dans chaque fil.",
+  "c1112a493375dac2": "surchargé indisponible panne réessayer reprendre"
 }

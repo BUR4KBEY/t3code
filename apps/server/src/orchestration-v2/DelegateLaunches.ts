@@ -13,7 +13,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  PROVIDER_OUTAGE_CODE,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -75,6 +79,8 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   if (item.status !== "failed") timedRetries?.delete(key);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
+  // An outage ends when the provider is back, not at a reset, so it holds no other launches.
+  if (failure.code === PROVIDER_OUTAGE_CODE) return;
   if (
     !rateLimited &&
     failure.class !== "usage_limit" &&

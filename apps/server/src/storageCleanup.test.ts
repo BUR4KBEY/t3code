@@ -274,7 +274,11 @@ describe("V2 storage cleanup eligibility", () => {
             limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
           },
           NOW_MS,
-          { autoResumeLimitedThreads: autoResumeSetting, snoozeLimitedThreads: !settingsOff },
+          {
+            autoContinueAfterOutage: false,
+            autoResumeLimitedThreads: autoResumeSetting,
+            snoozeLimitedThreads: !settingsOff,
+          },
         ),
       ).toBe(idle);
     },

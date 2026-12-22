@@ -58,7 +58,11 @@ import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
+import {
+  type LimitRecoverySettings,
+  limitRecoveryPreferences,
+  MAX_OVERDUE_ARM_MS,
+} from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -177,11 +181,6 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
   );
 }
 
-type LimitRecoverySettings = Pick<
-  ServerSettings,
-  "autoResumeLimitedThreads" | "snoozeLimitedThreads"
->;
-
 export function storageCleanupThreadIdle(
   thread: OrchestrationV2ThreadShell,
   now: number,
@@ -247,7 +246,8 @@ function heldForLimitRecovery(
   // or that is too overdue to arm.
   if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
-  return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
+  const { autoResume, snooze } = limitRecoveryPreferences(thread, settings);
+  return autoResume || (snooze && resetMs > now);
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
@@ -2049,6 +2049,7 @@ const make = Effect.gen(function* () {
           const current = resolveWorktreeCleanup(currentSettings, thread.projectId);
           return (
             currentSettings.autoResumeLimitedThreads !== serverSettings.autoResumeLimitedThreads ||
+            currentSettings.autoContinueAfterOutage !== serverSettings.autoContinueAfterOutage ||
             currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
             Object.keys(settings).some(
               (key) =>

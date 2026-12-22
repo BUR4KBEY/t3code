@@ -64,6 +64,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -1433,11 +1434,12 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const resetTime = resetAt
     ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
     : null;
-  const label = warning
-    ? resetTime
-      ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
-      : m(msg("Usage limit reached."))
-    : props.row.summary;
+  const label =
+    warning && item.failure.code !== PROVIDER_OUTAGE_CODE
+      ? resetTime
+        ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
+        : m(msg("Usage limit reached."))
+      : props.row.summary;
   const color = warning ? theme.warningForeground : theme.danger;
   const verificationUrl = item.failure.verificationUrl;
   const errorRow = (

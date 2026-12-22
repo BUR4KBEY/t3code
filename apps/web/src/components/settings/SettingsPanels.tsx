@@ -561,6 +561,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
+    ...(settings.autoContinueAfterOutage !== DEFAULT_UNIFIED_SETTINGS.autoContinueAfterOutage
+      ? [gt`Continue after provider outages`]
+      : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
@@ -767,6 +770,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      autoContinueAfterOutage: DEFAULT_UNIFIED_SETTINGS.autoContinueAfterOutage,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       usageThresholdPause: DEFAULT_UNIFIED_SETTINGS.usageThresholdPause,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2236,6 +2240,22 @@ export function ThreadsSettingsPanel() {
                 updateSettings({ autoResumeLimitedThreads: Boolean(checked) })
               }
               aria-label={gt`Resume after usage limits`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("auto-continue-after-outage")}
+          description={gt`When omp stops because its provider is down, wait a few minutes and continue. T3 Code tries up to 5 times over about 4 hours. You can cancel in each thread.`}
+          settingKeys={["autoContinueAfterOutage"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["autoContinueAfterOutage"]}
+              checked={settings.autoContinueAfterOutage}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoContinueAfterOutage: Boolean(checked) })
+              }
+              aria-label={gt`Continue after provider outages`}
             />
           }
         />

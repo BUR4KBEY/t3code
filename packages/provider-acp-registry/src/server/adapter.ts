@@ -11,6 +11,7 @@ import {
   extractOmpElicitationForm,
   isOmpCommand,
   makeOmpBridgeHost,
+  ompOutageRetryAt,
   ompSteering,
   ompUsageLimitResetAt,
   registerOmpNotifications,
@@ -27,6 +28,7 @@ import {
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -129,11 +131,21 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
+  // oxlint-disable-next-line effecttsgo/global-date -- promptFailure is a synchronous classifier.
+  const nowMs = Date.now();
+  const ompOutage = agentId === "omp" ? ompOutageRetryAt(cause.errorMessage, nowMs) : undefined;
+  if (ompOutage !== undefined) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: PROVIDER_OUTAGE_CODE,
+      class: "usage_limit",
+      retryable: true,
+      resetAt: ompOutage,
+    });
+  }
   const ompResetAt =
-    agentId === "omp"
-      ? // oxlint-disable-next-line effecttsgo/global-date -- promptFailure is a synchronous classifier.
-        ompUsageLimitResetAt(cause.errorMessage, Date.now())
-      : undefined;
+    agentId === "omp" ? ompUsageLimitResetAt(cause.errorMessage, nowMs) : undefined;
   return makeProviderFailure({
     cause,
     message: cause.errorMessage,

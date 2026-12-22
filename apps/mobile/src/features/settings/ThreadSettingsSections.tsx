@@ -300,6 +300,7 @@ export function AutoSettleSettingsRows(props: {
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
+      autoContinueAfterOutage?: boolean;
       snoozeLimitedThreads?: boolean;
     },
   ) => props.write(patch);
@@ -370,6 +371,14 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
+            icon="clock"
+            label={gt`Continue after provider outages`}
+            subtitle={gt`When omp stops because its provider is down, wait a few minutes and continue. T3 Code tries up to 5 times over about 4 hours. You can cancel in each thread.`}
+            value={uniformMobileSetting(displayTargets, "autoContinueAfterOutage")}
+            disabled={disabledFor("autoContinueAfterOutage")}
+            onValueChange={(value) => writeToAll({ autoContinueAfterOutage: value })}
           />
           <SettingsSwitchRow
             icon="clock"
