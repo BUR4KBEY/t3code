@@ -369,6 +369,8 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           extractSubagentUpdate: ompHost.extractSubagentUpdate,
           stopSubagent: ompHost.stopSubagent,
           reportsBackgroundTasks: true,
+          // omp cancels every job when it exits, so idle release must wait for them.
+          backgroundTasksEndWithProcess: true,
           // The bridge reports children and jobs after the prompt returns; ACP alone does not.
           deferFinalizeForBackgroundWorkAtRuntime: ompHost.connected,
           subagentsIdleOnTurnCompletion: (runtime) => !ompHost.connected(runtime),

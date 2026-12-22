@@ -990,6 +990,7 @@ describe("AcpRegistryAdapter", () => {
         const { turns } = reg.harness.capabilities;
         assert.equal(turns.supportsActiveSteering, native);
         assert.isTrue(turns.supportsSteeringByInterruptRestart);
+        assert.isTrue(reg.harness.session.backgroundTasksEndWithProcess);
         const turn = yield* reg.thread.startTurn("test prompt");
         const steer = turn.steer("Also say PINEAPPLE");
         if (reply === "injected") {

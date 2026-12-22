@@ -80,7 +80,7 @@ Upstream runs omp through the generic ACP Registry adapter, which shows a `task`
 
 - every child of a `task` call gets its own subagent card with live status, prompt, name, model and result, and a read-only child thread that streams its messages and tool calls
 - **Stop** on a running omp subagent cancels it, and **Stop** on the parent turn also cancels its still-running subagents (ACP cancel alone leaves them running in omp)
-- async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish
+- async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish; T3 does not close an idle omp while they run
 - when a job finishes after omp's turn ended, T3 sends omp a short follow-up message so it reads the result
 
 omp is detected by its command name: `omp`, or a wrapper named `omp-*` such as `omp-devenv`. Nothing changes in omp itself.
