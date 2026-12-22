@@ -56,6 +56,13 @@ the main agent's own `bash` or `eval` jobs. Services
 started with a name keep running without holding the thread. If the extension cannot load, cards
 still appear from what omp reports over ACP, without transcripts or **Stop**.
 
+When a provider request fails and omp retries it, the thread shows the error, the attempt number, and
+the wait. It also shows when omp compacts the conversation on its own.
+
+omp's skills are in the `$` menu. For models with a faster paid tier, **Fast Mode** is next to the
+thinking level; it is off until you turn it on for a thread. Use it instead of `/fast`, which T3 Code
+can override.
+
 ## Checkpoints
 
 Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.
