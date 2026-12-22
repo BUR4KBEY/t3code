@@ -401,6 +401,52 @@ describe("omp Fast mode over the bridge", () => {
   );
 });
 
+describe("omp rewind over the bridge", () => {
+  const Request = Schema.Struct({
+    id: Schema.Number,
+    session: Schema.String,
+    before: Schema.String,
+  });
+  const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Request));
+  // regression: a fork leaves the process's first session open, and its refusal arrived first.
+  it.effect("rewinds the named session when another open session refuses first", () =>
+    Effect.gen(function* () {
+      const host = makeOmpBridgeHost();
+      const launch = yield* host.launch(
+        yield* FileSystem.FileSystem,
+        yield* Path.Path,
+      )({ command: "omp", args: ["acp"] });
+      const open = Effect.acquireRelease(
+        Effect.callback<NodeNet.Socket>((resume) => {
+          const socket = NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!);
+          socket.setEncoding("utf8");
+          socket.once("connect", () => resume(Effect.succeed(socket)));
+        }),
+        (socket) => Effect.sync(() => socket.destroy()),
+      );
+      const forked = yield* open;
+      const first = yield* open;
+      let request: typeof Request.Type | undefined;
+      first.on("data", (line: string) => {
+        request = decode(line);
+        first.write(`{"t":"rewound","id":${request.id},"ok":false}\n`, () =>
+          forked.write(
+            `{"t":"rewound","id":${request!.id},"ok":${request!.session === "forked"}}\n`,
+          ),
+        );
+      });
+      const runtime = launch.attach({
+        getConfigOptions: Effect.succeed([]),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"]);
+      const rewind = (sessionId: string) =>
+        host.rewindSession({ runtime, sessionId, nativeTurnId: "prompt-4" });
+      assert.isTrue(yield* rewind("forked"));
+      assert.equal(request?.before, "prompt-4");
+      assert.isFalse(yield* rewind("unknown"));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
 describe("restoreFolderNames", () => {
   it("restores the thread's folder names and leaves every other secret hidden", () => {
     const names = { "$$7SYDKS32RNG1:L$$": "durableflow" };

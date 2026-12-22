@@ -2573,7 +2573,7 @@ describe("AcpAdapter", () => {
               } else Queue.offerUnsafe(fromT3, line);
             }
           });
-          yield* send({ t: "hello", version: 4 });
+          yield* send({ t: "hello", version: 5 });
           return launch.attach(runtime);
         }),
         runtime: {
@@ -4632,6 +4632,64 @@ describe("AcpAdapter", () => {
       yield* Effect.yieldNow;
       assert.isAbove(sessionEventCount, eventsBeforeSecond);
       assert.include(promptText(acp.controller().prompts().at(-1)), "<runtime_info>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { rewinds: true, name: "rewinds the open session when the agent can" },
+    { rewinds: false, name: "starts a fresh session when the agent cannot rewind" },
+  ])("on rollback $name", ({ rewinds }) =>
+    Effect.gen(function* () {
+      const rewound: Array<string> = [];
+      let nameTurn: AcpAdapterExtensionContext["nameActiveTurn"] = () => Effect.void;
+      let prompts = 0;
+      let newSessions = 0;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          registerExtensions: (context) =>
+            Effect.sync(() => {
+              nameTurn = context.nameActiveTurn;
+            }),
+          rewindSession: ({ nativeTurnId }) =>
+            Effect.sync(() => {
+              rewound.push(nativeTurnId);
+              return rewinds;
+            }),
+        },
+        runtime: {
+          onNewSession: () =>
+            Effect.sync(() => {
+              newSessions += 1;
+              return acpStartResult("fresh-session");
+            }),
+          onPrompt: Effect.fn("rewind.onPrompt")(function* () {
+            prompts += 1;
+            yield* nameTurn(SESSION_ID, `entry-${prompts}`);
+            // A steer inside the turn does not rename it.
+            yield* nameTurn(SESSION_ID, `steer-${prompts}`);
+            return END_TURN;
+          }),
+        },
+      });
+      for (const text of ["one", "two", "three"]) yield* acp.thread.turn(text);
+      const turns = acp.harness.providerTurns();
+      const rolledBack = yield* acp.harness.session.rollbackThread({
+        providerThread: acp.thread.currentProviderThread(),
+        providerThreadTurns: turns,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint-acp-rollback-rewind"),
+          appRunOrdinal: 1,
+          providerTurn: turns.find((turn) => turn.ordinal === 1)!,
+        },
+      });
+      // The first dropped turn's own prompt, not the last one's.
+      assert.deepEqual(rewound, ["entry-2"]);
+      assert.equal(newSessions, rewinds ? 0 : 1);
+      assert.equal(
+        rolledBack.providerThread.nativeThreadRef?.nativeId,
+        rewinds ? SESSION_ID : "fresh-session",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

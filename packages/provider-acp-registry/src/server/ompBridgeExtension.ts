@@ -2,13 +2,13 @@
  * Bumped on any wire change; T3 ignores a bridge that says another version.
  * The extension source is embedded so it ships inside every server build, single executables included.
  */
-export const OMP_BRIDGE_PROTOCOL_VERSION = 4;
+export const OMP_BRIDGE_PROTOCOL_VERSION = 5;
 
 /** Environment variable that tells the extension where T3's bridge socket listens. */
 export const OMP_BRIDGE_SOCKET_ENV = "T3_OMP_BRIDGE_SOCKET";
 
-// Plain ESM for omp's extension loader. omp loads one module per process and binds the
-// factory to every session in it (main and each subagent), so module state is shared.
+// Plain ESM for omp's extension loader. A main session shares one module with its subagents, but
+// each main session in the process (a new one, then its fork) loads its own copy and socket.
 export const OMP_BRIDGE_EXTENSION_SOURCE = `import * as net from "node:net";
 
 const VERSION = ${OMP_BRIDGE_PROTOCOL_VERSION};
@@ -48,6 +48,7 @@ function connect() {
       }
       if (message && message.t === "cancel") cancelChild(message.agentId);
       if (message && message.t === "fast") answerFast(message);
+      if (message && message.t === "rewind") rewind(message);
     }
   });
   send({ t: "hello", version: VERSION });
@@ -110,6 +111,60 @@ function answerFast(message) {
   send({ t: "fast", id: message.id, supported, enabled });
 }
 
+// The entries omp's navigateTree treats as a user request (its isUserRequestEntry).
+function isPrompt(entry) {
+  if (entry.type === "message") return entry.message.role === "user";
+  return (
+    entry.type === "custom_message" &&
+    entry.attribution === "user" &&
+    ["skill-prompt", "collab-prompt", "btw-inject"].includes(entry.customType)
+  );
+}
+
+// Names the prompt that opened the running turn, which is where a later rewind goes back to.
+let lastPromptId;
+function publishPrompt(ctx) {
+  let first;
+  let newest;
+  for (const entry of ctx.sessionManager.getBranch().reverse()) {
+    if (!isPrompt(entry)) continue;
+    if (entry.id === lastPromptId) break;
+    newest ??= entry.id;
+    first = entry.id;
+  }
+  if (first === undefined) return;
+  lastPromptId = newest;
+  send({ t: "prompt", agent: who(ctx), id: first });
+}
+
+// Moves the session to just before a prompt, dropping it and everything after from the context.
+// Every copy of this module hears the request; those of other sessions refuse without a reason.
+async function rewind(message) {
+  if (main?.sessionManager.getSessionId() !== message.session) {
+    send({ t: "rewound", id: message.id, ok: false });
+    return;
+  }
+  let ok = false;
+  let error;
+  try {
+    const session = omp?.AgentRegistry?.global().get(main.agent.id)?.session;
+    const manager = session?.sessionManager;
+    if (!manager?.getBranch().some((entry) => entry.id === message.before)) {
+      throw new Error("omp's conversation does not hold that message.");
+    }
+    const result = await session.navigateTree(message.before, { requireIdle: true });
+    if (result.cancelled) throw new Error("omp cancelled the rewind.");
+    // omp reopens a session at its last written entry, so the new position needs one.
+    manager.appendCustomEntry("t3-rewind", { before: message.before });
+    await manager.flush();
+    lastPromptId = manager.getBranch().findLast(isPrompt)?.id;
+    ok = true;
+  } catch (cause) {
+    error = String(cause?.message ?? cause);
+  }
+  send({ t: "rewound", id: message.id, ok, error });
+}
+
 function who(ctx) {
   const agent = ctx.agent;
   return { id: agent.id, parentId: agent.parentId ?? null, kind: agent.kind };
@@ -155,6 +210,7 @@ export default function t3Bridge(pi) {
     }
     if (ctx.agent.kind !== "main") return;
     main = ctx;
+    lastPromptId = ctx.sessionManager.getBranch().findLast(isPrompt)?.id;
     publishNames(ctx);
     // omp reports no event when a background job settles, so watch the roster.
     let last = "";
@@ -177,7 +233,8 @@ export default function t3Bridge(pi) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     if (ctx.agent.kind === "sub") children.delete(ctx.agent.id);
-    if (ctx.agent.kind === "main") main = undefined;
+    // A forked or loaded session replaces the first one, which can close after it.
+    if (ctx.agent.id === main?.agent.id) main = undefined;
   });
 
   pi.on("agent_start", (_event, ctx) => {
@@ -228,7 +285,10 @@ export default function t3Bridge(pi) {
   // ACP only sends usage when the entire prompt settles, possibly many tool rounds later.
   pi.on("message_end", (event, ctx) => {
     if (event.message.role !== "assistant") return;
-    if (ctx.agent.kind === "main") return publishUsage(ctx, event.message);
+    if (ctx.agent.kind === "main") {
+      publishPrompt(ctx);
+      return publishUsage(ctx, event.message);
+    }
     if (ctx.agent.kind !== "sub") return;
     if (ctx.agent.parentId === main?.agent.id) publishUsage(ctx, event.message);
     const body = text(event.message);
@@ -265,6 +325,7 @@ export default function t3Bridge(pi) {
 
   pi.on("agent_end", (event, ctx) => {
     if (ctx.agent.kind === "main") {
+      publishPrompt(ctx);
       mainRunning = false;
       idleSince = Date.now();
       return;

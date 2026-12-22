@@ -128,3 +128,10 @@ T3's prompt timing cannot see omp's post-turn result drain. A user Stop also can
 over the bridge, because ACP `session/cancel` leaves omp's async children running. Without a
 connected bridge it falls back to ACP data alone, so it must never hold a run or offer Stop that
 only the bridge could finish.
+
+ACP has no rewind either, so rollback and forks from an older turn move omp's session over the same
+bridge, to just before the prompt that opened the first dropped turn. omp reopens a session at its
+last written entry, not at its current position, so the bridge writes a marker entry after each
+move; without it a restart brings the dropped turns back. The ACP capabilities still declare that
+the provider cannot roll back its conversation, because any single rewind can fall back to a fresh
+session. Whether the kept turns need replaying is therefore judged by comparing native session ids.

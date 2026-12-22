@@ -368,6 +368,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           steering: ompSteering,
           extractSubagentUpdate: ompHost.extractSubagentUpdate,
           stopSubagent: ompHost.stopSubagent,
+          rewindSession: ompHost.rewindSession,
           reportsBackgroundTasks: true,
           // omp cancels every job when it exits, so idle release must wait for them.
           backgroundTasksEndWithProcess: true,
