@@ -316,6 +316,8 @@ export interface AcpAdapterV2ExtensionContext {
   readonly reportProviderRetry: (input: {
     readonly sessionId: string;
     readonly failure: OrchestrationV2ProviderFailure;
+    /** Omitted when the agent does not number its attempts; T3 then counts the reports. */
+    readonly retry?: OrchestrationV2ProviderRetry;
   }) => Effect.Effect<void>;
   readonly finishSubagent: (notice: {
     readonly sessionId: string;
@@ -352,7 +354,10 @@ export interface AcpAdapterV2ExtensionContext {
   >;
   readonly captureProposedPlan: (input: { readonly planMarkdown: string }) => Effect.Effect<void>;
   readonly lastProposedPlanMarkdown: Effect.Effect<string | undefined>;
-  /** Projects a notification as if the agent sent it; a child session id routes to its subagent. */
+  /**
+   * Projects a notification as if the agent sent it; a child session id routes to its subagent.
+   * The root session takes only `compaction_update`.
+   */
   readonly injectSessionUpdate: (
     notification: EffectAcpSchema.SessionNotification,
   ) => Effect.Effect<void>;
@@ -4087,6 +4092,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const reportProviderRetry = Effect.fnUntraced(function* (notice: {
           readonly sessionId: string;
           readonly failure: OrchestrationV2ProviderFailure;
+          readonly retry?: OrchestrationV2ProviderRetry;
         }) {
           const context = yield* Ref.get(activeTurn);
           if (
@@ -4100,7 +4106,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const previous = context.providerRetry;
           context.providerRetry = {
             failure: notice.failure,
-            retry: {
+            retry: notice.retry ?? {
               attempt: (previous?.retry.attempt ?? 0) + 1,
               maxAttempts: null,
               retryDelayMs: null,
@@ -9891,7 +9897,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (
                     context === null ||
                     context.finalized ||
-                    notification.sessionId === (yield* Ref.get(activeSessionId))
+                    (notification.update.sessionUpdate !== "compaction_update" &&
+                      notification.sessionId === (yield* Ref.get(activeSessionId)))
                   )
                     return;
                   yield* projectAcpRuntimeSessionUpdate(handlerGeneration, notification);
