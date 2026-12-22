@@ -62,6 +62,8 @@ import {
   setAcpRegistryProvider,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
+import { runsOmp } from "./ompAcp.ts";
+import { makeOmpSecrets } from "./ompSecrets.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
@@ -298,6 +300,7 @@ function baseSnapshot(
     continuation: { groupKey: input.continuationKey },
     enabled: input.settings.enabled,
     installed: input.installed,
+    ...(input.installed && runsOmp(input.settings) ? { savedSecrets: true } : {}),
     version: input.version,
     status: input.settings.enabled ? input.status : "disabled",
     auth: { ...input.auth, canLogout: input.auth.canLogout ?? false },
@@ -1173,6 +1176,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
+    const ompSecrets =
+      effectiveConfig.source === "local" && runsOmp(effectiveConfig)
+        ? yield* makeOmpSecrets({
+            commandPath: effectiveConfig.commandPath,
+            commandArgs: effectiveConfig.commandArgs,
+            // Not the server's folder: a wrapper such as omp-devenv would start that project's shell.
+            cwd: processEnvironment.HOME ?? host.paths.cwd,
+            environment: processEnvironment,
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+        : undefined;
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
@@ -1260,6 +1273,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         settings: effectiveConfig,
         environment: processEnvironment,
       }),
+      ...(ompSecrets === undefined ? {} : { secrets: ompSecrets }),
       acpSessionManagement: {
         listSessions: (input) =>
           provideAcpManagementServices(

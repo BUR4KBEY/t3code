@@ -348,6 +348,10 @@
       "types": "./src/threadPullRequests.ts",
       "import": "./src/threadPullRequests.ts"
     },
+    "./savedSecrets": {
+      "types": "./src/savedSecrets.ts",
+      "import": "./src/savedSecrets.ts"
+    },
     "./composerTrigger": {
       "types": "./src/composerTrigger.ts",
       "import": "./src/composerTrigger.ts"

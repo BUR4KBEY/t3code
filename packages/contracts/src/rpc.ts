@@ -101,6 +101,13 @@ import {
   AcpRegistrySetProviderInput,
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
+import {
+  ProviderSecretRemoveInput,
+  ProviderSecretSaveInput,
+  ProviderSecretsError,
+  ProviderSecretsListInput,
+  ProviderSecretsResult,
+} from "./providerSecrets.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
@@ -672,6 +679,9 @@ export const WS_METHODS = {
   serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
+  providerSecretsList: "provider.secrets.list",
+  providerSecretsSave: "provider.secrets.save",
+  providerSecretsRemove: "provider.secrets.remove",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
@@ -1259,6 +1269,24 @@ const WsServerLogoutAcpRegistryRpc = Rpc.make(WS_METHODS.serverLogoutAcpRegistry
   payload: AcpRegistryLogoutInput,
   success: AcpRegistryLogoutResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderSecretsListRpc = Rpc.make(WS_METHODS.providerSecretsList, {
+  payload: ProviderSecretsListInput,
+  success: ProviderSecretsResult,
+  error: Schema.Union([ProviderSecretsError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderSecretsSaveRpc = Rpc.make(WS_METHODS.providerSecretsSave, {
+  payload: ProviderSecretSaveInput,
+  success: ProviderSecretsResult,
+  error: Schema.Union([ProviderSecretsError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderSecretsRemoveRpc = Rpc.make(WS_METHODS.providerSecretsRemove, {
+  payload: ProviderSecretRemoveInput,
+  success: ProviderSecretsResult,
+  error: Schema.Union([ProviderSecretsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetTraceDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetTraceDiagnostics, {
@@ -2789,6 +2817,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
+  WsProviderSecretsListRpc,
+  WsProviderSecretsSaveRpc,
+  WsProviderSecretsRemoveRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
