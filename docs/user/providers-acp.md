@@ -59,6 +59,12 @@ still appear from what omp reports over ACP, without transcripts or **Stop**.
 When a provider request fails and omp retries it, the thread shows the error, the attempt number, and
 the wait. It also shows when omp compacts the conversation on its own.
 
+omp can keep secrets such as API keys. Type `@s:` in a message to pick one: omp can use the value, but
+it does not appear in the chat and the model does not see it. If you paste something that looks like a
+known kind of key into a message, T3 Code offers to save it as a secret first. Manage saved secrets in
+**Settings -> Providers -> OMP -> Secrets**. This needs omp's `secrets.enabled` setting to be on or
+`auto`, its default.
+
 omp's skills are in the `$` menu. For models with a faster paid tier, **Fast Mode** is next to the
 thinking level; it is off until you turn it on for a thread. Use it instead of `/fast`, which T3 Code
 can override.
