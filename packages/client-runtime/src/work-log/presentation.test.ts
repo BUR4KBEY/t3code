@@ -192,6 +192,33 @@ describe("resolveWorkEntryToolPresentation", () => {
   );
 });
 
+describe("T3 tools run as shell commands", () => {
+  const label = (input: string, exitCode = 0) =>
+    resolveWorkEntryToolPresentation({
+      label: "Ran command",
+      toolLifecycleStatus: "completed",
+      structuredPayload: commandItem({ input, exitCode }),
+    })?.displayName;
+
+  it.each([
+    [`mcp__t3_code_pull_request_read -j '{"number":45}' | jq .state`, "Read PR #45"],
+    ["mcp__t3_code_pull_request_read --number 29 --include checks threads", "Read PR #29"],
+    [
+      `mcp__t3_code_tool_call pull_request_read --arguments '{"number":7}'; git fetch origin`,
+      "Read PR #7 +1 more",
+    ],
+    ["mcp__t3_code_tool_search 'preview_open' | head -20", "Searched T3 tools"],
+    ["mcp__t3_code_task_status --help", "Searched T3 tools"],
+  ])("names %s", (command, expected) => {
+    expect(label(command)).toBe(expected);
+  });
+
+  it("keeps the command when other work outweighs the T3 call or something failed", () => {
+    expect(label("git add -A; git commit -m x; mcp__t3_code_tool_search y")).toBeUndefined();
+    expect(label("mcp__t3_code_pull_request_read --number 1; gh pr view 1", 1)).toBeUndefined();
+  });
+});
+
 describe("workEntriesViewedImages", () => {
   const read = (
     id: string,

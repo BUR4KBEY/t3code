@@ -1415,6 +1415,35 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it("reads a T3 tool command's input and leaves scripts that do more as commands", () => {
+    const identity = (command: string) =>
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "omp-command",
+          title: command,
+          kind: "execute",
+          status: "pending",
+          rawInput: { command },
+        }),
+      );
+    const read = { server: "t3-code", tool: "pull_request_read", input: { number: 45 } };
+    expect(
+      identity(
+        `cd /repo && mcp__t3_code_tool_call -j '{"name":"pull_request_read","arguments":{"number":45}}' 2>&1 | jq '.a; .b'`,
+      ),
+    ).toEqual(read);
+    expect(identity("mcp__t3_code_pull_request_read --number 45")).toEqual(read);
+    expect(identity("mcp__t3_code_pull_request_read --number 45; rm -rf dist")).toBeUndefined();
+    expect(
+      identity(`mcp__t3_code_pull_request_read -j "$(rm -rf dist; echo '{}')"`),
+    ).toBeUndefined();
+    expect(identity("mcp__t3_code_pull_request_read --help")).toEqual({
+      server: "t3-code",
+      tool: "tool_search",
+    });
+  });
+
   it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
     // agy 1.5.12 reaches MCP tools its context budget left out through call_mcp_tool.
     const toolCall = toolCallFromUpdate({
