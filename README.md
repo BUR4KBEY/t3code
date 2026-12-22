@@ -117,6 +117,16 @@ Fast Mode is temporary. omp has no ACP option for it yet, so the bridge extensio
 
 Upstream [#57531](https://github.com/pingdotgg/t3code/pull/57531) also turns ACP skill commands into `$` skills (from `SKILL.md` metadata, which omp does not send) and touches the same two functions, `normalizeAcpRegistryCommands` and the skill mention rewrite. Expect a conflict there on a rebase.
 
+### omp saved secrets
+
+omp keeps named secrets (`omp secrets`), and `@s:name` in a prompt lets it use one while the model sees only a stand-in. The fork brings that to T3:
+
+- **Pick**: `@s:` in the composer lists saved names on web, desktop and Android.
+- **Paste protection**: pasting a known kind of credential (GitHub, OpenAI, Anthropic, AWS, Slack, npm, Stripe and similar keys, JWTs, private keys, connection URLs with a password) asks whether to save it before the draft stores it. Save, keep it as text, or cancel. omp's terminal also catches random-looking strings; T3 does not, to avoid stopping commit ids.
+- **Manage**: add, list and remove in Settings -> Providers -> OMP -> Secrets.
+
+T3 runs `omp secrets` for all of it and passes the value on stdin, so it keeps no copy and no list of its own. The value crosses T3's connection once, when you save it. `@s:` works in messages, not in answers to omp's questions, and not with `secrets.enabled: off`. Saving and removing need the "manage providers" permission. On phones, a paste large enough to become an attachment is not checked, and removing a secret is done on web or desktop.
+
 ### omp hidden folder names
 
 With `secrets.enabled: on`, omp swaps every secret value for a placeholder such as `$$7SYDKS32RNG1:L$$` before the model sees it, and its terminal swaps the value back when it draws. Over ACP the placeholder stays. omp treats the value of any environment variable that looks like a credential, and any password inside a connection URL, as a secret. So a project whose dev password is its own name lost its folder name in every path, which broke file links.
