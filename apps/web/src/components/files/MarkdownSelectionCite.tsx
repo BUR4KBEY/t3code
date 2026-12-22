@@ -4,6 +4,7 @@ import { QuoteIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
@@ -16,6 +17,7 @@ import {
 import { resolveAssistantCitationCommentDismissal } from "../chat/assistantCitationCommentDismissal";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup } from "../ui/popover";
+import { usePortalContainer } from "../ui/portal-container";
 import { markdownSelectionLines } from "./markdownSelectionLines";
 
 type Lines = { startLine: number; endLine: number };
@@ -71,12 +73,14 @@ export function MarkdownSelectionCite(props: {
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const gt = useGT();
+  const view = useOwnerWindow();
+  const portalContainer = usePortalContainer();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the button DOM node and places it beside the selection before paint
   useLayoutEffect(() => {
     const button = buttonRef.current;
     if (!button || !selection) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const viewport = { width: view.innerWidth, height: view.innerHeight };
     button.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
@@ -85,7 +89,7 @@ export function MarkdownSelectionCite(props: {
     });
     button.style.left = `${position.x}px`;
     button.style.top = `${position.y}px`;
-  }, [selection]);
+  }, [selection, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track text selections in the rendered file
   useEffect(() => {
@@ -96,7 +100,7 @@ export function MarkdownSelectionCite(props: {
       getActionElement: () => buttonRef.current,
       immediateMultiClick: true,
       onSelection: () => {
-        const native = window.getSelection();
+        const native = view.getSelection();
         const range = native && native.rangeCount > 0 ? native.getRangeAt(0) : null;
         const lines =
           range &&
@@ -123,13 +127,13 @@ export function MarkdownSelectionCite(props: {
       onDismiss: clear,
     });
     actionsRef.current = actions;
-    document.addEventListener("selectionchange", actions.selectionChanged);
+    view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      document.removeEventListener("selectionchange", actions.selectionChanged);
+      view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [container, text]);
+  }, [container, text, view]);
 
   const closeComment = () => {
     draftRef.current = null;
@@ -242,7 +246,7 @@ export function MarkdownSelectionCite(props: {
           citation: props.onCite(selection.lines),
         });
         draftRef.current = null;
-        window.getSelection()?.removeAllRanges();
+        view.getSelection()?.removeAllRanges();
         dismiss();
       }}
       onKeyDown={(event) => {
@@ -256,6 +260,6 @@ export function MarkdownSelectionCite(props: {
       <QuoteIcon aria-hidden="true" className="size-3.5" />
       {gt({ context: "verb, button that quotes the selected text" })`Cite`}
     </Button>,
-    document.body,
+    portalContainer ?? view.document.body,
   );
 }

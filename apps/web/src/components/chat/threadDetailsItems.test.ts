@@ -12,17 +12,17 @@ describe("thread details items", () => {
   it.each([
     {
       legacy: true,
-      items: { usage: false, repositories: false },
+      items: { usage: false },
       usage: false,
       context: true,
-      gitActions: true,
+      repositories: true,
     },
     {
       legacy: false,
       items: { usage: true, retired: false, gitActions: false },
       usage: true,
       context: false,
-      gitActions: false,
+      repositories: false,
     },
   ])("resolves Usage and Session from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
@@ -32,8 +32,10 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.session).toBe(row.context);
     expect(visibility.servers).toBe(true);
-    expect(visibility.gitActions).toBe(row.gitActions);
-    expect(visibility.repositories).toBe(false);
+    expect(visibility.gitActions).toBe(false);
+    expect(visibility.branch).toBe(true);
+    expect(visibility.changes).toBe(true);
+    expect(visibility.repositories).toBe(row.repositories);
   });
 
   it("keeps a previously enabled session row in place until the group is hidden", () => {
@@ -51,7 +53,7 @@ describe("thread details items", () => {
     ).toBe("session");
   });
 
-  it.each([{}, { gitActions: false }])(
+  it.each([{}, { gitActions: false }, { gitActions: true, repositories: false }])(
     "keeps Repositories where it was when Git actions changes: %o",
     (items) => {
       const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
@@ -78,6 +80,7 @@ describe("thread details items", () => {
       "session",
       "machineLoad",
       "environment",
+      "workspace",
       "openIn",
       "scripts",
       "branch",
@@ -99,8 +102,8 @@ describe("thread details items", () => {
         "tasks",
       ),
     ).toEqual([]);
-    expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 2)).toEqual([
-      "openIn",
+    expect(moveThreadDetailsBlock(order, "environment", "workspace").slice(0, 2)).toEqual([
+      "workspace",
       "environment",
     ]);
   });

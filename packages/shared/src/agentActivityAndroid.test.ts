@@ -3,7 +3,6 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
-  androidActivityData,
   androidAgentActivityData,
   androidAlertForAggregate,
   androidAlertForState,
@@ -132,36 +131,6 @@ describe("Android agent activity payloads", () => {
     expect(data.alert_id).toMatch(/^[0-9a-f]{64}$/);
     expect(data.alert_group).toBe(alert?.alert_group);
     expect(data).toMatchObject({ t3_kind: "agent_activity", device_id: "phone", updated_at: "1" });
-  });
-
-  it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
-    const longTitle = '🤖漢字"\\'.repeat(30);
-    const aggregate = aggregateFor(
-      Array.from({ length: 5 }, (_, i) => ({
-        ...state,
-        threadId: ThreadId.make(`thread-${i}`),
-        threadTitle: longTitle,
-        projectTitle: longTitle,
-      })),
-    );
-    const data = fitFcmData({
-      ...androidActivityData(aggregate),
-      t3_kind: "agent_activity",
-      device_id: "d".repeat(128),
-      user_id: "u".repeat(128),
-      updated_at: "1788780000000",
-      alert_id: "a".repeat(64),
-      alert_title: "5 agents finished",
-      alert_body: Array(5).fill(longTitle).join(", "),
-      alert_path: "/threads/env/thread",
-    });
-    expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
-    expect(data.alert_path).toBe("/threads/env/thread");
-    expect(data.activity_path).toBe("/threads/env/thread");
-    expect(data.alert_id).toBe("a".repeat(64));
-    expect(data.activity_line_4).toContain("Working\t");
-    for (const value of Object.values(data))
-      expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
   });
 
   it("stops reducing five-character row fields and fits the remaining alert", () => {

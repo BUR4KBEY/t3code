@@ -172,6 +172,7 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
   const checking = AsyncResult.isInitial(saved) || saved.waiting;
   return (
     <ScrollPage
+      lazy
       gap={16}
       paddingTop={20}
       paddingBottom={20}

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's crypto modules have no ECDH, HKDF or AES-GCM.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's crypto modules have no ECDH, HKDF or AES-GCM.
 import * as NodeCrypto from "node:crypto";
 
 const RECORD_SIZE = 4096;

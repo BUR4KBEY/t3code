@@ -69,6 +69,10 @@ omp's skills are in the `$` menu. For models with a faster paid tier, **Fast Mod
 thinking level; it is off until you turn it on for a thread. Use it instead of `/fast`, which T3 Code
 can override.
 
+## Token usage
+
+T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Older agents that report cumulative session totals instead of per-turn counters can inflate recorded turn totals until fixed upstream.
+
 ## Checkpoints
 
 Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.

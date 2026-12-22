@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- stands in for the extension on the bridge socket.
 import * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
