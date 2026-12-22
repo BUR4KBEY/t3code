@@ -23214,5 +23214,32 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "0d89059c57ef6788": "Det gick inte att spara hemligheten.",
+  "701a74d85479226f": "Lägg till en hemlighet",
+  "524ee9e38f5a7f66": "Spara detta som en hemlighet?",
+  "3909d61b70979e3d": ["Ersätter den sparade hemligheten ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Använd den i ett meddelande som ", ["mention"], "."],
+  "4bd755cd37920c03": "Ersätt hemlighet",
+  "4b3f974c241a820f": "Spara hemlighet",
+  "63362d0054b0323b": "Agenten lagrar värdet och kan använda det. Det visas aldrig i en chatt.",
+  "1a13a2b8f7ff917d": "Det du klistrade in ser ut som inloggningsuppgifter. Som hemlighet kan agenten fortfarande använda det, men värdet hålls utanför den här chatten.",
+  "cabc718fa1a5c436": "Värde",
+  "db6c14f6493a9798": "Agenten hittade ingen nyckelring i systemet och lagrar därför värdet okrypterat.",
+  "87080bb41e72fa08": "Behåll som text",
+  "7ed8d43c74d7f889": "Sparad hemlighet",
+  "30cd62c3bec9ec4d": "Spara ett värde som agenten kan använda utan att det visas i chatten",
+  "28d079e5f66e933f": "Läser in sparade hemligheter…",
+  "250014ddeabbf945": "Inga matchande hemligheter.",
+  "7d2d261584b4d81e": [
+    "Ta bort ",
+    ["mention"],
+    "? Agenten kan inte längre använda den och värdet kan inte återställas."
+  ],
+  "03f7444355bd76ca": ["Det gick inte att ta bort ", ["mention"]],
+  "7bc5223d35e7c6d7": "Sparade hemligheter",
+  "52a5014fadc8d4f0": ["Ta bort ", ["mention"]],
+  "458599e5284ae087": "Skriv @s: i ett meddelande för att använda en. Agenten får värdet, men inte chatten eller modellen.",
+  "4fea7609a3525d6c": "Agenten hittade ingen nyckelring i systemet och lagrar därför värdena okrypterade.",
+  "2a3fb5d7391611a6": "Lägg till hemlighet"
 }

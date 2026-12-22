@@ -23443,5 +23443,31 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "0d89059c57ef6788": "Das Geheimnis konnte nicht gespeichert werden.",
+  "701a74d85479226f": "Geheimnis hinzufügen",
+  "524ee9e38f5a7f66": "Als Geheimnis speichern?",
+  "3909d61b70979e3d": ["Ersetzt das gespeicherte Geheimnis ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Verwende es in einer Nachricht als ", ["mention"], "."],
+  "4bd755cd37920c03": "Geheimnis ersetzen",
+  "4b3f974c241a820f": "Geheimnis speichern",
+  "63362d0054b0323b": "Der Agent speichert den Wert und kann ihn verwenden. Er erscheint nie in einem Chat.",
+  "1a13a2b8f7ff917d": "Der eingefügte Text sieht wie Zugangsdaten aus. Als Geheimnis kann der Agent ihn weiterhin verwenden, aber der Wert bleibt aus diesem Chat heraus.",
+  "cabc718fa1a5c436": "Wert",
+  "db6c14f6493a9798": "Der Agent hat keinen Schlüsselbund des Systems gefunden und speichert den Wert daher unverschlüsselt.",
+  "87080bb41e72fa08": "Als Text behalten",
+  "7ed8d43c74d7f889": "Gespeichertes Geheimnis",
+  "30cd62c3bec9ec4d": "Einen Wert speichern, den der Agent verwenden kann, ohne dass er im Chat erscheint",
+  "28d079e5f66e933f": "Gespeicherte Geheimnisse werden geladen…",
+  "250014ddeabbf945": "Keine passenden Geheimnisse.",
+  "7d2d261584b4d81e": [
+    ["mention"],
+    " entfernen? Der Agent kann es dann nicht mehr verwenden und der Wert lässt sich nicht wiederherstellen."
+  ],
+  "03f7444355bd76ca": [["mention"], " konnte nicht entfernt werden"],
+  "7bc5223d35e7c6d7": "Gespeicherte Geheimnisse",
+  "52a5014fadc8d4f0": [["mention"], " entfernen"],
+  "458599e5284ae087": "Gib @s: in einer Nachricht ein, um eines zu verwenden. Der Agent erhält den Wert, der Chat und das Modell nicht.",
+  "4fea7609a3525d6c": "Der Agent hat keinen Schlüsselbund des Systems gefunden und speichert die Werte daher unverschlüsselt.",
+  "2a3fb5d7391611a6": "Geheimnis hinzufügen"
 }

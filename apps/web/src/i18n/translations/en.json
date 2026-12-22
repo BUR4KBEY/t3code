@@ -23073,5 +23073,32 @@
   "906ff163a619191c": "Use a pairing code instead",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "0d89059c57ef6788": "Could not save the secret.",
+  "701a74d85479226f": "Add a secret",
+  "524ee9e38f5a7f66": "Save this as a secret?",
+  "3909d61b70979e3d": ["Replaces the saved secret ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Use it in a message as ", ["mention"], "."],
+  "4bd755cd37920c03": "Replace secret",
+  "4b3f974c241a820f": "Save secret",
+  "63362d0054b0323b": "The agent stores the value and can use it. It never appears in a chat.",
+  "1a13a2b8f7ff917d": "What you pasted looks like a credential. As a secret, the agent can still use it, but the value stays out of this chat.",
+  "cabc718fa1a5c436": "Value",
+  "db6c14f6493a9798": "The agent found no system keychain, so it stores the value unencrypted.",
+  "87080bb41e72fa08": "Keep as text",
+  "7ed8d43c74d7f889": "Saved secret",
+  "30cd62c3bec9ec4d": "Save a value the agent can use without it appearing in the chat",
+  "28d079e5f66e933f": "Loading saved secrets…",
+  "250014ddeabbf945": "No matching secrets.",
+  "7d2d261584b4d81e": [
+    "Remove ",
+    ["mention"],
+    "? The agent can no longer use it, and the value cannot be recovered."
+  ],
+  "03f7444355bd76ca": ["Could not remove ", ["mention"]],
+  "7bc5223d35e7c6d7": "Saved secrets",
+  "52a5014fadc8d4f0": ["Remove ", ["mention"]],
+  "458599e5284ae087": "Type @s: in a message to use one. The agent gets the value; the chat and the model do not.",
+  "4fea7609a3525d6c": "The agent found no system keychain, so it stores the values unencrypted.",
+  "2a3fb5d7391611a6": "Add secret"
 }

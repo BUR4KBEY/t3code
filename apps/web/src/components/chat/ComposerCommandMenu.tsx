@@ -18,8 +18,10 @@ import {
 import {
   BlocksIcon,
   FolderIcon,
+  KeyRoundIcon,
   MessagesSquareIcon,
   PackageIcon,
+  PlusIcon,
   SettingsIcon,
   UserRoundIcon,
   type LucideIcon,
@@ -103,6 +105,14 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      /** Without a name, the row that adds a secret. */
+      type: "secret";
+      name: string | null;
       label: string;
       description: string;
     };
@@ -302,6 +312,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+  const SecretIcon =
+    props.item.type === "secret" && props.item.name === null ? PlusIcon : KeyRoundIcon;
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -366,6 +378,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className="size-4 shrink-0"
           iconClassName="size-4"
         />
+      ) : null}
+      {props.item.type === "secret" ? (
+        <SecretIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
