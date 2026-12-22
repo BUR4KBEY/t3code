@@ -17,6 +17,7 @@ import {
   type T3McpToolDefinition,
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
+import { parseT3ShellCommand } from "@t3tools/shared/t3ShellCommand";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
@@ -291,8 +292,7 @@ function resolveT3McpToolPresentation(
   const { shortLabel } = (urlTarget?.definition ?? sourceControlClients.get(undefined))
     .changeRequest;
   const pullRequestNumber =
-    actionKind !== undefined &&
-    actionKind !== "list-prs" &&
+    detail === "a pull request" &&
     typeof number === "number" &&
     Number.isSafeInteger(number) &&
     number > 0
@@ -397,6 +397,37 @@ export function commandlessCommandLabel(
     : null;
 }
 
+/** Names a shell command by the T3 tools it calls, when they are at least half of what it runs. */
+function t3ShellCommandPresentation(
+  item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+  status: string | undefined,
+  resolve: M,
+) {
+  const command = parseT3ShellCommand(item.input);
+  if (command === null || command.calls.length < command.otherCount) return null;
+  const more = command.calls.length - 1 + command.otherCount;
+  const failed = status === "failed" || (item.exitCode ?? 0) !== 0;
+  // Any of several commands can be the one that failed.
+  if (failed && more > 0) return null;
+  for (const { tool, input } of command.calls) {
+    const presentation = resolveT3McpToolPresentation(
+      resolveT3McpToolDefinition(tool, input),
+      failed ? "failed" : status,
+      { input },
+      resolve,
+    );
+    if (presentation === null) continue;
+    return {
+      icon: presentation.icon,
+      displayName:
+        more === 0
+          ? presentation.displayName
+          : resolve(msg`${{ path: presentation.displayName }} +${{ count: String(more) }} more`),
+    };
+  }
+  return null;
+}
+
 export function resolveWorkEntryToolPresentation(
   entry: Pick<
     WorkLogPresentationEntry,
@@ -404,7 +435,14 @@ export function resolveWorkEntryToolPresentation(
   >,
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mSource,
-) {
+): { displayName: string; icon: T3McpToolDefinition["icon"]; action?: ToolGroupAction } | null {
+  if (entry.structuredPayload?.type === "command_execution") {
+    return t3ShellCommandPresentation(
+      entry.structuredPayload,
+      entry.toolLifecycleStatus ?? fallbackStatus,
+      resolve,
+    );
+  }
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
@@ -578,7 +616,9 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
-  const presentation = resolveWorkEntryToolPresentation(entry);
+  // A command named after a T3 tool still counts as a command.
+  const presentation =
+    entry.itemType === "command_execution" ? null : resolveWorkEntryToolPresentation(entry);
   if (presentation?.action !== undefined) return presentation.action;
   if (presentation?.icon === "browser") return "browser";
   if (presentation?.icon === "device") return "device";

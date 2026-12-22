@@ -11,6 +11,7 @@ import {
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { parseT3ShellCommand } from "@t3tools/shared/t3ShellCommand";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1079,12 +1080,6 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const T3_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
-const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
-
-// The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
-const T3_MCP_COMMAND_PROXY_ARGS =
-  /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
-
 const T3_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
 
@@ -1223,20 +1218,13 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
-  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
-    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
-    if (commandTool === T3_MCP_TOOL_CALL_PROXY) {
-      const proxied = T3_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
-      const input = acpMcpFallbackInput(proxied?.arguments);
-      return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY },
-        { name: proxied?.name, ...(input === undefined ? {} : { arguments: input }) },
-      );
-    }
-    if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
-      return { server: "t3-code", tool: commandTool };
-    }
+  // A script that also runs something else stays a command, so its row does not hide that work.
+  const shellCommand = parseT3ShellCommand(toolCall.command ?? "");
+  if (shellCommand !== null) {
+    const call = shellCommand.isSingleCall ? shellCommand.calls[0] : undefined;
+    return call !== undefined && T3_MCP_TOOL_NAMES.has(call.tool)
+      ? { server: "t3-code", ...call }
+      : undefined;
   }
   const candidates = [
     toolCall.data.name,
