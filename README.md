@@ -125,6 +125,8 @@ omp keeps named secrets (`omp secrets`), and `@s:name` in a prompt lets it use o
 - **Paste protection**: pasting a known kind of credential (GitHub, OpenAI, Anthropic, AWS, Slack, npm, Stripe and similar keys, JWTs, private keys, connection URLs with a password) asks whether to save it before the draft stores it. Save, keep it as text, or cancel. omp's terminal also catches random-looking strings; T3 does not, to avoid stopping commit ids.
 - **Manage**: add, list and remove in Settings -> Providers -> OMP -> Secrets.
 
+Upstream has its own key handling (`/secret`, and pasted keys that become chips you secure before sending). It stores keys in private files on the server, not in omp. In an omp thread the fork's dialog comes first; upstream's chips cover other providers and the key types only upstream knows. A key pasted on its own while an agent's secret request is open answers that request.
+
 T3 runs `omp secrets` for all of it and passes the value on stdin, so it keeps no copy and no list of its own. The value crosses T3's connection once, when you save it. `@s:` works in messages, not in answers to omp's questions, and not with `secrets.enabled: off`. Saving and removing need the "manage providers" permission. On phones, a paste large enough to become an attachment is not checked, and removing a secret is done on web or desktop.
 
 ### omp hidden folder names
