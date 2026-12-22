@@ -4457,8 +4457,16 @@ describe("AcpAdapterV2", () => {
                 // Stand in for the extension omp would load from that file.
                 client = NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!);
                 client.setEncoding("utf8");
-                client.on("data", (chunk: string) => Queue.offerUnsafe(fromT3, chunk));
-                yield* send({ t: "hello", version: 3 });
+                client.on("data", (chunk: string) => {
+                  for (const line of chunk.trim().split("\n")) {
+                    const request = Object(decodeLine(line));
+                    if (request.t === "fast") {
+                      const reply = { t: "fast", id: request.id, supported: false, enabled: false };
+                      client?.write(`${encodeLine(reply)}\n`);
+                    } else Queue.offerUnsafe(fromT3, line);
+                  }
+                });
+                yield* send({ t: "hello", version: 4 });
               }
               const runtime = yield* makeMockRuntime({
                 childProcessSpawner,
@@ -4541,8 +4549,7 @@ describe("AcpAdapterV2", () => {
                     }),
                 }),
               })(runtimeInput);
-              launch?.attach(runtime);
-              return runtime;
+              return launch?.attach(runtime) ?? runtime;
             }),
         },
       });

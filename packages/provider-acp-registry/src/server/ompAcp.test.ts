@@ -1,11 +1,23 @@
+// @effect-diagnostics nodeBuiltinImport:off -- stands in for the extension on the bridge socket.
+import * as NodeNet from "node:net";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import type * as AcpSchema from "effect-acp/compat";
 
 import {
   extractOmpElicitationForm,
   extractOmpSubagentUpdates,
   isOmpCommand,
+  makeOmpBridgeHost,
   ompUsageLimitResetAt,
+  restoreFolderNames,
 } from "./ompAcp.ts";
 
 describe("extractOmpElicitationForm", () => {
@@ -306,6 +318,111 @@ describe("extractOmpSubagentUpdates", () => {
         true,
       ),
     );
+  });
+});
+
+describe("omp Fast mode over the bridge", () => {
+  const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({ id: Schema.Number, enabled: Schema.optional(Schema.Boolean) }),
+    ),
+  );
+  const modelOption = {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "anthropic/opus",
+    options: [{ value: "anthropic/opus", name: "Opus" }],
+  } satisfies AcpSchema.SessionConfigOption;
+
+  const attachFast = Effect.fnUntraced(function* (
+    native: ReadonlyArray<AcpSchema.SessionConfigOption>,
+  ) {
+    const omp = { fast: true };
+    const launch = yield* makeOmpBridgeHost().launch(
+      yield* FileSystem.FileSystem,
+      yield* Path.Path,
+    )({ command: "omp", args: ["acp"] });
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!)),
+      (open) => Effect.sync(() => open.destroy()),
+    );
+    socket.setEncoding("utf8");
+    const connected = Effect.callback<void>((resume) => {
+      socket.once("connect", () => resume(Effect.void));
+    });
+    socket.on("data", (chunk: string) => {
+      for (const line of chunk.trim().split("\n")) {
+        const request = decode(line);
+        if (request.enabled !== undefined) omp.fast = request.enabled;
+        socket.write(
+          `${encode({ t: "fast", id: request.id, supported: true, enabled: omp.fast })}\n`,
+        );
+      }
+    });
+    yield* connected;
+    const runtime = launch.attach({
+      getConfigOptions: Effect.succeed(native),
+      setConfigOption: () => Effect.succeed({ configOptions: native }),
+    } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"]);
+    return { omp, runtime };
+  });
+
+  it.effect("turns a saved Fast off unless the selection asks for it", () =>
+    Effect.gen(function* () {
+      const { omp, runtime } = yield* attachFast([modelOption]);
+      assert.deepEqual(
+        (yield* runtime.getConfigOptions).map((option) => [option.id, option.currentValue]),
+        [
+          ["model", "anthropic/opus"],
+          ["fastMode", false],
+        ],
+      );
+      // Mobile leaves `fastMode` out when it is off, so only the model is written.
+      yield* runtime.setConfigOption("model", "anthropic/opus");
+      assert.isFalse(omp.fast);
+      yield* runtime.setConfigOption("fastMode", true);
+      assert.isTrue(omp.fast);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("steps aside once omp offers its own Fast option", () =>
+    Effect.gen(function* () {
+      const native = [
+        modelOption,
+        { id: "fast", name: "Fast mode", type: "boolean", currentValue: true },
+      ] satisfies ReadonlyArray<AcpSchema.SessionConfigOption>;
+      const { omp, runtime } = yield* attachFast(native);
+      assert.deepEqual(yield* runtime.getConfigOptions, native);
+      yield* runtime.setConfigOption("model", "anthropic/opus");
+      assert.isTrue(omp.fast);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("restoreFolderNames", () => {
+  it("restores the thread's folder names and leaves every other secret hidden", () => {
+    const names = { "$$7SYDKS32RNG1:L$$": "durableflow" };
+    const update = {
+      sessionUpdate: "tool_call_update",
+      status: "completed",
+      locations: [{ path: "/w/$$7SYDKS32RNG1:L$$/a.ts" }],
+      content: [
+        { type: "text", text: "cd /w/$$7SYDKS32RNG1:L$$ && login $$PROBEKEY_SIVT4HRPXAYE:M$$ $$" },
+      ],
+    };
+    assert.deepEqual(restoreFolderNames(update, names), {
+      ...update,
+      locations: [{ path: "/w/durableflow/a.ts" }],
+      content: [
+        { type: "text", text: "cd /w/durableflow && login $$PROBEKEY_SIVT4HRPXAYE:M$$ $$" },
+      ],
+    });
+    // Streaming updates without a placeholder are not copied.
+    const plain = { content: [{ text: "echo $$" }] };
+    assert.strictEqual(restoreFolderNames(plain, names), plain);
   });
 });
 

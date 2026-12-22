@@ -2,7 +2,7 @@
  * Bumped on any wire change; T3 ignores a bridge that says another version.
  * The extension source is embedded so it ships inside every server build, single executables included.
  */
-export const OMP_BRIDGE_PROTOCOL_VERSION = 3;
+export const OMP_BRIDGE_PROTOCOL_VERSION = 4;
 
 /** Environment variable that tells the extension where T3's bridge socket listens. */
 export const OMP_BRIDGE_SOCKET_ENV = "T3_OMP_BRIDGE_SOCKET";
@@ -47,6 +47,7 @@ function connect() {
         continue;
       }
       if (message && message.t === "cancel") cancelChild(message.agentId);
+      if (message && message.t === "fast") answerFast(message);
     }
   });
   send({ t: "hello", version: VERSION });
@@ -72,6 +73,41 @@ function cancelChild(agentId) {
     .then(() => {
       if (idle) send({ t: "end", agent: who(ctx), status: "cancelled", result: null });
     });
+}
+
+// omp hides a value everywhere once any environment variable, password or saved secret equals it,
+// so a project whose dev password is its own name loses its folder name. T3 already shows the
+// thread's folder, so values that occur in that path are the only ones it may see.
+let lastNames = "{}";
+function publishNames(ctx) {
+  const names = {};
+  try {
+    const obfuscator = omp?.AgentRegistry?.global().get(ctx.agent.id)?.session?.obfuscator;
+    if (!obfuscator) return;
+    for (const placeholder of obfuscator.obfuscate(ctx.cwd).match(/\\$\\$[A-Z0-9_]+(?::[A-Z])?\\$\\$/g) ?? []) {
+      const value = obfuscator.deobfuscate(placeholder);
+      if (value !== placeholder && ctx.cwd.includes(value)) names[placeholder] = value;
+    }
+  } catch {}
+  const key = JSON.stringify(names);
+  if (key === lastNames) return;
+  lastNames = key;
+  send({ t: "names", names });
+}
+
+// Sets Fast when the request carries a value, then reports it for the main session's model.
+function answerFast(message) {
+  let supported = false;
+  let enabled = false;
+  try {
+    const session = main && omp?.AgentRegistry?.global().get(main.agent.id)?.session;
+    if (session) {
+      if (typeof message.enabled === "boolean") session.setFastMode(message.enabled);
+      supported = session.isFastModeSupported() === true;
+      enabled = session.isFastModeEnabled() === true;
+    }
+  } catch {}
+  send({ t: "fast", id: message.id, supported, enabled });
 }
 
 function who(ctx) {
@@ -119,6 +155,7 @@ export default function t3Bridge(pi) {
     }
     if (ctx.agent.kind !== "main") return;
     main = ctx;
+    publishNames(ctx);
     // omp reports no event when a background job settles, so watch the roster.
     let last = "";
     ctx.setInterval(() => {
@@ -144,7 +181,11 @@ export default function t3Bridge(pi) {
   });
 
   pi.on("agent_start", (_event, ctx) => {
-    if (ctx.agent.kind === "main") mainRunning = true;
+    if (ctx.agent.kind === "main") {
+      mainRunning = true;
+      // The prompt can name a saved secret, and the session can have moved to another folder.
+      publishNames(ctx);
+    }
     if (ctx.agent.kind === "sub") children.set(ctx.agent.id, ctx);
   });
 

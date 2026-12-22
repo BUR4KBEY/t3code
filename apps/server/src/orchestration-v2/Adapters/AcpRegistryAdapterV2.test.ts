@@ -1478,6 +1478,109 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Extension notifications as omp 19.8.9 sent them.
+  it.effect("shows omp's retries and compactions and resends T3's notes after one", () =>
+    Effect.gen(function* () {
+      const ext = (method: string, params: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method,
+          params: { sessionId: CLAUDE_ROOT_SESSION, ...params },
+        },
+      });
+      const settled = {
+        type: "emit_inbound",
+        frame: { kind: "response", method: "session/prompt", result: { stopReason: "end_turn" } },
+      };
+      const session = yield* openClaudeReplaySession(
+        [
+          claudeFrames.open[0],
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "omp", version: "19.8.9" },
+                agentCapabilities: { loadSession: false },
+                authMethods: [],
+              },
+            },
+          },
+          claudeFrames.open[2],
+          claudeFrames.open[3],
+          claudeFrames.prompt(1)[0],
+          ext("_omp/retry/start", {
+            attempt: 1,
+            maxAttempts: 10,
+            delayMs: 389.4208263501238,
+            errorMessage: "503 Our servers are currently overloaded.",
+          }),
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Recovered." },
+          }),
+          ext("_omp/retry/end", { attempt: 1, success: true }),
+          // Trimming old tool output leaves the conversation in place, so it gets no row.
+          ext("_omp/compaction/start", { reason: "idle", action: "shake" }),
+          ext("_omp/compaction/end", {
+            action: "shake",
+            aborted: false,
+            willRetry: false,
+            skipped: true,
+          }),
+          ext("_omp/compaction/start", { reason: "threshold", action: "context-full" }),
+          ext("_omp/compaction/end", {
+            action: "context-full",
+            aborted: false,
+            willRetry: false,
+            tokensBefore: 72519,
+          }),
+          settled,
+          claudeFrames.prompt(2)[0],
+          settled,
+          claudeFrames.prompt(3)[0],
+          settled,
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/usr/bin/omp", commandArgs: ["acp"] },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const items = (yield* session.until((event) => event.type === "turn.terminal")).flatMap(
+        (event) => (event.type === "turn_item.updated" ? [event.turnItem] : []),
+      );
+      assert.deepEqual(
+        items.flatMap((item) =>
+          item.type === "error" ? [[item.status, item.failure.message, item.retry]] : [],
+        ),
+        ["running", "completed"].map((status) => [
+          status,
+          "503 Our servers are currently overloaded.",
+          { attempt: 1, maxAttempts: 10, retryDelayMs: 389 },
+        ]),
+      );
+      const compactions = items.filter((item) => item.type === "compaction");
+      assert.equal(new Set(compactions.map((item) => item.id)).size, 1);
+      assert.equal(compactions[0]?.status, "running");
+      assert.equal(compactions.at(-1)?.status, "completed");
+
+      yield* session.runtime.startTurn(session.turnInput(2));
+      yield* session.terminal;
+      yield* session.runtime.startTurn(session.turnInput(3));
+      yield* session.terminal;
+      const prompts = Array.from(yield* Queue.takeAll(session.outgoing)).filter(
+        (message) => Reflect.get(Object(message), "method") === "session/prompt",
+      );
+      assert.deepEqual(
+        prompts.map((message) => JSON.stringify(message).includes("<t3_code_instructions>")),
+        [true, true, false],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("gives HTTP-capable agents T3's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();

@@ -23,6 +23,7 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
+  rewriteSkillMentions,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 
@@ -271,6 +272,26 @@ describe("ACP Registry probe", () => {
         },
       ],
     });
+  });
+
+  it("lists omp's skill commands as skills and sends them back as commands", () => {
+    const { slashCommands, skills } = normalizeAcpRegistryCommands(
+      [
+        { name: "compact", description: "Compact" },
+        { name: "skill:ponytail", description: "Lazy mode" },
+        { name: "skill:team/deploy", description: "Namespaced" },
+      ],
+      "skill:",
+    );
+    expect(slashCommands.map(({ name }) => name)).toEqual(["compact", "skill:team/deploy"]);
+    expect(skills.map(({ name }) => name)).toEqual(["ponytail"]);
+    expect(
+      rewriteSkillMentions(
+        "fix it with $ponytail, not $HOME",
+        new Set(skills.map(({ name }) => name)),
+        "skill:",
+      ),
+    ).toBe("fix it with /skill:ponytail, not $HOME");
   });
 
   const pathCase = it.effect.each(["project", "project "]);
