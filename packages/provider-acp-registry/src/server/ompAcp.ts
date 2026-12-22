@@ -368,6 +368,20 @@ export function extractOmpSubagentUpdates(
   });
 }
 
+/**
+ * omp sends its todo list as ACP plan updates too, and the bridge lists running jobs. A `wait`
+ * that delivers a finished job keeps its row: the job's output appears nowhere else.
+ */
+export function omitsOmpToolRow(tool: AcpToolCallState, bridged: boolean): boolean {
+  if (tool.data.name === "todo") return true;
+  if (tool.data.name !== "wait" || !bridged) return false;
+  const content = record(tool.data.rawOutput)?.content;
+  return !(
+    Array.isArray(content) &&
+    content.some((block) => /^## Completed/m.test(string(record(block)?.text) ?? ""))
+  );
+}
+
 const BridgeAgent = Schema.Struct({
   id: Schema.String,
   parentId: Schema.NullOr(Schema.String),
@@ -993,6 +1007,8 @@ export function makeOmpBridgeHost(testHooks?: {
     },
     extractSubagentUpdate: (tool: AcpToolCallState, runtime?: Runtime) =>
       extractOmpSubagentUpdates(tool, connected(runtime)),
+    omitsToolRow: (tool: AcpToolCallState, runtime: Runtime) =>
+      omitsOmpToolRow(tool, connected(runtime)),
     rewindSession: (input: {
       readonly runtime: Runtime;
       readonly sessionId: string;
