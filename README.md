@@ -223,7 +223,7 @@ It expects a remote named `upstream` pointing at `https://github.com/pingdotgg/t
 
 Each fork change is an ordinary commit on `main`. Keep them few and self-contained so rebases stay cheap, and keep fork-only files under `packaging/fork/` so they never collide with upstream paths. The exceptions are `devenv.nix`, `devenv.yaml`, `devenv.lock`, and a few lines at the end of `.gitignore`, which devenv needs at the repository root.
 
-`devenv shell` gives you the Node version `package.json` pins, from the `cachix/devenv-nixpkgs` rolling channel, and pnpm, which switches itself to the `packageManager` version. pnpm's home, store, and cache live under `.devenv/state`, so nothing is written to your home directory. If upstream bumps `engines.node` past what the channel has, `devenv test` fails; run `devenv update` and try again.
+`devenv shell` gives you the Node version `package.json` pins, from nixpkgs `master` (the `nixpkgs-node` input; the `cachix/devenv-nixpkgs` rolling channel, which supplies everything else, lags behind), and pnpm, which switches itself to the `packageManager` version. pnpm's home, store, and cache live under `.devenv/state`, so nothing is written to your home directory. If upstream bumps `engines.node`, `devenv test` fails; run `devenv update nixpkgs-node` and try again.
 
 To run a change before packaging it, use upstream's dev server with a separate data directory so it doesn't touch your real `~/.t3`:
 

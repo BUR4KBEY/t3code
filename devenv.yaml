@@ -1,3 +1,6 @@
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  # Node only: rolling lags behind the exact version package.json pins.
+  nixpkgs-node:
+    url: github:NixOS/nixpkgs/master

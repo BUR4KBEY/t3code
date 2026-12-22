@@ -1,12 +1,14 @@
 {
   pkgs,
   config,
+  inputs,
   ...
-}: {
+}:
+{
   # Node is the exact version package.json's engines.node pins. pnpm_12 runs
   # the packageManager version itself, downloading it into PNPM_HOME.
   packages = [
-    pkgs.nodejs_26
+    inputs.nixpkgs-node.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nodejs_26
     pkgs.pnpm_12
     pkgs.jq
     pkgs.git
