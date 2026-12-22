@@ -17,9 +17,15 @@ import {
   type ElicitationQuestionForm,
   parseElicitationForm,
 } from "@t3tools/provider-acp/server/elicitationForm";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  type AcpToolCallState,
+  findModelConfigOption,
+} from "@t3tools/provider-acp/server/runtimeModel";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type { BackgroundWorkReport } from "@t3tools/provider-core/server/notification";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -28,6 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as AcpSchema from "effect-acp/compat";
+import * as AcpErrors from "effect-acp/errors";
 
 import {
   OMP_BRIDGE_EXTENSION_SOURCE,
@@ -41,6 +48,9 @@ type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
 export function isOmpCommand(commandPath: string): boolean {
   return /^omp(?:-[\w.-]+)?(?:\.exe|\.cmd)?$/i.test(commandPath.split(/[\\/]/).pop() ?? "");
 }
+
+/** omp lists each skill as a `skill:<name>` command and expands `/skill:<name>` anywhere in a prompt. */
+export const OMP_SKILL_COMMAND_PREFIX = "skill:";
 
 /** omp relays a provider 429 as an ACP internal error carrying the provider's retry hint. */
 export function ompUsageLimitResetAt(message: string, nowMs: number): string | undefined {
@@ -215,6 +225,91 @@ export const ompSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
       ),
 };
 
+// The other actions (shake, spotlight, smolscan) only trim old tool output, often finding none.
+const HISTORY_REPLACING_COMPACTIONS: Readonly<Record<string, true>> = {
+  "context-full": true,
+  handoff: true,
+  remote: true,
+  snapcompact: true,
+};
+const OmpCompactionStart = Schema.Struct({ sessionId: Schema.String, action: Schema.String });
+const OmpCompactionEnd = Schema.Struct({
+  sessionId: Schema.String,
+  action: Schema.String,
+  aborted: Schema.Boolean,
+  errorMessage: Schema.optional(Schema.String),
+  /** Present only when the compaction was applied. */
+  tokensBefore: Schema.optional(Schema.Number),
+});
+const OmpRetryStart = Schema.Struct({
+  sessionId: Schema.String,
+  attempt: Schema.Number,
+  maxAttempts: Schema.Number,
+  delayMs: Schema.Number,
+  errorMessage: Schema.String,
+});
+
+/** Shows omp's automatic compactions and provider retries, which it reports outside ACP's own updates. */
+export const registerOmpNotifications = Effect.fn("registerOmpNotifications")(function* (
+  context: AcpAdapterV2ExtensionContext,
+) {
+  let open: string | undefined;
+  yield* context.runtime.handleExtNotification(
+    "_omp/compaction/start",
+    OmpCompactionStart,
+    Effect.fnUntraced(function* ({ sessionId, action }) {
+      if (HISTORY_REPLACING_COMPACTIONS[action] !== true) return;
+      // The id names a stored row, so it must differ from those of earlier omp processes.
+      open = `omp-${yield* Clock.currentTimeMillis}`;
+      yield* context.injectSessionUpdate({
+        sessionId,
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: open,
+          status: "in_progress",
+        },
+      });
+    }),
+  );
+  yield* context.runtime.handleExtNotification(
+    "_omp/compaction/end",
+    OmpCompactionEnd,
+    Effect.fnUntraced(function* ({ sessionId, action, aborted, errorMessage, tokensBefore }) {
+      if (HISTORY_REPLACING_COMPACTIONS[action] !== true) return;
+      const compactionId = open;
+      open = undefined;
+      const applied = tokensBefore !== undefined && !aborted;
+      // An idle compaction has no turn to show it in, but the next prompt still needs T3's notes.
+      if (applied) yield* context.markSessionCompacted(sessionId);
+      if (compactionId === undefined) return;
+      yield* context.injectSessionUpdate({
+        sessionId,
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId,
+          status: applied ? "completed" : "cancelled",
+          ...(applied || errorMessage === undefined ? {} : { error: errorMessage }),
+        },
+      });
+    }),
+  );
+  yield* context.runtime.handleExtNotification("_omp/retry/start", OmpRetryStart, (notice) =>
+    context.reportProviderRetry({
+      sessionId: notice.sessionId,
+      failure: makeProviderFailure({
+        message: notice.errorMessage,
+        class: "provider_error",
+        retryable: true,
+      }),
+      retry: {
+        attempt: notice.attempt,
+        maxAttempts: notice.maxAttempts,
+        retryDelayMs: Math.max(0, Math.round(notice.delayMs)),
+      },
+    }),
+  );
+});
+
 const PROGRESS_STATUS: Record<string, AcpAdapterV2SubagentUpdate["status"]> = {
   pending: "pending",
   running: "running",
@@ -334,6 +429,71 @@ const encodeCancel = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ t: Schema.Literal("cancel"), agentId: Schema.String })),
 );
 
+const FastReply = Schema.Struct({
+  t: Schema.Literal("fast"),
+  id: Schema.Number,
+  supported: Schema.Boolean,
+  enabled: Schema.Boolean,
+});
+type FastReply = typeof FastReply.Type;
+const decodeFastReply = Schema.decodeUnknownOption(Schema.fromJsonString(FastReply));
+const encodeFastRequest = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      t: Schema.Literal("fast"),
+      id: Schema.Number,
+      enabled: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
+const FolderNames = Schema.Struct({
+  t: Schema.Literal("names"),
+  names: Schema.Record(Schema.String, Schema.String),
+});
+const decodeFolderNames = Schema.decodeUnknownOption(Schema.fromJsonString(FolderNames));
+const FOLDER_NAMES_PREFIX = '{"t":"names"';
+const SECRET_PLACEHOLDER = /\$\$[A-Z0-9_]+(?::[A-Z])?\$\$/g;
+
+/**
+ * Puts folder names back where omp hid them as secrets. omp's own terminal restores every
+ * placeholder it draws; T3 stores and syncs what it shows, so any other value stays hidden.
+ */
+export function restoreFolderNames<A>(value: A, names: Readonly<Record<string, string>>): A {
+  const visit = (current: unknown): unknown => {
+    if (typeof current === "string") {
+      return current.includes("$$")
+        ? current.replace(SECRET_PLACEHOLDER, (placeholder) =>
+            Object.hasOwn(names, placeholder) ? names[placeholder]! : placeholder,
+          )
+        : current;
+    }
+    if (typeof current !== "object" || current === null) return current;
+    if (Array.isArray(current)) {
+      const next = current.map(visit);
+      return next.some((entry, index) => entry !== current[index]) ? next : current;
+    }
+    let next: Record<string, unknown> | undefined;
+    for (const [key, entry] of Object.entries(current)) {
+      const restored = visit(entry);
+      if (restored !== entry) (next ??= { ...current })[key] = restored;
+    }
+    return next ?? current;
+  };
+  return Object.keys(names).length === 0 ? value : (visit(value) as A);
+}
+
+const FAST_REPLY_PREFIX = '{"t":"fast"';
+const FAST_REPLY_TIMEOUT = "2 seconds";
+const FAST_MODE_OPTION_ID = "fastMode";
+// Always off here: a new thread must not inherit the paid tier from the last one that used it.
+const FAST_MODE_OPTION: AcpSchema.SessionConfigOption = {
+  type: "boolean",
+  id: FAST_MODE_OPTION_ID,
+  name: "Fast Mode",
+  category: "model_config",
+  currentValue: false,
+};
+
 const TOOL_KINDS: Record<string, AcpSchema.ToolKind> = {
   bash: "execute",
   eval: "execute",
@@ -353,6 +513,10 @@ interface OmpBridge {
   readonly scope: Scope.Scope;
   readonly lines: Queue.Queue<string>;
   readonly sockets: Set<NodeNet.Socket>;
+  readonly fastReplies: Map<number, Deferred.Deferred<FastReply>>;
+  nextFastRequest: number;
+  /** Placeholders that stand for part of the thread's own folder path. */
+  folderNames: Readonly<Record<string, string>>;
   connected: boolean;
   bound: boolean;
 }
@@ -384,11 +548,94 @@ function jobReport(job: BridgeJob, settled: BridgeJob | undefined): BackgroundWo
     : { kind: "command", label: job.label, outcome };
 }
 
+/** Asks omp for Fast mode on its current model, setting it first when `enabled` is given. */
+const requestFast = Effect.fn("OmpBridge.requestFast")(function* (
+  bridge: OmpBridge,
+  enabled?: boolean,
+) {
+  if (bridge.sockets.size === 0) return undefined;
+  const id = bridge.nextFastRequest++;
+  const reply = yield* Deferred.make<FastReply>();
+  bridge.fastReplies.set(id, reply);
+  const line = `${encodeFastRequest({ t: "fast", id, ...(enabled === undefined ? {} : { enabled }) })}\n`;
+  for (const socket of bridge.sockets) socket.write(line);
+  return yield* Deferred.await(reply).pipe(
+    Effect.timeoutOption(FAST_REPLY_TIMEOUT),
+    Effect.map(Option.getOrUndefined),
+    Effect.ensuring(Effect.sync(() => bridge.fastReplies.delete(id))),
+  );
+});
+
+/** The id of omp's own option, proposed in can1357/oh-my-pi#9080. */
+const OMP_NATIVE_FAST_OPTION_ID = "fast";
+
+/**
+ * omp has no ACP option for Fast mode, so the runtime offers one and sets it over the bridge.
+ * shortcut: temporary; delete this, `requestFast` and `answerFast` once omp ships its own option.
+ */
+function withFastMode(runtime: Runtime, bridge: OmpBridge): Runtime {
+  const supportedByModel = new Map<string, boolean>();
+  const getConfigOptions = Effect.gen(function* () {
+    const options = yield* runtime.getConfigOptions;
+    if (options.some((option) => option.id === OMP_NATIVE_FAST_OPTION_ID)) return options;
+    const modelOption = findModelConfigOption(options);
+    if (modelOption?.type !== "select") return options;
+    const model = modelOption.currentValue;
+    let supported = supportedByModel.get(model);
+    if (supported === undefined) {
+      supported = (yield* requestFast(bridge))?.supported;
+      if (supported !== undefined) supportedByModel.set(model, supported);
+    }
+    return supported === true ? [...options, FAST_MODE_OPTION] : options;
+  });
+  return {
+    ...runtime,
+    getConfigOptions,
+    setConfigOption: Effect.fn("OmpBridge.setConfigOption")(function* (configId, value, options) {
+      if (configId !== FAST_MODE_OPTION_ID) {
+        const response = yield* runtime.setConfigOption(configId, value, options);
+        const native = yield* runtime.getConfigOptions;
+        // omp saves Fast with the session, and mobile leaves an option that is off out of its
+        // selection. The model is written first on every configure, so Fast starts off there.
+        if (
+          findModelConfigOption(native)?.id === configId &&
+          !native.some((option) => option.id === OMP_NATIVE_FAST_OPTION_ID)
+        ) {
+          yield* requestFast(bridge, false);
+        }
+        return response;
+      }
+      const enabled = value === true;
+      const reply = yield* requestFast(bridge, enabled);
+      if (reply?.enabled !== enabled) {
+        return yield* AcpErrors.AcpRequestError.invalidParams(
+          `omp did not turn Fast mode ${enabled ? "on" : "off"}.`,
+        );
+      }
+      return { configOptions: yield* getConfigOptions };
+    }),
+  };
+}
+
+function withFolderNames(runtime: Runtime, bridge: OmpBridge): Runtime {
+  const restore = <A>(value: A) => restoreFolderNames(value, bridge.folderNames);
+  return {
+    ...runtime,
+    handleSessionUpdate: (handler) =>
+      runtime.handleSessionUpdate((notification) => handler(restore(notification))),
+    handleRequestPermission: (handler) =>
+      runtime.handleRequestPermission((request, context) => handler(restore(request), context)),
+    handleElicitation: (handler) =>
+      runtime.handleElicitation((request, context) => handler(restore(request), context)),
+  };
+}
+
 /** Prepares one omp launch: the spawn to run and how to tie the started runtime to its bridge. */
 export type OmpLaunch = (spawn: AcpSessionRuntime.AcpSpawnInput) => Effect.Effect<
   {
     readonly spawn: AcpSessionRuntime.AcpSpawnInput;
-    readonly attach: (runtime: Runtime) => void;
+    /** Returns the runtime to use from then on; the bridge is known only by that one. */
+    readonly attach: (runtime: Runtime) => Runtime;
   },
   never,
   Scope.Scope
@@ -421,6 +668,9 @@ export function makeOmpBridgeHost(testHooks?: {
       scope: yield* Effect.scope,
       lines,
       sockets: new Set(),
+      fastReplies: new Map(),
+      nextFastRequest: 1,
+      folderNames: {},
       connected: false,
       bound: false,
     };
@@ -432,8 +682,24 @@ export function makeOmpBridgeHost(testHooks?: {
         pending += chunk;
         let index: number;
         while ((index = pending.indexOf("\n")) >= 0) {
-          Queue.offerUnsafe(lines, pending.slice(0, index));
+          const line = pending.slice(0, index);
           pending = pending.slice(index + 1);
+          if (line.startsWith(FOLDER_NAMES_PREFIX)) {
+            bridge.folderNames = Option.match(decodeFolderNames(line), {
+              onNone: () => bridge.folderNames,
+              onSome: ({ names }) => names,
+            });
+            continue;
+          }
+          // Answered here: the queue has no reader in a status probe, and in a session its
+          // reader can be waiting on the caller.
+          if (line.startsWith(FAST_REPLY_PREFIX)) {
+            const reply = Option.getOrUndefined(decodeFastReply(line));
+            const waiting = reply && bridge.fastReplies.get(reply.id);
+            if (waiting) Deferred.doneUnsafe(waiting, Effect.succeed(reply));
+            continue;
+          }
+          Queue.offerUnsafe(lines, line);
         }
       });
       socket.on("error", () => socket.destroy());
@@ -623,7 +889,7 @@ export function makeOmpBridgeHost(testHooks?: {
         Option.match(decodeBridgeLine(line), {
           onNone: () => Effect.void,
           onSome: (message) =>
-            handle(bridge, context, state, message).pipe(
+            handle(bridge, context, state, restoreFolderNames(message, bridge.folderNames)).pipe(
               Effect.andThen(testHooks?.onHandled?.(message.t) ?? Effect.void),
             ),
         }),
@@ -646,12 +912,14 @@ export function makeOmpBridgeHost(testHooks?: {
               env: { ...spawn.env, [OMP_BRIDGE_SOCKET_ENV]: bridge.socketPath },
             },
             attach: (runtime: Runtime) => {
-              bridges.set(runtime, bridge);
+              const attached = withFolderNames(withFastMode(runtime, bridge), bridge);
+              bridges.set(attached, bridge);
+              return attached;
             },
           })),
           Effect.catchCause((cause) =>
             Effect.logWarning("omp bridge unavailable; using ACP data only", { cause }).pipe(
-              Effect.as({ spawn, attach: () => {} }),
+              Effect.as({ spawn, attach: (runtime: Runtime) => runtime }),
             ),
           ),
         ),

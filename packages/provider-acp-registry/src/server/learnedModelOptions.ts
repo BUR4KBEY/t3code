@@ -18,6 +18,8 @@ import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import type { AcpRegistrySettings } from "../settings.ts";
+import { runsOmp } from "./ompAcp.ts";
+import { OMP_BRIDGE_PROTOCOL_VERSION } from "./ompBridgeExtension.ts";
 import type { AcpRegistryLiveConfiguration } from "./probe.ts";
 
 /** The options an ACP agent reports for one model only (thought_level, model_config), by model. */
@@ -76,6 +78,8 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     commandPath: input.settings.commandPath,
     commandArgs: input.settings.commandArgs,
     distribution: input.settings.distribution,
+    // The bridge adds options of its own, so ones learned through an older bridge are incomplete.
+    ...(runsOmp(input.settings) ? { ompBridge: OMP_BRIDGE_PROTOCOL_VERSION } : {}),
   });
   const saved = yield* fs.readFileString(filePath).pipe(
     Effect.flatMap(decodeStored),

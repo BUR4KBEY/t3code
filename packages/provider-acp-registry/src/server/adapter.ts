@@ -4,7 +4,6 @@ import {
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
   devinAnswerablePermissionOptions,
-  rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
@@ -14,6 +13,7 @@ import {
   makeOmpBridgeHost,
   ompSteering,
   ompUsageLimitResetAt,
+  registerOmpNotifications,
   type OmpLaunch,
 } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -47,9 +47,11 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   acpRegistryLiveCatalogKey,
+  acpRegistrySkillCommandPrefix,
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
+  rewriteSkillMentions,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -194,8 +196,7 @@ function makeAcpRegistryRuntime(
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
-      launch?.attach(runtime);
-      return runtime;
+      return launch?.attach(runtime) ?? runtime;
     });
 }
 
@@ -220,6 +221,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
   const isOmp = options.settings.source === "local" && isOmpCommand(options.settings.commandPath);
+  const skillCommandPrefix = acpRegistrySkillCommandPrefix(options.settings);
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -367,7 +369,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     ...(ompHost === undefined
       ? {}
       : {
-          registerExtensions: ompHost.registerExtensions,
+          registerExtensions: (context) =>
+            ompHost
+              .registerExtensions(context)
+              .pipe(Effect.andThen(registerOmpNotifications(context))),
           steering: ompSteering,
           extractSubagentUpdate: ompHost.extractSubagentUpdate,
           stopSubagent: ompHost.stopSubagent,
@@ -384,9 +389,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              normalizeAcpRegistryCommands(commands, skillCommandPrefix),
             ),
-          ...(isDevin
+          ...(isDevin || isOmp
             ? {
                 rewriteUserText: (text) =>
                   runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
@@ -394,9 +399,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                       Option.match({
                         onNone: () => text,
                         onSome: ({ skills }) =>
-                          rewriteDevinSkillMentions(
+                          rewriteSkillMentions(
                             text,
                             new Set(skills.map((skill) => skill.name)),
+                            skillCommandPrefix,
                           ),
                       }),
                     ),

@@ -29,8 +29,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import { makeOmpBridgeHost, OMP_SKILL_COMMAND_PREFIX, runsOmp } from "./ompAcp.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -304,8 +306,24 @@ function acpRegistryAdvertisesModelCatalog(
   );
 }
 
+/** The agent command prefix that marks a skill, for agents that name them all alike. */
+export const acpRegistrySkillCommandPrefix = (settings: AcpRegistrySettings) =>
+  runsOmp(settings) ? OMP_SKILL_COMMAND_PREFIX : undefined;
+
+/** T3 composers insert `$name`; the agent invokes the skill as the command `/<prefix>name`. */
+export function rewriteSkillMentions(
+  text: string,
+  skillNames: ReadonlySet<string>,
+  commandPrefix = "",
+): string {
+  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
+    skillNames.has(name) ? `${prefix}/${commandPrefix}${name}` : match,
+  );
+}
+
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+  skillCommandPrefix?: string,
 ): AcpRegistryAvailableCommands {
   const seen = new Set<string>();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
@@ -318,9 +336,17 @@ export function normalizeAcpRegistryCommands(
     seen.add(key);
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
-    const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
-      const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
+    const skillPrefix = name.startsWith("$")
+      ? "$"
+      : // A namespaced skill (`ns/name`) cannot be a `$` mention, so it stays a command.
+        skillCommandPrefix && name.startsWith(skillCommandPrefix) && !name.includes("/")
+        ? skillCommandPrefix
+        : undefined;
+    if (skillPrefix !== undefined || command._meta?.["cognition.ai/category"] === "Skills") {
+      const skillName =
+        skillPrefix === undefined
+          ? name
+          : boundedOpaqueValue(name.slice(skillPrefix.length), MAX_ID_LENGTH);
       if (skillName === undefined) continue;
       skills.push({
         name: skillName,
@@ -556,9 +582,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
+      // Only the bridge knows which omp models have a Fast mode.
+      const ompLaunch = runsOmp(input.settings)
+        ? yield* makeOmpBridgeHost().launch(yield* FileSystem.FileSystem, yield* Path.Path)(spawn)
+        : undefined;
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
-          spawn,
+          spawn: ompLaunch?.spawn ?? spawn,
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
@@ -586,9 +616,10 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ),
         ),
       );
-      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const startedRuntime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
+      const runtime = ompLaunch?.attach(startedRuntime) ?? startedRuntime;
       const commandsRef = yield* Ref.make<AcpRegistryAvailableCommands>(
         emptyAcpRegistryAvailableCommands(),
       );
@@ -629,10 +660,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
-          );
+          return Ref.set(
+            commandsRef,
+            normalizeAcpRegistryCommands(
+              update.availableCommands,
+              acpRegistrySkillCommandPrefix(input.settings),
+            ),
+          ).pipe(Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)), Effect.asVoid);
         }
         if (update.sessionUpdate === "config_option_update") {
           const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);
@@ -683,7 +717,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
 
       // config_option_update replaces the full option set, so an empty notice is authoritative.
       const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
-        (yield* Ref.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions),
+        // omp's own notice lacks the Fast option its attached runtime adds.
+        (ompLaunch === undefined ? yield* Ref.get(configOptionsRef) : undefined) ??
+          (yield* runtime.getConfigOptions),
         (yield* runtime.getModeState) ?? parseSessionModeState(started.sessionSetupResult),
         started.sessionSetupResult.models,
       );
