@@ -24197,5 +24197,12 @@
   "52a5014fadc8d4f0": ["Remover ", ["mention"]],
   "458599e5284ae087": "Digite @s: em uma mensagem para usar um. O agente recebe o valor; o chat e o modelo, não.",
   "4fea7609a3525d6c": "O agente não encontrou um chaveiro do sistema, então armazena os valores sem criptografia.",
-  "2a3fb5d7391611a6": "Adicionar segredo"
+  "2a3fb5d7391611a6": "Adicionar segredo",
+  "4110c541452ab318": "O provedor está fora do ar",
+  "8c5bda0315aa774c": ["Tenta de novo ", ["time"]],
+  "9fc3f7150b5710fe": "O T3 Code não tentará de novo sozinho",
+  "6a5266e154d75f86": "Retomar automaticamente",
+  "a4dec2168b835612": "Continuar após falhas do provedor",
+  "ba1d92c4a7f74fcd": "Quando o omp para porque o provedor está fora do ar, espera alguns minutos e continua. O T3 Code tenta até 5 vezes em cerca de 4 horas. Você pode cancelar em cada thread.",
+  "c1112a493375dac2": "sobrecarregado indisponível fora do ar tentar retomar"
 }

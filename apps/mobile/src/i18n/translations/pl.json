@@ -15959,5 +15959,11 @@
   "d4431bde4cbe748e": ["Zapisanie zastąpi zapisany sekret ", ["mention"], "."],
   "4b3f974c241a820f": "Zapisz sekret",
   "2d3b3dec2c8c998b": "Zachowaj jako tekst",
-  "2d46a76871927709": "Wpisz nazwę zawierającą litery lub cyfry."
+  "2d46a76871927709": "Wpisz nazwę zawierającą litery lub cyfry.",
+  "a4dec2168b835612": "Kontynuuj po awariach dostawcy",
+  "ba1d92c4a7f74fcd": "Gdy omp zatrzyma się z powodu awarii dostawcy, odczekaj kilka minut i kontynuuj. T3 Code próbuje do 5 razy w ciągu około 4 godzin. Możesz to anulować w każdym wątku.",
+  "a3702c5a4d4f5366": ["Dostawca nie działa. Ponowna próba ", ["date"], "."],
+  "fd81fae81bd7cb9e": "Dostawca nie działa. T3 Code nie spróbuje ponownie samodzielnie.",
+  "6a5266e154d75f86": "Wznów automatycznie",
+  "4110c541452ab318": "Dostawca nie działa"
 }

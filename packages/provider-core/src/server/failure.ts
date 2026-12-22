@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
@@ -401,6 +402,11 @@ export function makeProviderFailure(input: {
   };
 }
 
+function providerFailureTitle(failure: OrchestrationV2ProviderFailure): string {
+  if (failure.code === PROVIDER_OUTAGE_CODE) return "Provider is down";
+  return failure.class === "usage_limit" ? "Usage limit reached" : "Provider error";
+}
+
 export function makeProviderFailureTurnItem(input: {
   // Defaults to the turn's single failure row.
   readonly id?: TurnItemId;
@@ -432,7 +438,7 @@ export function makeProviderFailureTurnItem(input: {
     parentItemId: null,
     ordinal: input.itemOrdinal,
     status: "failed",
-    title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
+    title: providerFailureTitle(input.failure),
     startedAt: input.retryStartedAt ?? input.occurredAt,
     completedAt: input.occurredAt,
     updatedAt: input.occurredAt,
@@ -472,7 +478,7 @@ export function makeProviderRetryTurnItem(input: {
   if (input.status === "completed") {
     title = "Provider recovered";
   } else if (input.status === "failed") {
-    title = input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error";
+    title = providerFailureTitle(input.failure);
   } else if (input.status === "interrupted" || input.status === "cancelled") {
     title = "Provider retry stopped";
   }

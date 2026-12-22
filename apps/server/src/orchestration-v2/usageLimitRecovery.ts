@@ -1,8 +1,31 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2ThreadShell,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+export type LimitRecoverySettings = Pick<
+  ServerSettings,
+  "autoContinueAfterOutage" | "autoResumeLimitedThreads" | "snoozeLimitedThreads"
+>;
+
+/** What the settings ask for when a thread stopped at a usage limit or a provider outage. */
+export function limitRecoveryPreferences(
+  thread: Pick<OrchestrationV2ThreadShell, "lastErrorCode">,
+  settings: LimitRecoverySettings,
+): { readonly autoResume: boolean; readonly snooze: boolean } {
+  // An outage is waited out in minutes, so its thread stays in view.
+  return thread.lastErrorCode === PROVIDER_OUTAGE_CODE
+    ? { autoResume: settings.autoContinueAfterOutage, snooze: false }
+    : { autoResume: settings.autoResumeLimitedThreads, snooze: settings.snoozeLimitedThreads };
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

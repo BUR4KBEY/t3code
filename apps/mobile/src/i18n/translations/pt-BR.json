@@ -14825,5 +14825,11 @@
   "d4431bde4cbe748e": ["Ao salvar, o segredo salvo ", ["mention"], " será substituído."],
   "4b3f974c241a820f": "Salvar segredo",
   "2d3b3dec2c8c998b": "Manter como texto",
-  "2d46a76871927709": "Digite um nome com letras ou números."
+  "2d46a76871927709": "Digite um nome com letras ou números.",
+  "a4dec2168b835612": "Continuar após falhas do provedor",
+  "ba1d92c4a7f74fcd": "Quando o omp para porque o provedor está fora do ar, espera alguns minutos e continua. O T3 Code tenta até 5 vezes em cerca de 4 horas. Você pode cancelar em cada thread.",
+  "a3702c5a4d4f5366": ["O provedor está fora do ar. Tenta de novo ", ["date"], "."],
+  "fd81fae81bd7cb9e": "O provedor está fora do ar. O T3 Code não tentará de novo sozinho.",
+  "6a5266e154d75f86": "Retomar automaticamente",
+  "4110c541452ab318": "O provedor está fora do ar"
 }

@@ -59,6 +59,22 @@ export function ompUsageLimitResetAt(message: string, nowMs: number): string | u
     : DateTime.formatIso(DateTime.makeUnsafe(nowMs + Number(retryMs)));
 }
 
+const OMP_OUTAGE =
+  /\bProvider request failed: (?:(?:502|503|504|529)\b|(?!\d{3}\b).*\b(?:server_is_overloaded|stream_incomplete)\b)/s;
+
+/**
+ * The provider's earliest retry time (null when it gave none) if omp stopped because the provider
+ * was down. omp retries first, so this is the last of several tries. A 429 is a limit, and other
+ * statuses fail the same way again.
+ */
+export function ompOutageRetryAt(message: string, nowMs: number): string | null | undefined {
+  if (!OMP_OUTAGE.test(message)) return undefined;
+  const retryMs = /\bretry-after-ms=(\d+)/.exec(message)?.[1];
+  return retryMs === undefined
+    ? null
+    : DateTime.formatIso(DateTime.makeUnsafe(nowMs + Number(retryMs)));
+}
+
 const isLocalCommand = Schema.is(
   Schema.Struct({ source: Schema.Literal("local"), commandPath: Schema.String }),
 );

@@ -25,6 +25,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -111,9 +112,11 @@ export function providerErrorPresentation(
   if (item.retry === undefined) {
     return {
       label:
-        item.failure.class === "usage_limit"
-          ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
+        item.failure.code === PROVIDER_OUTAGE_CODE
+          ? resolve(msg("Provider is down"))
+          : item.failure.class === "usage_limit"
+            ? resolve(msg("Usage limit reached"))
+            : item.title?.trim() || resolve(msg("Provider error")),
       detail: item.failure.message,
     };
   }

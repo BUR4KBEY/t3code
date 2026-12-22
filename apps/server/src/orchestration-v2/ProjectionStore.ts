@@ -257,6 +257,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "providerInstanceId"
   | "status"
   | "lastErrorClass"
+  | "lastErrorCode"
   | "latestRunId"
   | "usageLimitResetAt"
   | "archivedAt"
@@ -7388,6 +7389,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
+            lastErrorCode: summary.lastErrorCode,
             usageLimitResetAt:
               refusedSource !== null
                 ? refusedContinuationRetryAt(

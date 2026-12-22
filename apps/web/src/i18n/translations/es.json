@@ -24192,5 +24192,12 @@
   "52a5014fadc8d4f0": ["Eliminar ", ["mention"]],
   "458599e5284ae087": "Escribe @s: en un mensaje para usar uno. El agente recibe el valor; el chat y el modelo, no.",
   "4fea7609a3525d6c": "El agente no encontró un llavero del sistema, así que guarda los valores sin cifrar.",
-  "2a3fb5d7391611a6": "Añadir secreto"
+  "2a3fb5d7391611a6": "Añadir secreto",
+  "4110c541452ab318": "El proveedor no está disponible",
+  "8c5bda0315aa774c": ["Se reintenta ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code no lo reintentará por sí solo",
+  "6a5266e154d75f86": "Reanudar automáticamente",
+  "a4dec2168b835612": "Continuar tras caídas del proveedor",
+  "ba1d92c4a7f74fcd": "Cuando omp se detiene porque su proveedor no está disponible, espera unos minutos y continúa. T3 Code lo intenta hasta 5 veces durante unas 4 horas. Puedes cancelarlo en cada hilo.",
+  "c1112a493375dac2": "sobrecargado no disponible caído reintentar recuperar reanudar"
 }

@@ -14598,5 +14598,11 @@
   "d4431bde4cbe748e": ["Saving replaces the saved secret ", ["mention"], "."],
   "4b3f974c241a820f": "Save secret",
   "2d3b3dec2c8c998b": "Keep as text",
-  "2d46a76871927709": "Enter a name with letters or numbers."
+  "2d46a76871927709": "Enter a name with letters or numbers.",
+  "a4dec2168b835612": "Continue after provider outages",
+  "ba1d92c4a7f74fcd": "When omp stops because its provider is down, wait a few minutes and continue. T3 Code tries up to 5 times over about 4 hours. You can cancel in each thread.",
+  "a3702c5a4d4f5366": ["Provider is down. Tries again ", ["date"], "."],
+  "fd81fae81bd7cb9e": "Provider is down. T3 Code will not try again on its own.",
+  "6a5266e154d75f86": "Resume automatically",
+  "4110c541452ab318": "Provider is down"
 }

@@ -23886,5 +23886,12 @@
   "52a5014fadc8d4f0": ["Remove ", ["mention"]],
   "458599e5284ae087": "Type @s: in a message to use one. The agent gets the value; the chat and the model do not.",
   "4fea7609a3525d6c": "The agent found no system keychain, so it stores the values unencrypted.",
-  "2a3fb5d7391611a6": "Add secret"
+  "2a3fb5d7391611a6": "Add secret",
+  "4110c541452ab318": "Provider is down",
+  "8c5bda0315aa774c": ["Tries again ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code will not try again on its own",
+  "6a5266e154d75f86": "Resume automatically",
+  "a4dec2168b835612": "Continue after provider outages",
+  "ba1d92c4a7f74fcd": "When omp stops because its provider is down, wait a few minutes and continue. T3 Code tries up to 5 times over about 4 hours. You can cancel in each thread.",
+  "c1112a493375dac2": "overloaded unavailable down retry recover resume"
 }

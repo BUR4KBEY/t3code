@@ -11,6 +11,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -206,7 +207,9 @@ export function startThreadNotifications(
         : status === "approval"
           ? m(msg("Approval needed"))
           : status === "limited"
-            ? m(msg("Usage limit reached"))
+            ? thread.runtime?.lastErrorCode === PROVIDER_OUTAGE_CODE
+              ? m(msg("Provider is down"))
+              : m(msg("Usage limit reached"))
             : status === "failed"
               ? m(msg("Thread failed"))
               : status === "request"

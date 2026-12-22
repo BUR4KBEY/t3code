@@ -5,6 +5,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -30,6 +31,8 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -48,6 +51,29 @@ import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failu
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
+
+/** How long T3 waits before each try to continue a run the provider's outage ended. */
+const OUTAGE_RETRY_DELAYS_MINUTES = [3, 10, 30, 60, 120];
+
+/** Gives an outage T3's next try, or turns it into a plain failure once the tries are spent. */
+export function scheduleOutageRetry(
+  failure: OrchestrationV2ProviderFailure,
+  retries: number,
+  now: DateTime.Utc,
+): OrchestrationV2ProviderFailure {
+  const { resetAt, ...rest } = failure;
+  const minutes = OUTAGE_RETRY_DELAYS_MINUTES[retries];
+  if (minutes === undefined) {
+    return {
+      ...rest,
+      class: "provider_error",
+      message: `The provider is still down. T3 Code tried ${retries} times and stopped. Send a message to try again.\n\n${failure.message}`,
+    };
+  }
+  const retryAt = DateTime.add(now, { minutes });
+  const providerRetryAt = resetAt == null ? retryAt : DateTime.makeUnsafe(resetAt);
+  return { ...rest, resetAt: DateTime.formatIso(DateTime.max(retryAt, providerRetryAt)) };
+}
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
   "ProviderEventNormalizeError",
@@ -315,6 +341,28 @@ export const layer: Layer.Layer<
     }
     const toolItems = new Map<string, Map<string, CountedTool>>();
     const MAX_COUNTED_TOOL_ITEMS = 10_000;
+
+    /** Tries T3 already made in a row for the outage that ended `runId`. */
+    const countOutageRetries = Effect.fn("ProviderEventIngestor.countOutageRetries")(function* (
+      threadId: ThreadId,
+      runId: RunId | undefined,
+    ) {
+      const { runs, turnItems } = yield* projections.getThreadRecords(
+        threadId,
+        ["runs", "turnItems"],
+        { turnItemTypes: ["error"] },
+      );
+      const runsById = new Map(runs.map((run) => [run.id, run]));
+      let retries = 0;
+      let run = runId === undefined ? undefined : runsById.get(runId);
+      while (run?.usageLimitContinuationOfRunId !== undefined) {
+        run = runsById.get(run.usageLimitContinuationOfRunId);
+        const failure = latestRootProviderFailure(run ?? null, turnItems);
+        if (failure?.code !== PROVIDER_OUTAGE_CODE) break;
+        retries += 1;
+      }
+      return retries;
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -911,7 +959,9 @@ export const layer: Layer.Layer<
                 : input.event.failure;
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
               const endpoint =
-                reported.class === "usage_limit" && reported.resetAt == null
+                reported.class === "usage_limit" &&
+                reported.code !== PROVIDER_OUTAGE_CODE &&
+                reported.resetAt == null
                   ? (yield* Effect.flatMap(
                       instances.getInstance(input.providerInstanceId),
                       (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
@@ -938,7 +988,16 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              const failure =
+                reported.code === PROVIDER_OUTAGE_CODE
+                  ? scheduleOutageRetry(
+                      reported,
+                      yield* countOutageRetries(input.threadId, input.runId),
+                      occurredAt,
+                    )
+                  : hubResetAt === null
+                    ? reported
+                    : { ...reported, resetAt: hubResetAt };
               return [
                 ...ended,
                 yield* makeDomainEvent(input, {
@@ -1062,7 +1121,11 @@ export const layer: Layer.Layer<
                       : event.type === "turn.terminal"
                         ? event
                         : undefined;
-                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
+                  if (
+                    terminal?.status !== "failed" ||
+                    terminal.failure.class !== "usage_limit" ||
+                    terminal.failure.code === PROVIDER_OUTAGE_CODE
+                  )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;

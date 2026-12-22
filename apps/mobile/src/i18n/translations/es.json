@@ -14841,5 +14841,11 @@
   "d4431bde4cbe748e": ["Al guardar se reemplaza el secreto guardado ", ["mention"], "."],
   "4b3f974c241a820f": "Guardar secreto",
   "2d3b3dec2c8c998b": "Mantener como texto",
-  "2d46a76871927709": "Introduce un nombre con letras o números."
+  "2d46a76871927709": "Introduce un nombre con letras o números.",
+  "a4dec2168b835612": "Continuar tras caídas del proveedor",
+  "ba1d92c4a7f74fcd": "Cuando omp se detiene porque su proveedor no está disponible, espera unos minutos y continúa. T3 Code lo intenta hasta 5 veces durante unas 4 horas. Puedes cancelarlo en cada hilo.",
+  "a3702c5a4d4f5366": ["El proveedor no está disponible. Se reintenta ", ["date"], "."],
+  "fd81fae81bd7cb9e": "El proveedor no está disponible. T3 Code no lo reintentará por sí solo.",
+  "6a5266e154d75f86": "Reanudar automáticamente",
+  "4110c541452ab318": "El proveedor no está disponible"
 }

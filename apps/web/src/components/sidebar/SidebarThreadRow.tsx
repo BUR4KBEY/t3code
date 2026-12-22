@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -506,9 +507,11 @@ function SidebarThreadTooltip({
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
-              {thread.runtime.lastErrorClass === "usage_limit"
-                ? gt`Usage limit reached`
-                : gt`Error occurred`}
+              {thread.runtime.lastErrorCode === PROVIDER_OUTAGE_CODE
+                ? gt`Provider is down`
+                : thread.runtime.lastErrorClass === "usage_limit"
+                  ? gt`Usage limit reached`
+                  : gt`Error occurred`}
             </div>
           </div>
         ) : null}

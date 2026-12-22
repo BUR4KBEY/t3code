@@ -25899,5 +25899,12 @@
   "52a5014fadc8d4f0": ["Usuń ", ["mention"]],
   "458599e5284ae087": "Wpisz @s: w wiadomości, aby użyć sekretu. Wartość dostaje agent, a czat i model nie.",
   "4fea7609a3525d6c": "Agent nie znalazł systemowego pęku kluczy, więc przechowuje wartości bez szyfrowania.",
-  "2a3fb5d7391611a6": "Dodaj sekret"
+  "2a3fb5d7391611a6": "Dodaj sekret",
+  "4110c541452ab318": "Dostawca nie działa",
+  "8c5bda0315aa774c": ["Ponowna próba ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code nie spróbuje ponownie samodzielnie",
+  "6a5266e154d75f86": "Wznów automatycznie",
+  "a4dec2168b835612": "Kontynuuj po awariach dostawcy",
+  "ba1d92c4a7f74fcd": "Gdy omp zatrzyma się z powodu awarii dostawcy, odczekaj kilka minut i kontynuuj. T3 Code próbuje do 5 razy w ciągu około 4 godzin. Możesz to anulować w każdym wątku.",
+  "c1112a493375dac2": "przeciążony niedostępny awaria ponów wznów"
 }

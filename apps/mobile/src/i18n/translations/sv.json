@@ -14684,5 +14684,11 @@
   "d4431bde4cbe748e": ["När du sparar ersätts den sparade hemligheten ", ["mention"], "."],
   "4b3f974c241a820f": "Spara hemlighet",
   "2d3b3dec2c8c998b": "Behåll som text",
-  "2d46a76871927709": "Ange ett namn med bokstäver eller siffror."
+  "2d46a76871927709": "Ange ett namn med bokstäver eller siffror.",
+  "a4dec2168b835612": "Fortsätt efter avbrott hos leverantören",
+  "ba1d92c4a7f74fcd": "När omp stannar för att leverantören ligger nere, vänta några minuter och fortsätt. T3 Code försöker upp till 5 gånger under cirka 4 timmar. Du kan avbryta i varje tråd.",
+  "a3702c5a4d4f5366": ["Leverantören ligger nere. Försöker igen ", ["date"], "."],
+  "fd81fae81bd7cb9e": "Leverantören ligger nere. T3 Code försöker inte igen på egen hand.",
+  "6a5266e154d75f86": "Återuppta automatiskt",
+  "4110c541452ab318": "Leverantören ligger nere"
 }

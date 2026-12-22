@@ -8,6 +8,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
+  PROVIDER_OUTAGE_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -83,6 +84,7 @@ function UsageLimitRecoveryCardContent(props: {
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  const outage = code === PROVIDER_OUTAGE_CODE;
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -172,19 +174,23 @@ function UsageLimitRecoveryCardContent(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : retryPending
-        ? m(msg("Usage limit reached. Waiting to retry."))
-        : resetDate !== null
-          ? resumesUpcoming
-            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-            : resetPassed
-              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-          : m(
-              msg(
-                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-              ),
-            );
+      : outage
+        ? canSchedule && scheduled && resetDate !== null
+          ? m(msg`Provider is down. Tries again ${{ date: resetDate }}.`)
+          : m(msg("Provider is down. T3 Code will not try again on its own."))
+        : retryPending
+          ? m(msg("Usage limit reached. Waiting to retry."))
+          : resetDate !== null
+            ? resumesUpcoming
+              ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+              : resetPassed
+                ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+                : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+            : m(
+                msg(
+                  "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+                ),
+              );
 
   return (
     <View
@@ -236,16 +242,20 @@ function UsageLimitRecoveryCardContent(props: {
                       ? m(msg("Cancel auto-resume"))
                       : resetPassed
                         ? m(msg("Resume now"))
-                        : m(msg("Resume at reset"))
+                        : outage
+                          ? m(msg("Resume automatically"))
+                          : m(msg("Resume at reset"))
                   }
                   disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
-                <RecoveryAction
-                  label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
-                  disabled={pending || (!snoozed && resetPassed)}
-                  onPress={() => void toggle("snooze")}
-                />
+                {outage ? null : (
+                  <RecoveryAction
+                    label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
+                    disabled={pending || (!snoozed && resetPassed)}
+                    onPress={() => void toggle("snooze")}
+                  />
+                )}
               </>
             ) : null}
           </View>

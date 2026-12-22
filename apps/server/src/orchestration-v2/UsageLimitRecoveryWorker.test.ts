@@ -46,6 +46,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { scheduleOutageRetry } from "./ProviderEventIngestor.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -181,6 +182,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     providerInstanceId: ProviderInstanceId.make("claudeAgent"),
     status: "failed",
     lastErrorClass: "usage_limit",
+    lastErrorCode: null,
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
     latestRunId: RunId.make("run:limited"),
     latestRunCompletedAt: failedAt,
@@ -193,6 +195,40 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   };
   return candidate;
 };
+
+describe("scheduleOutageRetry", () => {
+  const now = DateTime.makeUnsafe(nowMs);
+  const outage = {
+    class: "usage_limit",
+    message: "Provider request failed: 503 overloaded",
+    code: "provider_outage",
+    retryable: true,
+  } as const;
+  const waitMinutes = (retries: number, resetAt?: string) =>
+    (Date.parse(
+      scheduleOutageRetry(resetAt === undefined ? outage : { ...outage, resetAt }, retries, now)
+        .resetAt!,
+    ) -
+      nowMs) /
+    60_000;
+
+  it("waits longer before each try and never before the provider's own time", () => {
+    assert.deepEqual(
+      [0, 1, 2, 3, 4].map((retries) => waitMinutes(retries)),
+      [3, 10, 30, 60, 120],
+    );
+    const providerTime = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
+    assert.equal(waitMinutes(0, providerTime), 5);
+    assert.equal(waitMinutes(1, providerTime), 10);
+  });
+
+  it("ends as a plain failure once the tries are spent", () => {
+    const failure = scheduleOutageRetry(outage, 5, now);
+    assert.equal(failure.class, "provider_error");
+    assert.isUndefined(failure.resetAt);
+    assert.include(failure.message, "tried 5 times and stopped");
+  });
+});
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {

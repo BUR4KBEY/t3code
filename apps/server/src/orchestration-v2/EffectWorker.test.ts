@@ -14,6 +14,7 @@ import {
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -118,6 +119,37 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+it.effect("a provider outage does not hold other delegates on that provider", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const now = yield* DateTime.now;
+    yield* launches.observe(instance, {
+      id: TurnItemId.make("outage"),
+      providerThreadId,
+      startedAt: now,
+      status: "failed",
+      updatedAt: now,
+      failure: {
+        class: "usage_limit",
+        code: PROVIDER_OUTAGE_CODE,
+        message: "503 circuit breaker is open",
+        retryable: true,
+        resetAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+      },
+    });
+    const admitted = yield* launches
+      .acquire(instance, threadId, RunAttemptId.make("next"), { capacity: 1, release: Effect.void })
+      .pipe(
+        Effect.flatMap((admission) => admission.valid),
+        Effect.scoped,
+      );
+    assert.isTrue(admitted);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
 
 it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",

@@ -272,7 +272,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, limitRecoveryPreferences } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -18798,19 +18798,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .getLimitRecoveryCandidates({
                 threadId: thread.id,
                 now,
-                autoResume: settings.autoResumeLimitedThreads,
+                autoResume: settings.autoResumeLimitedThreads || settings.autoContinueAfterOutage,
                 snooze: settings.snoozeLimitedThreads,
                 includePendingResumes: true,
               })
               .pipe(mapDispatchError(command));
             const recovery = recoveries[0];
+            const wanted = recovery && limitRecoveryPreferences(recovery, settings);
             const arm =
               recovery &&
+              wanted &&
               limitRecoveryCommand(
                 recovery,
-                settings.autoResumeLimitedThreads,
+                wanted.autoResume,
                 DateTime.toEpochMillis(now),
-                settings.snoozeLimitedThreads,
+                wanted.snooze,
               );
             const armed =
               recovery?.limitRecovery?.autoResume &&

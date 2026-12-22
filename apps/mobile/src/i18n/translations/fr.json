@@ -14886,5 +14886,11 @@
   "d4431bde4cbe748e": ["L'enregistrement remplace le secret enregistré ", ["mention"], "."],
   "4b3f974c241a820f": "Enregistrer le secret",
   "2d3b3dec2c8c998b": "Garder comme texte",
-  "2d46a76871927709": "Saisissez un nom contenant des lettres ou des chiffres."
+  "2d46a76871927709": "Saisissez un nom contenant des lettres ou des chiffres.",
+  "a4dec2168b835612": "Continuer après une panne du fournisseur",
+  "ba1d92c4a7f74fcd": "Quand omp s’arrête parce que son fournisseur est indisponible, attend quelques minutes puis continue. T3 Code essaie jusqu’à 5 fois sur environ 4 heures. Vous pouvez annuler dans chaque fil.",
+  "a3702c5a4d4f5366": ["Le fournisseur est indisponible. Nouvel essai ", ["date"], "."],
+  "fd81fae81bd7cb9e": "Le fournisseur est indisponible. T3 Code ne réessaiera pas de lui-même.",
+  "6a5266e154d75f86": "Reprendre automatiquement",
+  "4110c541452ab318": "Le fournisseur est indisponible"
 }

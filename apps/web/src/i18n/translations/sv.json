@@ -24021,5 +24021,12 @@
   "52a5014fadc8d4f0": ["Ta bort ", ["mention"]],
   "458599e5284ae087": "Skriv @s: i ett meddelande för att använda en. Agenten får värdet, men inte chatten eller modellen.",
   "4fea7609a3525d6c": "Agenten hittade ingen nyckelring i systemet och lagrar därför värdena okrypterade.",
-  "2a3fb5d7391611a6": "Lägg till hemlighet"
+  "2a3fb5d7391611a6": "Lägg till hemlighet",
+  "4110c541452ab318": "Leverantören ligger nere",
+  "8c5bda0315aa774c": ["Försöker igen ", ["time"]],
+  "9fc3f7150b5710fe": "T3 Code försöker inte igen på egen hand",
+  "6a5266e154d75f86": "Återuppta automatiskt",
+  "a4dec2168b835612": "Fortsätt efter avbrott hos leverantören",
+  "ba1d92c4a7f74fcd": "När omp stannar för att leverantören ligger nere, vänta några minuter och fortsätt. T3 Code försöker upp till 5 gånger under cirka 4 timmar. Du kan avbryta i varje tråd.",
+  "c1112a493375dac2": "överbelastad otillgänglig nere försök igen återuppta"
 }
