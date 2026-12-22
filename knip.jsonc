@@ -127,6 +127,7 @@
         "test/fixtures/**/*.mjs",
         // Fork: run only by upstream workflows, which the fork removed.
         "scripts/verify-built-boot.ts",
+        "scripts/verify-eager-chunks.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
