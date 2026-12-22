@@ -9,7 +9,7 @@
 # sync-upstream.sh keeps the two in step.
 
 pkgname=t3code-nightly-patched
-pkgver=0.1.16_nightly.20261211.6055
+pkgver=0.1.18_nightly.20261222.6627
 pkgrel=1
 pkgdesc='T3 Code nightly with the BUR4KBEY fork changes'
 arch=('x86_64')
@@ -56,7 +56,7 @@ _appimage="T3-Code-${_upstream_version}-x86_64.AppImage"
 _repo_root="${startdir%/packaging/fork}"
 # Nightlies from 20261114 on publish the AppImage under one unversioned name.
 source=("$_appimage::https://github.com/pingdotgg/t3code/releases/download/v${_upstream_version}/T3-Code-Nightly-x86_64.AppImage")
-sha256sums=('4b7cdfa06ce5fbdc4bedaae6647a1e3e1c151d5a476eec085dc24916d14a7734')
+sha256sums=('f38a357a697bcb9c2cfb8b954c06b206d7baebdbe34eb8e700595e4a004e50bd')
 
 # Runs a command in the checkout's devenv shell (pinned Node and pnpm, pnpm
 # store under the checkout's .devenv/state) without leaving the current dir.
@@ -131,31 +131,32 @@ build() {
 
   # Release CI bakes the public T3 Connect (relay, Clerk, tracing) config into
   # the bundle. Read the same values back out of the official build. Search
-  # every server chunk: the bundler moves these values between chunks.
+  # every server chunk: the bundler moves these values between chunks. The
+  # bundles are minified, so match on literals and calls, not variable names.
   local server_bundle=("$official"/apps/server/dist/*.mjs)
   local client_assets=("$official"/apps/server/dist/client/assets/*.js)
   export GITHUB_REPOSITORY=pingdotgg/t3code
   export T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_CLERK_JWT_TEMPLATE
-  export T3CODE_RELAY_URL T3CODE_TELEMETRY_CHANNEL
+  export T3CODE_RELAY_URL T3CODE_TELEMETRY_CHANNEL=nightly
   export T3CODE_RELAY_CLIENT_OTLP_TRACES_URL T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET
   export T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN
   T3CODE_CLERK_PUBLISHABLE_KEY=$(_first_match \
-    'buildTimeClerkPublishableKey = readBuildTimeValue\("\K[^"]+' "${server_bundle[@]}")
+    'readBuildTimeValue\(`\Kpk_(?:live|test)_[^`]+' "${server_bundle[@]}")
   T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=$(_first_match \
-    'buildTimeClerkCliOAuthClientId = readBuildTimeValue\("\K[^"]+' "${server_bundle[@]}")
+    'readBuildTimeValue\(`pk_[^`]+`\),[\w$]+=readBuildTimeValue\(`\K[^`]+' "${server_bundle[@]}")
   T3CODE_RELAY_URL=$(_first_match \
-    'buildTimeRelayUrl = normalizeSecureRelayUrl\("\K[^"]+' "${server_bundle[@]}")
+    'normalizeSecureRelayUrl\(`\Khttps:[^`]+' "${server_bundle[@]}")
   T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=$(_first_match \
-    'tracesUrl: readBuildTimeValue\("\K[^"]+' "${server_bundle[@]}")
+    'tracesUrl:[\w$]+\(`\K[^`]+' "${server_bundle[@]}")
   T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$(_first_match \
-    'tracesDataset: readBuildTimeValue\("\K[^"]+' "${server_bundle[@]}")
+    'tracesDataset:[\w$]+\(`\K[^`]+' "${server_bundle[@]}")
   T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$(_first_match \
-    'tracesToken: readBuildTimeValue\("\K[^"]+' "${server_bundle[@]}")
-  T3CODE_TELEMETRY_CHANNEL=$(_first_match '\btelemetryChannel = "\K[^"]+' "${server_bundle[@]}")
-  T3CODE_CLERK_JWT_TEMPLATE=$(_first_match 'clerkJwtTemplate:[\w$]+\(`\K[^`]+' "${client_assets[@]}")
+    'tracesToken:[\w$]+\(`\K[^`]+' "${server_bundle[@]}")
+  T3CODE_CLERK_JWT_TEMPLATE=$(_first_match \
+    '\(`pk_(?:live|test)_[^`]+`\),[\w$]+=[\w$]+\(`\K[^`]+' "${client_assets[@]}")
   local name
   for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_CLERK_JWT_TEMPLATE \
-    T3CODE_RELAY_URL T3CODE_TELEMETRY_CHANNEL T3CODE_RELAY_CLIENT_OTLP_TRACES_URL \
+    T3CODE_RELAY_URL T3CODE_RELAY_CLIENT_OTLP_TRACES_URL \
     T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN; do
     if [[ -z ${!name} ]]; then
       echo "Could not read $name from the official bundle; its layout changed." >&2
