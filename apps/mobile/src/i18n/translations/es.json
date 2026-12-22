@@ -14218,5 +14218,13 @@
   "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
   "c582e63ceef6b938": "Script de control (opcional)",
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "7bc5223d35e7c6d7": "Secretos guardados",
+  "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
+  "524ee9e38f5a7f66": "¿Guardar esto como secreto?",
+  "5f78a143fcca191f": "Lo que pegaste parece una credencial. Como secreto, el agente puede seguir usándolo, pero el valor queda fuera de este chat.",
+  "d4431bde4cbe748e": ["Al guardar se reemplaza el secreto guardado ", ["mention"], "."],
+  "4b3f974c241a820f": "Guardar secreto",
+  "2d3b3dec2c8c998b": "Mantener como texto",
+  "2d46a76871927709": "Introduce un nombre con letras o números."
 }

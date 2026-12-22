@@ -84,6 +84,13 @@ export type ComposerCommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "secret";
+      readonly name: string;
+      readonly label: string;
+      readonly description: string;
     };
 
 interface ComposerCommandPopoverProps {
@@ -137,6 +144,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
       return "text.bubble";
     case "environment":
       return ENVIRONMENT_MACHINE_SYMBOLS[item.machine];
+    case "secret":
+      return { ios: "lock", android: "lock" };
   }
 }
 
@@ -153,6 +162,7 @@ function groupLabel(
     case "skill":
       return resolve(msg("Skills"));
     case "path":
+      if (items[0]?.type === "secret") return resolve(msg("Saved secrets"));
       return items.every((item) => item.type === "path")
         ? resolve(msg("Files"))
         : resolve(msg("Mentions"));

@@ -31,6 +31,7 @@ import {
   type ProjectId,
   type ProjectSearchEntriesResult,
   type PullRequestContextMetadata,
+  type ProviderSecretsResult,
   type PullRequestListResult,
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
@@ -55,6 +56,11 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  formatSavedSecretMention,
+  matchSavedSecrets,
+  savedSecretQuery,
+} from "@t3tools/shared/savedSecrets";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -82,7 +88,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -165,6 +171,13 @@ type CommandItem =
       readonly pullRequest: PullRequestContextMetadata;
       readonly label: string;
       readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "secret";
+      readonly name: string;
+      readonly label: string;
+      readonly description: string;
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
@@ -175,6 +188,7 @@ const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
+const NO_SECRETS = Atom.make(AsyncResult.initial<ProviderSecretsResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
@@ -450,6 +464,8 @@ function replacementFor(item: CommandItem): string {
       return `/${item.command.name} `;
     case "model":
       return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+    case "secret":
+      return `${formatSavedSecretMention(item.name)} `;
     case "model-picker":
       return "";
   }
@@ -592,7 +608,9 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
         : fileIconName(item.path)
       : item.type === "skill"
         ? SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(item.skill)]
-        : "terminal";
+        : item.type === "secret"
+          ? "lock"
+          : "terminal";
   return <Icon name={name} size={item.type === "path" ? 16 : 14} color={theme.iconSubtle} />;
 }
 
@@ -607,6 +625,7 @@ function groupLabel(
     case "skill":
       return resolve(msg("Skills"));
     case "path":
+      if (items[0]?.type === "secret") return resolve(msg("Saved secrets"));
       return items.every((item) => item.type === "path")
         ? resolve(msg("Files"))
         : resolve(msg("Mentions"));
@@ -704,10 +723,23 @@ function MenuPopover(props: {
   const m = useMessages();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
+  const secretQuery =
+    trigger.kind === "path" && props.provider?.savedSecrets === true
+      ? savedSecretQuery(trigger.query)
+      : null;
+  const savedSecrets = useAtomValue(
+    secretQuery !== null && props.provider
+      ? serverEnvironment.providerSecrets({
+          environmentId,
+          input: { instanceId: props.provider.instanceId },
+        })
+      : NO_SECRETS,
+  );
+  const searchesMentions = trigger.kind === "path" && secretQuery === null;
   const pathEntries = usePathSearch(
     environmentId,
-    trigger.kind === "path" ? props.cwd : null,
-    trigger.kind === "path" ? trigger.query : null,
+    searchesMentions ? props.cwd : null,
+    searchesMentions ? trigger.query : null,
   );
   const threadShell = useAtomValue(
     trigger.kind === "pull-request"
@@ -724,17 +756,17 @@ function MenuPopover(props: {
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
-    trigger.kind === "path" && trigger.query.trim() !== ""
+    searchesMentions && trigger.query.trim() !== ""
       ? environmentThreadShells.threadShellsAtom
       : NO_SHELLS,
   );
   const projects = useAtomValue(
-    trigger.kind === "path" && trigger.query.trim() !== ""
+    searchesMentions && trigger.query.trim() !== ""
       ? environmentProjects.projectsAtom
       : NO_PROJECTS,
   );
   const presentations = useAtomValue(
-    trigger.kind === "path" && props.mentionsEnvironments
+    searchesMentions && props.mentionsEnvironments
       ? environmentPresentations.presentationsAtom
       : NO_PRESENTATIONS,
   );
@@ -746,7 +778,7 @@ function MenuPopover(props: {
     }),
   );
   const peerLinkNamesResult = useAtomValue(
-    trigger.kind === "path" && props.mentionsEnvironments
+    searchesMentions && props.mentionsEnvironments
       ? peerLinkEnvironment.names({ environmentId, input: {} })
       : NO_PEER_LINK_NAMES,
   );
@@ -788,45 +820,56 @@ function MenuPopover(props: {
                   : `${entry.repository} · `
               }${entry.title}`,
             }))
-          : [
-              ...matchComposerThreadItems(
-                {
-                  shells,
+          : secretQuery !== null
+            ? matchSavedSecrets(
+                AsyncResult.getOrElse(savedSecrets, () => null)?.secrets ?? [],
+                secretQuery,
+              ).map(({ name }) => ({
+                id: `secret:${name}`,
+                type: "secret",
+                name,
+                label: formatSavedSecretMention(name),
+                description: "",
+              }))
+            : [
+                ...matchComposerThreadItems(
+                  {
+                    shells,
+                    environmentId,
+                    linkedEnvironments,
+                    excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                    query: trigger.query,
+                    now,
+                  },
+                  m,
+                ),
+                ...matchComposerEnvironmentItems(
+                  {
+                    environments,
+                    linkedEnvironments,
+                    environmentId,
+                    query: trigger.query,
+                  },
+                  m,
+                ),
+                ...modelItems(props.options, props.providers, trigger.query),
+                ...matchComposerProjectItems({
+                  projects,
                   environmentId,
-                  linkedEnvironments,
-                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
                   query: trigger.query,
-                  now,
-                },
-                m,
-              ),
-              ...matchComposerEnvironmentItems(
-                {
-                  environments,
-                  linkedEnvironments,
-                  environmentId,
-                  query: trigger.query,
-                },
-                m,
-              ),
-              ...modelItems(props.options, props.providers, trigger.query),
-              ...matchComposerProjectItems({
-                projects,
-                environmentId,
-                query: trigger.query,
-              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
-              ...pathEntries.map((entry): CommandItem => {
-                const parts = entry.path.normalize("NFC").split("/");
-                return {
-                  id: `path:${entry.path}`,
-                  type: "path",
-                  path: entry.path,
-                  kind: entry.kind,
-                  label: parts[parts.length - 1] ?? entry.path,
-                  description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-                };
-              }),
-            ];
+                }).map((item): CommandItem => ({ ...item, kind: "directory" })),
+                ...pathEntries.map((entry): CommandItem => {
+                  const parts = entry.path.normalize("NFC").split("/");
+                  return {
+                    id: `path:${entry.path}`,
+                    type: "path",
+                    path: entry.path,
+                    kind: entry.kind,
+                    label: parts[parts.length - 1] ?? entry.path,
+                    description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+                  };
+                }),
+              ];
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
       ? null

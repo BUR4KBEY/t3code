@@ -136,6 +136,7 @@ export function ComposerEditor({
   style,
   textStyle,
   onChangeText,
+  rewriteEdit,
   onSelectionChange,
   onPasteImages,
   onPasteText,
@@ -314,6 +315,14 @@ export function ComposerEditor({
     },
     [nativeEventSnapshotsRef],
   );
+  const publishEdit = (event: NativeEditorEvent["nativeEvent"]) => {
+    const rewritten = rewriteEdit?.(event.value, event.selection) ?? null;
+    // The replacement often equals the text before the edit. History would take that for a lagging
+    // render, and native would keep showing the edit.
+    if (rewritten !== null) nativeEventSnapshotsRef.current = [];
+    onChangeText(rewritten?.text ?? event.value);
+    onSelectionChange?.(rewritten?.selection ?? event.selection);
+  };
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
   const themeJson = JSON.stringify({
     ...createNativeComposerTheme(theme),
@@ -365,8 +374,7 @@ export function ComposerEditor({
             event.nativeEvent.selection,
           );
           if (acknowledgedEventCount === false) return;
-          onChangeText(event.nativeEvent.value);
-          onSelectionChange?.(event.nativeEvent.selection);
+          publishEdit(event.nativeEvent);
           setMostRecentEventCount(acknowledgedEventCount);
           forceNativeEventRender((sequence) => sequence + 1);
         }}
@@ -379,9 +387,10 @@ export function ComposerEditor({
           if (acknowledgedEventCount === false) return;
           // Android selection events may precede text changes; publish text and revision together to reject stale drafts.
           if (event.nativeEvent.value !== props.value) {
-            onChangeText(event.nativeEvent.value);
+            publishEdit(event.nativeEvent);
+          } else {
+            onSelectionChange?.(event.nativeEvent.selection);
           }
-          onSelectionChange?.(event.nativeEvent.selection);
           setMostRecentEventCount(acknowledgedEventCount);
           forceNativeEventRender((sequence) => sequence + 1);
         }}

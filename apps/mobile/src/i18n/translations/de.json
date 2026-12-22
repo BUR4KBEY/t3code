@@ -14252,5 +14252,13 @@
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "c582e63ceef6b938": "Gate-Skript (optional)",
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "7bc5223d35e7c6d7": "Gespeicherte Geheimnisse",
+  "045c9363e47784ef": "Das Geheimnis konnte nicht gespeichert werden. Versuche es erneut.",
+  "524ee9e38f5a7f66": "Als Geheimnis speichern?",
+  "5f78a143fcca191f": "Der eingefügte Text sieht wie Zugangsdaten aus. Als Geheimnis kann der Agent ihn weiterhin verwenden, aber der Wert bleibt aus diesem Chat heraus.",
+  "d4431bde4cbe748e": ["Beim Speichern wird das gespeicherte Geheimnis ", ["mention"], " ersetzt."],
+  "4b3f974c241a820f": "Geheimnis speichern",
+  "2d3b3dec2c8c998b": "Als Text behalten",
+  "2d46a76871927709": "Gib einen Namen mit Buchstaben oder Zahlen ein."
 }

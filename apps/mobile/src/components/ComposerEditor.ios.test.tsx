@@ -157,7 +157,7 @@ import {
   setComposerDraftText,
   useComposerDraft,
 } from "../state/use-composer-drafts";
-import { ComposerEditor } from "./ComposerEditor";
+import { ComposerEditor, type ComposerEditorProps } from "./ComposerEditor";
 import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
 
 const DRAFT_KEY = "environment:thread";
@@ -165,9 +165,11 @@ const DRAFT_KEY = "environment:thread";
 function ThreadComposer({
   draftKey = DRAFT_KEY,
   editorRef,
+  rewriteEdit,
 }: {
   draftKey?: string;
   editorRef?: Ref<ComposerEditorHandle>;
+  rewriteEdit?: ComposerEditorProps["rewriteEdit"];
 }) {
   const draft = useComposerDraft(draftKey);
   return (
@@ -176,6 +178,7 @@ function ThreadComposer({
       draftKey={draftKey}
       value={draft.text}
       onChangeText={(text) => setComposerDraftText(draftKey, text)}
+      rewriteEdit={rewriteEdit}
     />
   );
 }
@@ -239,6 +242,30 @@ it("keeps a pending event from the previous native editor out of the selected dr
   );
   expect(getComposerDraftSnapshot(second).text).toBe("Draft B");
   expect(native.text).toBe("Draft B");
+});
+
+it("takes a rewritten paste out of the native editor when that restores the text before it", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const draftKey = "rewrite-draft";
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer
+          draftKey={draftKey}
+          rewriteEdit={(text) =>
+            text.includes("SECRET") ? { text: "Use ", selection: { start: 4, end: 4 } } : null
+          }
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(async () => emit("Use "));
+  await act(async () => emit("Use SECRET"));
+
+  expect(getComposerDraftSnapshot(draftKey).text).toBe("Use ");
+  expect(native.text).toBe("Use ");
 });
 
 async function renderFlushableComposer() {

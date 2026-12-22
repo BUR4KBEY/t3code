@@ -27,6 +27,9 @@ export function prompt(request: TextInputDialogRequest): void {
     request.message,
     [
       { text: request.cancelText ?? m(msg("Cancel")), style: "cancel", onPress: request.onCancel },
+      ...(request.alternate
+        ? [{ text: request.alternate.text, onPress: request.alternate.onPress }]
+        : []),
       { text: request.confirmText, onPress: (value) => request.onConfirm(value ?? "") },
     ],
     "plain-text",
