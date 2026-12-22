@@ -117,6 +117,16 @@ Fast Mode is temporary. omp has no ACP option for it yet, so the bridge extensio
 
 Upstream [#57531](https://github.com/pingdotgg/t3code/pull/57531) also turns ACP skill commands into `$` skills (from `SKILL.md` metadata, which omp does not send) and touches the same two functions, `normalizeAcpRegistryCommands` and the skill mention rewrite. Expect a conflict there on a rebase.
 
+### omp rewind, forks, T3 actions and provider outages
+
+- **Rewind**: **Edit from here** moves omp's own session back to that message, so it keeps its real context. Before, T3 started a fresh omp session and replayed the conversation as text. That is still the fallback when omp cannot rewind, for example for messages sent before this change.
+- **Fork from an older message**: works the same way. omp copies its session, and T3 rewinds the copy.
+- **T3 actions**: omp calls T3's tools through its shell. Those rows now say what they do ("Read pull request #45") instead of showing the command. A script that mostly does other work, or that failed, keeps its command.
+- **Less clutter**: successful `todo` calls get no row, because the thread already shows the task list. Neither do `wait` calls, unless the wait returned a finished job's result.
+- **Provider outages**: when omp gives up because its provider is down (502, 503, 504, 529, "server is overloaded", or a reply that broke off), T3 sends "Continue where you left off." after 3 minutes, then waits 10, 30, 60 and 120 minutes between further tries. After the fifth failed try the thread shows that T3 stopped. Refusals, unknown models and threads you stopped are left alone. It is on by default: **Settings → Threads → Continue after provider outages**.
+
+The rewind goes through the bridge extension, because ACP has no request for it.
+
 ### omp saved secrets
 
 omp keeps named secrets (`omp secrets`), and `@s:name` in a prompt lets it use one while the model sees only a stand-in. The fork brings that to T3:
