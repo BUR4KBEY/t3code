@@ -23381,5 +23381,32 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "0d89059c57ef6788": "Não foi possível salvar o segredo.",
+  "701a74d85479226f": "Adicionar um segredo",
+  "524ee9e38f5a7f66": "Salvar isto como segredo?",
+  "3909d61b70979e3d": ["Substitui o segredo salvo ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Use em uma mensagem como ", ["mention"], "."],
+  "4bd755cd37920c03": "Substituir segredo",
+  "4b3f974c241a820f": "Salvar segredo",
+  "63362d0054b0323b": "O agente armazena o valor e pode usá-lo. Ele nunca aparece em um chat.",
+  "1a13a2b8f7ff917d": "O que você colou parece uma credencial. Como segredo, o agente ainda pode usá-lo, mas o valor fica fora deste chat.",
+  "cabc718fa1a5c436": "Valor",
+  "db6c14f6493a9798": "O agente não encontrou um chaveiro do sistema, então armazena o valor sem criptografia.",
+  "87080bb41e72fa08": "Manter como texto",
+  "7ed8d43c74d7f889": "Segredo salvo",
+  "30cd62c3bec9ec4d": "Salve um valor que o agente pode usar sem que ele apareça no chat",
+  "28d079e5f66e933f": "Carregando segredos salvos…",
+  "250014ddeabbf945": "Nenhum segredo correspondente.",
+  "7d2d261584b4d81e": [
+    "Remover ",
+    ["mention"],
+    "? O agente não poderá mais usá-lo e o valor não poderá ser recuperado."
+  ],
+  "03f7444355bd76ca": ["Não foi possível remover ", ["mention"]],
+  "7bc5223d35e7c6d7": "Segredos salvos",
+  "52a5014fadc8d4f0": ["Remover ", ["mention"]],
+  "458599e5284ae087": "Digite @s: em uma mensagem para usar um. O agente recebe o valor; o chat e o modelo, não.",
+  "4fea7609a3525d6c": "O agente não encontrou um chaveiro do sistema, então armazena os valores sem criptografia.",
+  "2a3fb5d7391611a6": "Adicionar segredo"
 }

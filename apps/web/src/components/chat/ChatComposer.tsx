@@ -77,7 +77,15 @@ import {
 } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import {
+  findPastedSecret,
+  formatSavedSecretMention,
+  type PastedSecret,
+  replaceWithSavedSecret,
+  savedSecretName,
+} from "@t3tools/shared/savedSecrets";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { SaveSecretDialog } from "../SaveSecretDialog";
 import {
   lazy,
   memo,
@@ -685,6 +693,21 @@ function createComposerCitationVoiceDraft(input: {
   };
 }
 
+/** A secret being saved from this composer, and the draft range its mention replaces. */
+interface ComposerSecretRequest {
+  readonly targetKey: string;
+  readonly start: number;
+  readonly end: number;
+  readonly expectedText: string;
+  readonly suggestedName: string;
+  /** The held-back paste; null when the user asked to add a secret. */
+  readonly paste: {
+    readonly text: string;
+    readonly secret: PastedSecret;
+    readonly bypassAutoAttachment: boolean;
+  } | null;
+}
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -1246,6 +1269,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  // An agent reads `@s:` in messages, not in answers to its questions.
+  const savedSecretsInstanceId =
+    selectedProviderStatus?.savedSecrets === true && pendingUserInputs.length === 0
+      ? selectedProviderStatus.instanceId
+      : null;
+  const [secretRequest, setSecretRequest] = useState<ComposerSecretRequest | null>(null);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1456,6 +1485,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
+    savedSecretsInstanceId,
+    canSaveSecrets: canManageProviders,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
@@ -2475,6 +2506,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (applied) {
         setComposerHighlightedItemId(null);
       }
+      return;
+    }
+    if (item.type === "secret") {
+      if (item.name === null) {
+        setSecretRequest({
+          targetKey: attachmentTargetKeyRef.current,
+          start: trigger.rangeStart,
+          end: trigger.rangeEnd,
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          suggestedName: savedSecretName(trigger.query.slice(2)),
+          paste: null,
+        });
+        return;
+      }
+      const replacement = `${formatSavedSecretMention(item.name)} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "slash-command") {
@@ -3721,6 +3776,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
+  const insertPastedText = (
+    text: string,
+    { start, end, expectedText, paste }: ComposerSecretRequest,
+  ) => {
+    if (foldPastedText(text, paste?.bypassAutoAttachment ?? true, { start, end })) return;
+    applyPromptReplacement(start, end, text, { expectedText });
+  };
+  /** Holds back a paste with a credential in it, before the draft or an attachment stores it. */
+  const askAboutPastedSecret = (
+    text: string,
+    range: { readonly start: number; readonly end: number },
+    bypassAutoAttachment: boolean,
+  ): boolean => {
+    const secret =
+      savedSecretsInstanceId !== null && canManageProviders ? findPastedSecret(text) : null;
+    if (secret === null) return false;
+    setSecretRequest({
+      targetKey: attachmentTargetKeyRef.current,
+      ...range,
+      expectedText: promptRef.current.slice(range.start, range.end),
+      suggestedName: secret.suggestedName,
+      paste: { text, secret, bypassAutoAttachment },
+    });
+    return true;
+  };
+  const onSecretSaved = (request: ComposerSecretRequest, name: string) => {
+    if (request.targetKey !== attachmentTargetKeyRef.current) return setSecretRequest(null);
+    if (request.paste === null) {
+      setSecretRequest(null);
+      insertPastedText(`${formatSavedSecretMention(name)} `, request);
+      return;
+    }
+    const text = replaceWithSavedSecret(request.paste.text, request.paste.secret, name);
+    const next = findPastedSecret(text);
+    if (next !== null) {
+      setSecretRequest({
+        ...request,
+        suggestedName: next.suggestedName,
+        paste: { ...request.paste, text, secret: next },
+      });
+      return;
+    }
+    setSecretRequest(null);
+    insertPastedText(text, request);
+  };
   const onComposerPaste = (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -3787,7 +3887,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
     if (pastedContext) return;
-    if (!foldPastedText(paste.text, bypassAutoAttachment)) {
+    if (
+      !askAboutPastedSecret(paste.text, readLiveComposerSelection(), bypassAutoAttachment) &&
+      !foldPastedText(paste.text, bypassAutoAttachment)
+    ) {
       return;
     }
 
@@ -4097,6 +4200,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
         const promptLength = promptRef.current.length;
+        if (
+          askAboutPastedSecret(
+            paste.text,
+            { start: promptLength, end: promptLength },
+            bypassAutoAttachment,
+          )
+        ) {
+          return true;
+        }
         if (
           foldPastedText(paste.text, bypassAutoAttachment, {
             start: promptLength,
@@ -5004,6 +5116,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   return (
     <>
       {composerForm}
+      {secretRequest !== null && savedSecretsInstanceId !== null ? (
+        <SaveSecretDialog
+          key={secretRequest.paste?.secret.value ?? "new"}
+          environmentId={environmentId}
+          instanceId={savedSecretsInstanceId}
+          suggestedName={secretRequest.suggestedName}
+          pastedValue={secretRequest.paste?.secret.value}
+          onSaved={(name) => onSecretSaved(secretRequest, name)}
+          onKeepAsText={
+            secretRequest.paste === null
+              ? undefined
+              : () => {
+                  const { paste, targetKey } = secretRequest;
+                  setSecretRequest(null);
+                  if (paste !== null && targetKey === attachmentTargetKeyRef.current) {
+                    insertPastedText(paste.text, secretRequest);
+                  }
+                }
+          }
+          onClose={() => setSecretRequest(null)}
+        />
+      ) : null}
       {addProviderRequest ? (
         <Suspense fallback={null}>
           <LazyComposerAddProviderDialog

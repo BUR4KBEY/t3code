@@ -25007,5 +25007,32 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "0d89059c57ef6788": "Nie udało się zapisać sekretu.",
+  "701a74d85479226f": "Dodaj sekret",
+  "524ee9e38f5a7f66": "Zapisać to jako sekret?",
+  "3909d61b70979e3d": ["Zastępuje zapisany sekret ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Użyj go w wiadomości jako ", ["mention"], "."],
+  "4bd755cd37920c03": "Zastąp sekret",
+  "4b3f974c241a820f": "Zapisz sekret",
+  "63362d0054b0323b": "Agent przechowuje wartość i może jej używać. Nigdy nie pojawia się ona w czacie.",
+  "1a13a2b8f7ff917d": "Wklejony tekst wygląda na dane uwierzytelniające. Jako sekretu agent nadal może go używać, ale wartość nie trafi do tego czatu.",
+  "cabc718fa1a5c436": "Wartość",
+  "db6c14f6493a9798": "Agent nie znalazł systemowego pęku kluczy, więc przechowuje wartość bez szyfrowania.",
+  "87080bb41e72fa08": "Zachowaj jako tekst",
+  "7ed8d43c74d7f889": "Zapisany sekret",
+  "30cd62c3bec9ec4d": "Zapisz wartość, której agent może używać bez pokazywania jej w czacie",
+  "28d079e5f66e933f": "Wczytywanie zapisanych sekretów…",
+  "250014ddeabbf945": "Brak pasujących sekretów.",
+  "7d2d261584b4d81e": [
+    "Usunąć ",
+    ["mention"],
+    "? Agent nie będzie mógł go już używać, a wartości nie da się odzyskać."
+  ],
+  "03f7444355bd76ca": ["Nie udało się usunąć ", ["mention"]],
+  "7bc5223d35e7c6d7": "Zapisane sekrety",
+  "52a5014fadc8d4f0": ["Usuń ", ["mention"]],
+  "458599e5284ae087": "Wpisz @s: w wiadomości, aby użyć sekretu. Wartość dostaje agent, a czat i model nie.",
+  "4fea7609a3525d6c": "Agent nie znalazł systemowego pęku kluczy, więc przechowuje wartości bez szyfrowania.",
+  "2a3fb5d7391611a6": "Dodaj sekret"
 }

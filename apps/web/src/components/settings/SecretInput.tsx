@@ -4,6 +4,7 @@ import { cn } from "~/lib/utils";
 
 import { DraftInput, type DraftInputProps } from "../ui/draft-input";
 import { Input, type InputProps } from "../ui/input";
+import { Textarea, type TextareaProps } from "../ui/textarea";
 
 type SecretInputProps = Omit<InputProps, "type" | "autoComplete" | "defaultValue" | "value"> & {
   /** Pass only the replacement draft as `value`. */
@@ -11,6 +12,20 @@ type SecretInputProps = Omit<InputProps, "type" | "autoComplete" | "defaultValue
   readonly value: string;
   readonly onCommit?: DraftInputProps["onCommit"];
 };
+
+/** For values with line breaks, such as private keys, which a one-line input would join. */
+export function SecretTextarea(props: Omit<TextareaProps, "className">) {
+  return (
+    <Textarea
+      {...props}
+      autoComplete="off"
+      spellCheck={false}
+      autoCapitalize="off"
+      autoCorrect="off"
+      className="[-webkit-text-security:disc] [text-security:disc]"
+    />
+  );
+}
 
 export function SecretInput({
   configured = false,

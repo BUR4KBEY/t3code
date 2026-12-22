@@ -23373,5 +23373,32 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "0d89059c57ef6788": "No se pudo guardar el secreto.",
+  "701a74d85479226f": "Añadir un secreto",
+  "524ee9e38f5a7f66": "¿Guardar esto como secreto?",
+  "3909d61b70979e3d": ["Reemplaza el secreto guardado ", ["mention"], "."],
+  "2aa1bb8bcf492357": ["Úsalo en un mensaje como ", ["mention"], "."],
+  "4bd755cd37920c03": "Reemplazar secreto",
+  "4b3f974c241a820f": "Guardar secreto",
+  "63362d0054b0323b": "El agente guarda el valor y puede usarlo. Nunca aparece en un chat.",
+  "1a13a2b8f7ff917d": "Lo que pegaste parece una credencial. Como secreto, el agente puede seguir usándolo, pero el valor queda fuera de este chat.",
+  "cabc718fa1a5c436": "Valor",
+  "db6c14f6493a9798": "El agente no encontró un llavero del sistema, así que guarda el valor sin cifrar.",
+  "87080bb41e72fa08": "Mantener como texto",
+  "7ed8d43c74d7f889": "Secreto guardado",
+  "30cd62c3bec9ec4d": "Guarda un valor que el agente puede usar sin que aparezca en el chat",
+  "28d079e5f66e933f": "Cargando secretos guardados…",
+  "250014ddeabbf945": "No hay secretos que coincidan.",
+  "7d2d261584b4d81e": [
+    "¿Eliminar ",
+    ["mention"],
+    "? El agente ya no podrá usarlo y el valor no se puede recuperar."
+  ],
+  "03f7444355bd76ca": ["No se pudo eliminar ", ["mention"]],
+  "7bc5223d35e7c6d7": "Secretos guardados",
+  "52a5014fadc8d4f0": ["Eliminar ", ["mention"]],
+  "458599e5284ae087": "Escribe @s: en un mensaje para usar uno. El agente recibe el valor; el chat y el modelo, no.",
+  "4fea7609a3525d6c": "El agente no encontró un llavero del sistema, así que guarda los valores sin cifrar.",
+  "2a3fb5d7391611a6": "Añadir secreto"
 }

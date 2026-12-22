@@ -26,6 +26,11 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  formatSavedSecretMention,
+  matchSavedSecrets,
+  savedSecretQuery,
+} from "@t3tools/shared/savedSecrets";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -38,6 +43,7 @@ import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
+import { serverEnvironment } from "~/state/server";
 import {
   pullRequestEnvironment,
   usePullRequestList,
@@ -83,6 +89,8 @@ export function useComposerMenuItems({
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
   questionAttachmentTarget,
+  savedSecretsInstanceId,
+  canSaveSecrets,
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
@@ -103,6 +111,9 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  /** The selected provider when its agent keeps secrets for `@s:`. */
+  readonly savedSecretsInstanceId: ProviderInstanceId | null;
+  readonly canSaveSecrets: boolean;
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -125,7 +136,19 @@ export function useComposerMenuItems({
   const debouncedPullRequestTextQuery = useDebouncedValue(pullRequestTextQuery, 180);
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
-  const isPathTrigger = composerTriggerKind === "path";
+  const secretQuery =
+    savedSecretsInstanceId !== null && composerTriggerKind === "path"
+      ? savedSecretQuery(pathTriggerQuery)
+      : null;
+  const savedSecrets = useEnvironmentQuery(
+    savedSecretsInstanceId === null || secretQuery === null
+      ? null
+      : serverEnvironment.providerSecrets({
+          environmentId,
+          input: { instanceId: savedSecretsInstanceId },
+        }),
+  );
+  const isPathTrigger = composerTriggerKind === "path" && secretQuery === null;
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -212,6 +235,28 @@ export function useComposerMenuItems({
 
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
+    if (secretQuery !== null) {
+      return [
+        ...matchSavedSecrets(savedSecrets.data?.secrets ?? [], secretQuery).map(({ name }) => ({
+          id: `secret:${name}`,
+          type: "secret" as const,
+          name,
+          label: formatSavedSecretMention(name),
+          description: gt`Saved secret`,
+        })),
+        ...(canSaveSecrets
+          ? [
+              {
+                id: "secret-add",
+                type: "secret" as const,
+                name: null,
+                label: gt`Add a secret`,
+                description: gt`Save a value the agent can use without it appearing in the chat`,
+              },
+            ]
+          : []),
+      ];
+    }
     if (composerTrigger.kind === "path") {
       return [
         ...matchComposerThreadItems(
@@ -427,7 +472,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (isPathTrigger && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
@@ -438,6 +483,9 @@ export function useComposerMenuItems({
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
+    if (secretQuery !== null) {
+      return savedSecrets.isPending ? gt`Loading saved secrets…` : gt`No matching secrets.`;
+    }
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }
