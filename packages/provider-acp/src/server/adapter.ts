@@ -858,6 +858,11 @@ export interface AcpAdapterFlavor {
   readonly reportsBackgroundTasks?: boolean;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
+  /** Whether a call that did not fail needs no row, because T3 shows what it does elsewhere. */
+  readonly omitsToolRow?: (
+    toolCall: AcpToolCallState,
+    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ) => boolean;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
   readonly extractBackgroundTaskId?: (toolCall: AcpToolCallState) => string | undefined;
@@ -7405,6 +7410,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           };
           const startedAt = context.toolStartedAt.get(toolCall.toolCallId) ?? now;
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
+          if (status !== "failed" && flavor.omitsToolRow?.(toolCall, runtime) === true) {
+            yield* rearmDeferredFinalize(context);
+            return;
+          }
           const completedAt = completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
           yield* emitProviderEvent({

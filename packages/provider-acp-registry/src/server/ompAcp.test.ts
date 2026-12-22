@@ -15,6 +15,7 @@ import {
   extractOmpSubagentUpdates,
   isOmpCommand,
   makeOmpBridgeHost,
+  omitsOmpToolRow,
   ompUsageLimitResetAt,
   restoreFolderNames,
 } from "./ompAcp.ts";
@@ -194,6 +195,28 @@ describe("ompUsageLimitResetAt", () => {
       ompUsageLimitResetAt("Provider request failed: 500 retry-after-ms=1000", now),
     );
     assert.isUndefined(ompUsageLimitResetAt("Provider request failed: 429 slow down", now));
+  });
+});
+
+describe("omitsOmpToolRow", () => {
+  const call = (name: string, text?: string): AcpToolCallState => ({
+    toolCallId: name,
+    data: {
+      name,
+      ...(text === undefined ? {} : { rawOutput: { content: [{ type: "text", text }] } }),
+    },
+  });
+  it("hides todo updates and waits that brought nothing back", () => {
+    assert.isTrue(omitsOmpToolRow(call("todo"), true));
+    assert.isTrue(omitsOmpToolRow(call("wait"), true));
+    assert.isTrue(omitsOmpToolRow(call("wait", "## Still Running (1)\n\n- `bg_6` [bash]"), true));
+  });
+  it("keeps a wait that delivers a job's output", () => {
+    const text = "## Completed (1)\n\n### bg_10 [bash] — failed\n```\nerror\n```";
+    assert.isFalse(omitsOmpToolRow(call("wait", text), true));
+  });
+  it("keeps every wait when the bridge does not report jobs", () => {
+    assert.isFalse(omitsOmpToolRow(call("wait"), false));
   });
 });
 
