@@ -75,4 +75,6 @@ T3 Code records per-turn token usage from any ACP agent that returns standard `P
 
 ## Checkpoints
 
-Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.
+Checkpoint rollback restores workspace files as usual. omp goes back to that point in its own session and keeps its real context, and you can fork an omp thread from an older message the same way. Messages sent before this version of T3 Code cannot be rewound to.
+
+Other ACP agents cannot rewind their own conversation, so their next turn starts a fresh session with the kept conversation history. omp does the same when it cannot rewind.

@@ -419,6 +419,8 @@ const BridgeMessage = Schema.Union([
     /** When omp's main agent last went idle; null while it runs a turn. */
     idleSince: Schema.NullOr(Schema.Number),
   }),
+  /** The session entry of the prompt that opened the main agent's running turn. */
+  Schema.Struct({ t: Schema.Literal("prompt"), agent: BridgeAgent, id: Schema.String }),
 ]);
 type BridgeMessage = typeof BridgeMessage.Type;
 type BridgeJob = typeof BridgeJob.Type;
@@ -445,6 +447,26 @@ const encodeFastRequest = Schema.encodeSync(
     }),
   ),
 );
+const RewindReply = Schema.Struct({
+  t: Schema.Literal("rewound"),
+  id: Schema.Number,
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+});
+type RewindReply = typeof RewindReply.Type;
+const decodeRewindReply = Schema.decodeUnknownOption(Schema.fromJsonString(RewindReply));
+const encodeRewindRequest = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      t: Schema.Literal("rewind"),
+      id: Schema.Number,
+      session: Schema.String,
+      before: Schema.String,
+    }),
+  ),
+);
+const REWIND_REPLY_PREFIX = '{"t":"rewound"';
+const REWIND_REPLY_TIMEOUT = "15 seconds";
 const FolderNames = Schema.Struct({
   t: Schema.Literal("names"),
   names: Schema.Record(Schema.String, Schema.String),
@@ -513,7 +535,8 @@ interface OmpBridge {
   readonly lines: Queue.Queue<string>;
   readonly sockets: Set<NodeNet.Socket>;
   readonly fastReplies: Map<number, Deferred.Deferred<FastReply>>;
-  nextFastRequest: number;
+  readonly rewindReplies: Map<number, (reply: RewindReply) => void>;
+  nextRequest: number;
   /** Placeholders that stand for part of the thread's own folder path. */
   folderNames: Readonly<Record<string, string>>;
   connected: boolean;
@@ -553,7 +576,7 @@ const requestFast = Effect.fn("OmpBridge.requestFast")(function* (
   enabled?: boolean,
 ) {
   if (bridge.sockets.size === 0) return undefined;
-  const id = bridge.nextFastRequest++;
+  const id = bridge.nextRequest++;
   const reply = yield* Deferred.make<FastReply>();
   bridge.fastReplies.set(id, reply);
   const line = `${encodeFastRequest({ t: "fast", id, ...(enabled === undefined ? {} : { enabled }) })}\n`;
@@ -563,6 +586,34 @@ const requestFast = Effect.fn("OmpBridge.requestFast")(function* (
     Effect.map(Option.getOrUndefined),
     Effect.ensuring(Effect.sync(() => bridge.fastReplies.delete(id))),
   );
+});
+
+/** Moves an omp session to just before the prompt stored as entry `before`; false when it did not. */
+const requestRewind = Effect.fn("OmpBridge.requestRewind")(function* (
+  bridge: OmpBridge,
+  session: string,
+  before: string,
+) {
+  if (bridge.sockets.size === 0) return false;
+  const id = bridge.nextRequest++;
+  const settled = yield* Deferred.make<boolean>();
+  // Each main session in the process has a socket, and only the one that holds `session` rewinds.
+  let waiting = bridge.sockets.size;
+  let reason = "no open session matched";
+  bridge.rewindReplies.set(id, (reply) => {
+    waiting -= 1;
+    reason = reply.error ?? reason;
+    if (reply.ok || waiting === 0) Deferred.doneUnsafe(settled, Effect.succeed(reply.ok));
+  });
+  const line = `${encodeRewindRequest({ t: "rewind", id, session, before })}\n`;
+  for (const socket of bridge.sockets) socket.write(line);
+  const rewound = yield* Deferred.await(settled).pipe(
+    Effect.timeoutOption(REWIND_REPLY_TIMEOUT),
+    Effect.map(Option.getOrElse(() => false)),
+    Effect.ensuring(Effect.sync(() => bridge.rewindReplies.delete(id))),
+  );
+  if (!rewound) yield* Effect.logWarning("omp did not rewind its session", { reason });
+  return rewound;
 });
 
 /** The id of omp's own option, proposed in can1357/oh-my-pi#9080. */
@@ -668,7 +719,8 @@ export function makeOmpBridgeHost(testHooks?: {
       lines,
       sockets: new Set(),
       fastReplies: new Map(),
-      nextFastRequest: 1,
+      rewindReplies: new Map(),
+      nextRequest: 1,
       folderNames: {},
       connected: false,
       bound: false,
@@ -696,6 +748,11 @@ export function makeOmpBridgeHost(testHooks?: {
             const reply = Option.getOrUndefined(decodeFastReply(line));
             const waiting = reply && bridge.fastReplies.get(reply.id);
             if (waiting) Deferred.doneUnsafe(waiting, Effect.succeed(reply));
+            continue;
+          }
+          if (line.startsWith(REWIND_REPLY_PREFIX)) {
+            const reply = Option.getOrUndefined(decodeRewindReply(line));
+            if (reply) bridge.rewindReplies.get(reply.id)?.(reply);
             continue;
           }
           Queue.offerUnsafe(lines, line);
@@ -806,12 +863,17 @@ export function makeOmpBridgeHost(testHooks?: {
     if (!bridge.connected) return;
     // omp names a main agent after the session it first created, which a loaded or forked
     // session replaces; the runtime's root session is the one T3 knows.
-    if (message.t === "jobs" || (message.t === "usage" && message.agent.kind === "main")) {
+    if (
+      message.t === "jobs" ||
+      message.t === "prompt" ||
+      (message.t === "usage" && message.agent.kind === "main")
+    ) {
       if (message.agent.kind !== "main" || !message.agent.id.startsWith(MAIN_AGENT_PREFIX)) return;
       const sessionId = yield* context.rootSessionId;
       if (sessionId === null) return;
       if (message.t === "usage")
         return yield* context.publishContextUsage(sessionId, message.usage);
+      if (message.t === "prompt") return yield* context.nameActiveTurn(sessionId, message.id);
       return yield* publishJobs(context, state.jobs, sessionId, message);
     }
     // Cards exist only for direct children of the ACP session; deeper agents show in their parent's rows.
@@ -931,6 +993,16 @@ export function makeOmpBridgeHost(testHooks?: {
     },
     extractSubagentUpdate: (tool: AcpToolCallState, runtime?: Runtime) =>
       extractOmpSubagentUpdates(tool, connected(runtime)),
+    rewindSession: (input: {
+      readonly runtime: Runtime;
+      readonly sessionId: string;
+      readonly nativeTurnId: string;
+    }) => {
+      const bridge = bridges.get(input.runtime);
+      return bridge === undefined
+        ? Effect.succeed(false)
+        : requestRewind(bridge, input.sessionId, input.nativeTurnId);
+    },
     stopSubagent: (input: { readonly runtime: Runtime; readonly childSessionId: string }) =>
       Effect.sync(() => {
         const bridge = bridges.get(input.runtime);
