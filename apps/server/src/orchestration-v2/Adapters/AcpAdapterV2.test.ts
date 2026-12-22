@@ -1900,7 +1900,12 @@ describe("AcpAdapterV2", () => {
           header: "Safety-hook false positive",
           question: "Approve this exact code-only commit?",
           options: [
-            { label: "Approve", value: "Approve", description: "Commit the verified fix." },
+            {
+              label: "Approve",
+              value: "Approve",
+              description: "Commit the verified fix.",
+              recommended: true,
+            },
             { label: "Hold", value: "Hold", description: "Hold" },
           ],
           required: false,
