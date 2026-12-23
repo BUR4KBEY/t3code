@@ -11,7 +11,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
-export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
+function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
   const query = providerSkillSearchText(rawQuery);
   const normalizedName = providerSkillSearchText(skill.name);
   const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));

@@ -10,8 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
-  dedupeSlashMenuItems,
-  getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
   isProviderWorkspaceSnapshotScanning,
@@ -62,26 +60,6 @@ describe("providerSkillInstructions", () => {
   });
 });
 
-describe("getProviderSkillsForSlashMenu", () => {
-  it("keeps an enabled skill when a disabled duplicate appears first", () => {
-    const enabledSkill = {
-      name: "babysit-pr",
-      path: "/Users/matt/.agents/skills/babysit-pr/SKILL.md",
-      enabled: true,
-    };
-    const skills = [
-      {
-        name: "babysit-pr",
-        path: "/Users/matt/.codex/skills/babysit-pr/SKILL.md",
-        enabled: false,
-      },
-      enabledSkill,
-    ];
-
-    expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
-  });
-});
-
 describe("getProviderSlashCommandsForSlashMenu", () => {
   // Claude Code reports each user-invocable skill both as a skill and as a native command.
   const skills = [
@@ -89,29 +67,10 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
   ];
   const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
 
-  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
-    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
-    expect(
-      getProviderSlashCommandsForSlashMenu(
-        slashCommands,
-        skills,
-        ProviderDriverKind.make("claudeAgent"),
-        false,
-      ),
-    ).toEqual([{ name: "compact" }]);
-  });
-
-  it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
-    const driver = ProviderDriverKind.make("antigravity");
-    const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
-    const command = { name: "Review" };
-    const skillItem = { type: "skill", skill };
-    const commandItem = { type: "provider-slash-command", command };
-
-    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
-    expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
-    expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
-    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
+  it("hides a skill's same-named command", () => {
+    expect(getProviderSlashCommandsForSlashMenu(slashCommands, skills)).toEqual([
+      { name: "compact" },
+    ]);
   });
 });
 

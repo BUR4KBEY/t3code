@@ -13,7 +13,6 @@ import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
@@ -68,47 +67,13 @@ export function isProviderSkillUserInvocable(
   return skill.enabled && skill.userInvocable !== false;
 }
 
-export function getProviderSkillsForSlashMenu(
-  skills: ReadonlyArray<ServerProviderSkill>,
-  showSkillsInSlashMenu: boolean,
-): ServerProviderSkill[] {
-  return showSkillsInSlashMenu
-    ? dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable))
-    : [];
-}
-
-/**
- * Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are.
- * Providers whose same-named commands run natively keep them, and `dedupeSlashMenuItems` drops the skill instead.
- */
+/** Skills live in the `$` menu, so the native commands Claude Code and Antigravity list for them stay hidden. */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
   skills: ReadonlyArray<ServerProviderSkill>,
-  driver: ServerProvider["driver"],
-  showSkillsInSlashMenu = true,
 ): ReadonlyArray<ServerProviderSlashCommand> {
-  if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
-    return slashCommands;
-  }
-
   const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
-}
-
-export function dedupeSlashMenuItems<
-  T extends {
-    readonly type: string;
-    readonly command?: string | ServerProviderSlashCommand;
-    readonly skill?: ServerProviderSkill;
-  },
->(items: T[]): T[] {
-  const commands = new Set<string>();
-  for (const item of items) {
-    if (item.type === "provider-slash-command" && typeof item.command === "object") {
-      commands.add(skillNameKey(item.command));
-    }
-  }
-  return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
 }
 
 export function resolveProviderSkillSourceKind(
