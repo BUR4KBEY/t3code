@@ -63,8 +63,6 @@ import {
   providerSkillHasFile,
   providerSkillInstructions,
   dedupeProviderSkillsByName,
-  dedupeSlashMenuItems,
-  getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
@@ -93,7 +91,6 @@ import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
-import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -480,8 +477,7 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "slash-command") {
       const q = trigger.query.toLowerCase();
-      const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-      const commandItems = buildComposerSlashCommandItems(
+      return buildComposerSlashCommandItems(
         {
           query: q,
           atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
@@ -497,30 +493,13 @@ export function useComposerCommandMenu({
                 ...selectedProviderStatus,
                 slashCommands: getProviderSlashCommandsForSlashMenu(
                   resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
-                  visibleSkills,
-                  selectedProviderStatus.driver,
+                  skills,
                 ),
               }
             : null,
         },
         messages,
       );
-
-      const skillItems = visibleSkills
-        .flatMap((skill) => {
-          const score = scoreSlashSkillQuery(skill, q);
-          return score === null ? [] : [{ skill, score }];
-        })
-        .sort((left, right) => left.score - right.score)
-        .map(({ skill }) => ({
-          id: `skill:${skill.name}`,
-          type: "skill" as const,
-          skill,
-          label: `skill:${skill.name}`,
-          description: skill.shortDescription ?? skill.description ?? "",
-        }));
-
-      return dedupeSlashMenuItems([...commandItems, ...skillItems]);
     }
 
     if (trigger.kind === "skill") {

@@ -15,8 +15,6 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
-  dedupeSlashMenuItems,
-  getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
   providerSkillHasFile,
@@ -58,7 +56,6 @@ import {
   serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   formatSavedSecretMention,
@@ -217,57 +214,6 @@ const NO_PEER_LINK_NAMES = Atom.make(
   }>(),
 );
 
-/** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
-function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
-  if (!skill.enabled) return null;
-  const normalizedQuery = providerSkillSearchText(query);
-  const skillQuery =
-    normalizedQuery === "skill"
-      ? ""
-      : normalizedQuery.startsWith("skill:")
-        ? normalizedQuery.slice("skill:".length)
-        : normalizedQuery;
-  if (!skillQuery) return 0;
-  const scores = [
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.name),
-      query: skillQuery,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"],
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.displayName),
-      query: skillQuery,
-      exactBase: 1,
-      prefixBase: 3,
-      boundaryBase: 5,
-      includesBase: 7,
-      fuzzyBase: 110,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.shortDescription),
-      query: skillQuery,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.description),
-      query: skillQuery,
-      exactBase: 30,
-      prefixBase: 32,
-      boundaryBase: 34,
-      includesBase: 36,
-    }),
-  ].filter((score): score is number => score !== null);
-  return scores.length > 0 ? Math.min(...scores) : null;
-}
-
 function skillItem(skill: ServerProviderSkill, label: string): CommandItem {
   return {
     id: `skill:${skill.name}`,
@@ -286,7 +232,7 @@ const PULL_REQUEST_STATE_LABELS = {
   merged: msg({ context: "pull request state" })`merged`,
 } as const;
 
-/** `/`: apps/mobile's T3 and provider commands, then skills. */
+/** `/`: apps/mobile's T3 and provider commands. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
   readonly atPromptStart: boolean;
@@ -310,8 +256,6 @@ function slashItems(input: {
         },
       ]
     : [];
-  const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
-  const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
     command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
     description: string,
@@ -342,8 +286,7 @@ function slashItems(input: {
   if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
-      visibleSkills,
-      input.provider.driver,
+      resolveProviderSkillsForCwd(input.provider, input.cwd),
     );
     for (const command of commands) {
       const name = command.name.toLowerCase();
@@ -368,14 +311,7 @@ function slashItems(input: {
       });
     }
   }
-  const ranked = visibleSkills
-    .flatMap((skill) => {
-      const score = scoreSlashSkillQuery(skill, query);
-      return score === null ? [] : [{ skill, score }];
-    })
-    .sort((left, right) => left.score - right.score)
-    .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return dedupeSlashMenuItems([...items, ...ranked]);
+  return items;
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
@@ -678,11 +614,7 @@ function groupLabel(
   }
 }
 
-function Row(props: {
-  readonly item: CommandItem;
-  readonly slashSkill: boolean;
-  readonly onPress: () => void;
-}) {
+function Row(props: { readonly item: CommandItem; readonly onPress: () => void }) {
   const theme = useTheme();
   const { item } = props;
   return (
@@ -699,39 +631,16 @@ function Row(props: {
       }}
     >
       <ItemIcon item={item} theme={theme} />
-      {props.slashSkill && item.type === "skill" ? (
-        <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text
-            fontSize={16}
-            fontWeight="medium"
-            color={theme.muted}
-            numberOfLines={1}
-            iosRenderer="label"
-          >
-            skill:
-          </Text>
-          <Text
-            fontSize={16}
-            fontWeight="medium"
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-          >
-            {formatProviderSkillDisplayName(item.skill)}
-          </Text>
-        </View>
-      ) : (
-        <Text
-          fontSize={16}
-          fontWeight="medium"
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
-        >
-          {item.label}
-        </Text>
-      )}
+      <Text
+        fontSize={16}
+        fontWeight="medium"
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
+      >
+        {item.label}
+      </Text>
       {item.description === "" ? null : (
         <Text
           fontSize={13}
@@ -1034,11 +943,7 @@ function MenuPopover(props: {
                 {index === 0 ? null : (
                   <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
                 )}
-                <Row
-                  item={item}
-                  slashSkill={trigger.kind === "slash-command" && item.type === "skill"}
-                  onPress={() => select(item)}
-                />
+                <Row item={item} onPress={() => select(item)} />
               </View>
             ))}
           </ScrollViewContent>
@@ -1079,7 +984,7 @@ export function useComposerWorkspace(
 }
 
 /**
- * apps/mobile's composer command menu: `/` commands and skills, `$` skills, `@` threads, machines,
+ * apps/mobile's composer command menu: `/` commands, `$` skills, `@` threads, machines,
  * models and files, `#` pull requests, in a glass popover above the composer. Mounted with the
  * composer so the provider's skills for this checkout are scanned before the first `/`; it
  * re-renders only when the trigger changes.

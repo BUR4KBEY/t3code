@@ -1632,7 +1632,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? selectedProviderSkills.filter(providerSkillHasFile)
         : selectedProviderSkills,
     selectedProviderSlashCommands,
-    showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
     savedSecretsInstanceId,
