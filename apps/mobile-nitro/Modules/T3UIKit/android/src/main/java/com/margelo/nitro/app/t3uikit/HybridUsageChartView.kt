@@ -110,8 +110,9 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
     if (count == 0 || width <= 0 || height <= 0 || maxTotal <= 0.0) return
 
     val density = resources.displayMetrics.density
-    val gap = max(1f, density)
     val slotWidth = width.toFloat() / count.toFloat()
+    // A year of daily slots is about as narrow as the gap itself; leave most of each to the bar.
+    val gap = min(max(1f, density), slotWidth / 3f)
     val barWidth = max(1f, slotWidth - gap)
     val radius = 2f * density
 
