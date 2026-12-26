@@ -34,8 +34,9 @@ On web and desktop, turn on **Session** in **Settings → Appearance → Thread 
 - **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older T3 Code is read from its threads, so some numbers are missing.
 - **omp**: Wrapped credits prompts to omp when the configured command identifies it. Models still appear under their own names. Removing or repurposing the provider can change how older prompts are counted.
 - **Other tools**: Wrapped can compare T3 Code with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
-- **Prices** are API-equivalent estimates, not what you paid, and start when T3 Code began storing token counts.
-- **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. The card has no project names, computer names, or prices.
+- **Prices** are API-equivalent estimates, not what you paid. The T3 Code total starts when T3 Code began storing token counts. The separate estimate across tools covers the last 365 days including today, like **Usage → 1 year**. The two totals overlap, so don't add them.
+- **Share your year**: The final card shows that estimate and up to three public models ranked by cost. Turn off **Show costs** to leave prices out. Select **Portrait** for a 1080 × 1920 Instagram Story, then save or share the picture.
+- **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. The card has no project or computer names.
 
 ## Read usage from the CLI
 
