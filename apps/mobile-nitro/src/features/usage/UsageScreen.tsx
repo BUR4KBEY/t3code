@@ -77,6 +77,7 @@ const WINDOW_OPTIONS = [
   { value: 7, label: msg({ context: "short label for the past 7 days" })`7d` },
   { value: 30, label: msg({ context: "short label for the past 30 days" })`30d` },
   { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
+  { value: 365, label: msg({ context: "short label for the past year" })`1y` },
 ] as const;
 
 const CHART_HEIGHT = 156;
