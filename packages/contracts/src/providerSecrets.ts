@@ -30,15 +30,17 @@ export const ProviderSecretSaveInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   name: ProviderSecretName,
   temporary: Schema.optionalKey(
-    Schema.Union([
-      Schema.Struct({ threadId: ThreadId }),
-      Schema.Struct({ ttlHours: Schema.Literals([1, 24]) }),
-    ]),
+    Schema.Struct({
+      threadId: Schema.optionalKey(ThreadId),
+      ttlHours: Schema.optionalKey(Schema.Literals([1, 24])),
+    }).check(Schema.isMinProperties(1)),
   ),
   value: Schema.RedactedFromValue(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(65_536)),
   ),
 });
+
+export type ProviderSecretLimits = (typeof ProviderSecretSaveInput.Type)["temporary"];
 
 export const ProviderSecretRemoveInput = Schema.Struct({
   instanceId: ProviderInstanceId,

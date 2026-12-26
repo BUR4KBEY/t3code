@@ -1,9 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSecretsError, ThreadId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  ProviderSecretSaveInput,
+  ProviderSecretsError,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -15,6 +21,7 @@ const instanceId = ProviderInstanceId.make("omp");
 const threadId = ThreadId.make("owner");
 const other = ThreadId.make("other");
 const value = Redacted.make("test-credential");
+const decodeSave = Schema.decodeEffect(ProviderSecretSaveInput);
 
 function harness() {
   const vault = new Set(["permanent"]);
@@ -68,18 +75,42 @@ it.effect(
       yield* api.save({ ...input, name: "permanent" }).pipe(Effect.flip);
       yield* api.save({ instanceId, name: "deploy", value }).pipe(Effect.flip);
       yield* api.save({ ...input, name: Redacted.value(value) }).pipe(Effect.flip);
+      yield* api.save({ ...input, name: "scoped", temporary: { threadId, ttlHours: 24 } });
       assert.isTrue(yield* api.hasThreadSecrets(threadId));
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO orchestration_events
       (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
       VALUES ('archive', 'thread', ${threadId}, 1, 'thread.archived', '2026-01-01T00:00:00Z', 'user', '{}', '{}', 2)`;
       yield* api.resolve(instanceId, threadId, "@s:deploy").pipe(Effect.flip);
+      yield* api.resolve(instanceId, threadId, "@s:scoped").pipe(Effect.flip);
       yield* TestClock.adjust("1 minute");
       assert.deepEqual([...vault], ["permanent"]);
       assert.isFalse(yield* api.hasThreadSecrets(threadId));
     }).pipe(Effect.provide(services));
   },
 );
+
+it.effect("a timed thread secret stays private and expires even while its thread is open", () => {
+  const { vault, services } = harness();
+  return Effect.gen(function* () {
+    const api = yield* ProviderSecrets;
+    const input = yield* decodeSave({
+      instanceId,
+      name: "scoped",
+      value: Redacted.value(value),
+      temporary: { threadId, ttlHours: 1 },
+    });
+    yield* TestClock.adjust("1 second");
+    yield* api.save(input);
+    const mention = yield* api.resolve(instanceId, threadId, "@s:scoped");
+    assert.isTrue(vault.has(mention.slice(3)));
+    yield* api.resolve(instanceId, other, "@s:scoped").pipe(Effect.flip);
+    yield* TestClock.adjust("1 hour");
+    yield* api.resolve(instanceId, threadId, "@s:scoped").pipe(Effect.flip);
+    yield* TestClock.adjust("1 minute");
+    assert.deepEqual([...vault], ["permanent"]);
+  }).pipe(Effect.provide(services));
+});
 
 it.effect(
   "timed secrets cross threads, expire on the server clock and can be revoked early",
