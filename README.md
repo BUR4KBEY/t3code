@@ -42,6 +42,10 @@ Usage distinguishes omp from other ACP Registry agents by the configured command
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
 
+### Wrapped costs and Instagram Stories
+
+[Wrapped](./docs/user/usage.md#see-your-year-in-wrapped) shows the last 365 days of estimated API costs from Usage, including the three most expensive public models. The final card includes the same breakdown. Turn off **Show costs** for a price-free card, or choose **Portrait** for a 1080 × 1920 Instagram Story.
+
 ### Usage limits for agents
 
 Upstream shows subscription limits only to clients (Usage → Limits, `/usage-limits`, the thread details card). The fork adds a read-only MCP tool, `t3_usage_limits`, so agents running in T3 can check them too, for example before starting a long job or picking where to delegate.
