@@ -9,7 +9,7 @@
 # sync-upstream.sh keeps the two in step.
 
 pkgname=t3code-nightly-patched
-pkgver=0.1.18_nightly.20261222.6627
+pkgver=0.1.19_nightly.20261226.6820
 pkgrel=1
 pkgdesc='T3 Code nightly with the BUR4KBEY fork changes'
 arch=('x86_64')
@@ -56,7 +56,7 @@ _appimage="T3-Code-${_upstream_version}-x86_64.AppImage"
 _repo_root="${startdir%/packaging/fork}"
 # Nightlies from 20261114 on publish the AppImage under one unversioned name.
 source=("$_appimage::https://github.com/pingdotgg/t3code/releases/download/v${_upstream_version}/T3-Code-Nightly-x86_64.AppImage")
-sha256sums=('f38a357a697bcb9c2cfb8b954c06b206d7baebdbe34eb8e700595e4a004e50bd')
+sha256sums=('57a2f4210a2f95d8c14223a5f842797f8b5b503341f95652789e7e7bc1143097')
 
 # Runs a command in the checkout's devenv shell (pinned Node and pnpm, pnpm
 # store under the checkout's .devenv/state) without leaving the current dir.
