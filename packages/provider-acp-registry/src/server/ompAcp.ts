@@ -1,11 +1,11 @@
 import * as NodeNet from "node:net";
 
-import {
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2UserInputQuestion,
-  ThreadTokenUsageSnapshot,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type {
   AcpAdapterExtensionContext,
   AcpAdapterFlavor,
@@ -43,11 +43,6 @@ import {
 
 type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
 
-/** omp is not in the ACP registry; local installs run `omp` or a wrapper named `omp-*`. */
-export function isOmpCommand(commandPath: string): boolean {
-  return /^omp(?:-[\w.-]+)?(?:\.exe|\.cmd)?$/i.test(commandPath.split(/[\\/]/).pop() ?? "");
-}
-
 /** omp lists each skill as a `skill:<name>` command and expands `/skill:<name>` anywhere in a prompt. */
 export const OMP_SKILL_COMMAND_PREFIX = "skill:";
 
@@ -74,14 +69,6 @@ export function ompOutageRetryAt(message: string, nowMs: number): string | null 
     ? null
     : DateTime.formatIso(DateTime.makeUnsafe(nowMs + Number(retryMs)));
 }
-
-const isLocalCommand = Schema.is(
-  Schema.Struct({ source: Schema.Literal("local"), commandPath: Schema.String }),
-);
-
-/** Whether an ACP registry instance's settings launch omp. */
-export const runsOmp = (config: unknown): boolean =>
-  isLocalCommand(config) && isOmpCommand(config.commandPath);
 
 const isForm = Schema.is(
   Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),

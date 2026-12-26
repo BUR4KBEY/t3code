@@ -39,6 +39,7 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
@@ -71,7 +72,6 @@
         "src/**/*.raw.{js,mjs,cjs}!",
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
-        "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
@@ -123,6 +123,8 @@
       // fixtures run under node.
       "entry": [
         "src/epubPreviewMain.tsx!",
+        "src/components/wrapped/mobileWrappedEntry.tsx!",
+        "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         // Fork: run only by upstream workflows, which the fork removed.
@@ -144,10 +146,8 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
       // Nitro UI loads the bundler plugin by its path in app.json.
       "ignore": [
-        "src/ui/EnvironmentConnectionNotice.tsx",
         "bundler/stripImportMetaEnv.ts",
         // Fork: run only by an upstream workflow, which the fork removed.
         "scripts/ios-release-identity.ts",
@@ -206,7 +206,9 @@
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
+      ],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

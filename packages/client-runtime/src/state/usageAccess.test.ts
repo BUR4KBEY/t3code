@@ -1,12 +1,20 @@
-import {
-  AuthOrchestrationReadScope,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+  usageAccessReadsSentence,
+} from "./usageAccess.ts";
+
+it("offers ACP session history only for local omp instances", () => {
+  const local = { source: "local", commandPath: "/bin/omp" };
+  expect(usageAccessReadsSentence("acpRegistry", local)).toBe(usageAccessReadsSentence("pi", {}));
+  expect(usageAccessReadsSentence("acpRegistry", { ...local, source: "registry" })).toBeNull();
+  expect(usageAccessReadsSentence("acpRegistry", { ...local, commandPath: "other" })).toBeNull();
+});
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(

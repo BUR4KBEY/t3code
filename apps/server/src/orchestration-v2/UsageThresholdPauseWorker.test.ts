@@ -1,16 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ServerCommand,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  UsageLimitSourceId,
-  type UsageLimitsReport,
-  type UsageLimitSourceSnapshot,
-  type UsageThresholdPauseSettings,
-} from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  UsageLimitsReport,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { UsageThresholdPauseSettings } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";

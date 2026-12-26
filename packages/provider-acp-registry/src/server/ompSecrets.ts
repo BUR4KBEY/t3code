@@ -1,4 +1,7 @@
-import { ProviderSecretsError, type ProviderSecretsResult } from "@t3tools/contracts";
+import {
+  ProviderSecretsError,
+  type ProviderSecretsResult,
+} from "@t3tools/contracts/providerSecrets";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import type { OrchestrationV2AgentDevenv } from "@t3tools/contracts";
+import type { OrchestrationV2AgentDevenv } from "@t3tools/contracts/orchestrationV2";
 
 import { DevenvIcon } from "../Icons";
 import { Badge } from "../ui/badge";

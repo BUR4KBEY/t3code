@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { resolveAssistantCitationCommentDismissal } from "../chat/assistantCitat
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup } from "../ui/popover";
 import { usePortalContainer } from "../ui/portal-container";
+import type { MarkdownPiece } from "./markdownPieces";
 import { markdownSelectionLines } from "./markdownSelectionLines";
 
 type Lines = { startLine: number; endLine: number };
@@ -48,11 +49,12 @@ function selectionRects(range: Range, container: HTMLElement) {
 export function MarkdownSelectionCite(props: {
   readonly container: HTMLElement | null;
   readonly text: string;
+  readonly pieces: readonly MarkdownPiece[];
   readonly environmentId: EnvironmentId;
   readonly ownerKey: string;
   readonly onCite: (lines: Lines) => MarkdownCitation;
 }) {
-  const { container, text } = props;
+  const { container, text, pieces } = props;
   const [selection, setSelection] = useState<{
     lines: Lines;
     range: Range;
@@ -106,7 +108,7 @@ export function MarkdownSelectionCite(props: {
           range &&
           !range.collapsed &&
           (container.contains(range.startContainer) || container.contains(range.endContainer))
-            ? markdownSelectionLines(range, text)
+            ? markdownSelectionLines(range, text, pieces)
             : null;
         if (!range || !lines) {
           clear();
@@ -133,7 +135,7 @@ export function MarkdownSelectionCite(props: {
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [container, text, view]);
+  }, [container, text, pieces, view]);
 
   const closeComment = () => {
     draftRef.current = null;

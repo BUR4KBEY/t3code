@@ -2,14 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type AuthClientSession,
-  AuthSessionId,
-  EnvironmentId,
-  ThreadId,
-  type UnifiedPushRegisterInput,
-} from "@t3tools/contracts";
+import type { AuthClientSession } from "@t3tools/contracts/auth";
+import { AuthSessionId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import type { UnifiedPushRegisterInput } from "@t3tools/contracts/unifiedPush";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

@@ -3,12 +3,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ProviderSecretsResult,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderSecretsResult } from "@t3tools/contracts/providerSecrets";
 import { formatSavedSecretMention } from "@t3tools/shared/savedSecrets";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";

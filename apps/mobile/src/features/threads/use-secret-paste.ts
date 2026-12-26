@@ -7,13 +7,10 @@ import {
   secretThreadOnly,
 } from "@t3tools/client-runtime/secret-request";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSecretLimits,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderSecretLimits } from "@t3tools/contracts/providerSecrets";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   formatSavedSecretMention,
   type HeldSecretsEdit,

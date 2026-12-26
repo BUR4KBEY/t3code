@@ -1,5 +1,8 @@
-import type { UsageLimitSourceSnapshot, UsageLimitsReport } from "@t3tools/contracts";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import type {
+  UsageLimitSourceSnapshot,
+  UsageLimitsReport,
+} from "@t3tools/contracts/providerUsageLimits";
+import { limitsNotice } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as NodeVM from "node:vm";
