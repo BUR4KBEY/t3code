@@ -21,11 +21,12 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 
 ## Temporary omp secrets
 
-In an omp chat, type `@s:` and choose **Add a secret**, or paste a recognized credential. Pick a lifetime when saving. Use the same `@s:name` syntax each time.
+In an omp chat, type `@s:` and choose **Add a secret**, or paste a recognized credential. Choose how long the secret lasts and where you can use it. The mention stays `@s:name`.
 
-- **Until I remove it** is the default. Existing secrets stay this way.
-- **1 hour** and **24 hours** work across threads on that provider. The clock starts when you save.
-- **This thread only** stops working when you archive or delete the thread. Reopening it doesn't restore access. If you never send the draft, the secret expires after 24 hours.
+- **Lifetime**: choose **No time limit** (the default), **1 hour**, or **24 hours**. The clock starts when you save.
+- **This thread only**: turn this on to restrict the secret to this chat. Otherwise, all threads on that provider can use it.
+
+Both limits apply. For example, a one-hour secret restricted to this thread stops working after an hour or when you archive or delete the thread, whichever comes first. Reopening the thread doesn't restore access. A thread-only secret in an unsent draft lasts at most 24 hours.
 
 Use a different name from any existing secret. To remove one early, open **Settings → Providers → OMP → Secrets** on web or desktop.
 
