@@ -134,7 +134,7 @@ omp keeps named secrets (`omp secrets`), and `@s:name` in a prompt lets it use o
 - **Pick**: `@s:` in the composer lists saved names on web, desktop and Android.
 - **Paste protection**: pasting a known kind of credential (GitHub, OpenAI, Anthropic, AWS, Slack, npm, Stripe and similar keys, JWTs, private keys, connection URLs with a password) asks whether to save it before the draft stores it. Save, keep it as text, or cancel. omp's terminal also catches random-looking strings; T3 does not, to avoid stopping commit ids.
 - **Manage**: add, list and remove in Settings -> Providers -> OMP -> Secrets.
-- **Lifetime**: keep a secret until you remove it, for an hour, for 24 hours, or just in the current thread until you archive or delete it. See [temporary secrets](./docs/user/secrets.md#temporary-omp-secrets) for what expires.
+- **Lifetime and scope**: choose no time limit, 1 hour, or 24 hours. In chat, you can also restrict any of these to the current thread. See [temporary secrets](./docs/user/secrets.md#temporary-omp-secrets) for when access ends.
 
 Upstream has its own key handling (`/secret`, and pasted keys that become chips you secure before sending). It stores keys in private files on the server, not in omp. In an omp thread the fork's dialog comes first; upstream's chips cover other providers and the key types only upstream knows. A key pasted on its own while an agent's secret request is open answers that request.
 
