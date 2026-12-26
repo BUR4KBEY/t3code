@@ -54,6 +54,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import { ProviderSecrets } from "../secrets/ProviderSecrets.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -528,6 +529,7 @@ export const layerWithOptions = (
     ProviderSessionManagerV2,
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+      const providerSecrets = yield* Effect.serviceOption(ProviderSecrets);
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -2951,6 +2953,31 @@ export const layerWithOptions = (
         readyCompactions: LiveSessionEntry["readyCompactions"],
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
+        const resolveSecrets = <
+          T extends
+            | ProviderAdapter.ProviderAdapterTurnInput
+            | ProviderAdapter.ProviderAdapterSteerInput,
+        >(
+          input: T,
+        ) =>
+          Option.isNone(providerSecrets) || !input.message.text.includes("@s:")
+            ? Effect.succeed(input)
+            : providerSecrets.value
+                .resolve(runtime.instanceId, input.threadId, input.message.text)
+                .pipe(
+                  Effect.map((text) =>
+                    text === input.message.text
+                      ? input
+                      : { ...input, message: { ...input.message, text } },
+                  ),
+                  Effect.mapError(
+                    (error) =>
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: runtime.driver,
+                        detail: error.message,
+                      }),
+                  ),
+                );
         const prepareCompaction = runtime.prepareCompaction;
         const applyPreparedCompaction = runtime.applyPreparedCompaction;
         const discardPreparedCompaction = runtime.discardPreparedCompaction;
@@ -3169,7 +3196,11 @@ export const layerWithOptions = (
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  resolveSecrets(input).pipe(
+                    Effect.flatMap((turn) => runtime.startTurn({ ...turn, agentFeedback })),
+                  ),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3232,7 +3263,8 @@ export const layerWithOptions = (
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(prepareTextCache(input.message.attachments)),
-              Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
+              Effect.andThen(resolveSecrets(input)),
+              Effect.flatMap((steer) => runtime.steerTurn(steer).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>

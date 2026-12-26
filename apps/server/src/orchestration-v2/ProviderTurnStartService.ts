@@ -103,6 +103,7 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { ProviderSecrets } from "../secrets/ProviderSecrets.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -497,6 +498,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const providerSecrets = yield* Effect.serviceOption(ProviderSecrets);
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const worktreeRestore = yield* ThreadWorktreeRestore;
@@ -2476,6 +2478,11 @@ export const layer: Layer.Layer<
           let nativeForkFailure: string | undefined;
           if (
             (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+            // Native session copies can reactivate the source's secret grants.
+            (Option.isNone(providerSecrets) ||
+              !(yield* providerSecrets.value.hasThreadSecrets(
+                nativeForkTransfer.sourceThreadId,
+              ))) &&
             (!sourceBusy ||
               canForkBusySourceNatively(
                 session.providerSession.capabilities,

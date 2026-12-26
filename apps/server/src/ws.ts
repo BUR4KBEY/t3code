@@ -44,8 +44,6 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
-  ProviderSecretsError,
-  type ProviderInstanceId,
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
@@ -178,6 +176,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import { ProviderSecrets } from "./secrets/ProviderSecrets.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -3502,13 +3501,7 @@ const layerWsRpc = (
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-        const providerSecrets = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
-          const secrets = (yield* providerInstances.getInstance(instanceId))?.secrets;
-          return (
-            secrets ??
-            (yield* new ProviderSecretsError({ message: "This provider does not save secrets." }))
-          );
-        });
+        const providerSecrets = yield* ProviderSecrets;
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -4343,14 +4336,9 @@ const layerWsRpc = (
           [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
           [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
           [WS_METHODS.providerInstallRemove]: (input) => providerInstallation.remove(input),
-          [WS_METHODS.providerSecretsList]: (input) =>
-            providerSecrets(input.instanceId).pipe(Effect.flatMap((secrets) => secrets.list)),
-          [WS_METHODS.providerSecretsSave]: ({ instanceId, name, value }) =>
-            providerSecrets(instanceId).pipe(
-              Effect.flatMap((secrets) => secrets.save({ name, value })),
-            ),
-          [WS_METHODS.providerSecretsRemove]: ({ instanceId, name }) =>
-            providerSecrets(instanceId).pipe(Effect.flatMap((secrets) => secrets.remove(name))),
+          [WS_METHODS.providerSecretsList]: (input) => providerSecrets.list(input.instanceId),
+          [WS_METHODS.providerSecretsSave]: providerSecrets.save,
+          [WS_METHODS.providerSecretsRemove]: providerSecrets.remove,
           [WS_METHODS.serverUpdateServer]: (input) => serverSelfUpdate.update(input),
           [WS_METHODS.serverGetNpmRelease]: (input) => npmRelease.get(input),
           [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
