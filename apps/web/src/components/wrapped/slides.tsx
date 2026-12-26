@@ -2,7 +2,12 @@
 
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
-import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
+import {
+  startedCurve,
+  type WrappedAgent,
+  type WrappedReport,
+  type WrappedTrend,
+} from "@t3tools/shared/wrappedReport";
 import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
 import {
   type CSSProperties,
@@ -545,7 +550,7 @@ function Named({
   long = false,
   children,
 }: {
-  readonly family: WrappedFamily;
+  readonly family: WrappedAgent;
   readonly dark?: boolean;
   readonly color?: string;
   /** A name that can be wider than a phone. It breaks only when it has no line it fits on. */
@@ -918,7 +923,7 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const families = report.families!;
   const { first, switches, leaders } = familyStory(families)!;
-  const name = (family: WrappedFamily) => (
+  const name = (family: WrappedAgent) => (
     <Named family={family} dark>
       {familyName(family)}
     </Named>

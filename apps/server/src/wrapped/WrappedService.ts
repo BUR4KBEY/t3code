@@ -3,6 +3,7 @@ import {
   type WrappedModel,
   WrappedReadError,
 } from "@t3tools/contracts/wrapped";
+import { runsOmp } from "@t3tools/provider-acp-registry/settings";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
@@ -60,9 +61,9 @@ interface TurnAndSpendRow {
   readonly endedAt: string;
   readonly usageStatus: string | null;
   readonly model: string | null;
-  readonly driver: string | null;
   /** The provider of this turn. A thread can switch, and keeps only its first as the default. */
   readonly ranBy: string | null;
+  readonly instanceId: string | null;
   readonly localCommand: number | null;
   readonly inputTokens: number | null;
   readonly cachedInputTokens: number | null;
@@ -86,7 +87,7 @@ const make = Effect.gen(function* () {
       json_extract(message.payload_json, '$.creationSource') AS "source",
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 1) AS "firstCharacter",
       run.run_id AS "runId",
-      COALESCE(run.provider, thread.default_provider) AS "driver",
+      COALESCE(run.provider_instance_id, run.provider, thread.provider_instance_id, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
@@ -125,8 +126,8 @@ const make = Effect.gen(function* () {
         json_extract(turn.payload_json, '$.model'),
         json_extract(thread.payload_json, '$.modelSelection.model')
       ) AS "model",
-      thread.default_provider AS "driver",
       COALESCE(ran.driver, ran.provider, thread.default_provider) AS "ranBy",
+      COALESCE(ran.provider_instance_id, ran.provider, thread.provider_instance_id, thread.default_provider) AS "instanceId",
       json_extract(turn.payload_json, '$.turnTokenUsage.localCommand') AS "localCommand",
       json_extract(turn.payload_json, '$.turnTokenUsage.inputTokens') AS "inputTokens",
       json_extract(turn.payload_json, '$.turnTokenUsage.cachedInputTokens') AS "cachedInputTokens",
@@ -168,6 +169,7 @@ const make = Effect.gen(function* () {
 
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
+    ompInstances: ReadonlySet<string>,
   ) {
     const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
@@ -252,10 +254,12 @@ const make = Effect.gen(function* () {
       if (Number.isFinite(endedAt) && endedAt < earliestAt) earliestAt = endedAt;
       const t = thread(row.threadId);
       const m = model(row.ranBy, row.model);
-      const key = `${t}:${m ?? ""}:${row.ranBy ?? ""}`;
+      // The name omp's own history goes by in Usage, so the two are compared and not added up.
+      const d = ompInstances.has(row.instanceId ?? "") ? "omp" : (row.ranBy ?? "");
+      const key = `${t}:${m ?? ""}:${d}`;
       const existing = spendTotals.get(key);
       if (existing) existing.usd += usd;
-      else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });
+      else spendTotals.set(key, { t, m, d, usd });
       if (Number.isFinite(endedAt)) {
         const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
         const dayKey = `${t}:${dayMs}`;
@@ -283,6 +287,7 @@ const make = Effect.gen(function* () {
               .filter(([, , usd]) => usd > 0),
           };
 
+    const ompPrompts = new Set<WrappedHistory["prompts"][number]>();
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
@@ -290,7 +295,7 @@ const make = Effect.gen(function* () {
           row.firstCharacter !== "/" &&
           !row.messageId.startsWith("async-answer:") &&
           (row.source !== "server" || row.runId === null);
-        return {
+        const prompt: WrappedHistory["prompts"][number] = {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
           f:
@@ -302,11 +307,15 @@ const make = Effect.gen(function* () {
           ...(row.source === "mobile" ? { phone: 1 } : {}),
           ...(typed ? {} : { untyped: 1 }),
         };
+        // Projections store the instance id in their provider columns.
+        if (ompInstances.has(row.driver ?? "")) ompPrompts.add(prompt);
+        return prompt;
       })
       .sort((a, b) => a.at - b.at);
 
     return {
       prompts,
+      omp: prompts.flatMap((prompt, index) => (ompPrompts.has(prompt) ? [index] : [])),
       settled: settledRows.map((row) => [thread(row.threadId), Date.parse(row.settledAt)] as const),
       turns,
       tasks: taskRows.map((row) => {
@@ -326,9 +335,16 @@ const make = Effect.gen(function* () {
   });
 
   const read = Effect.fn("WrappedService.read")(function* () {
-    const { usageModelAliases } = yield* settings.getSettings.pipe(Effect.mapError(readFailed));
+    const { providerInstances, usageModelAliases } = yield* settings.getSettings.pipe(
+      Effect.mapError(readFailed),
+    );
     const aliases = resolveModelAliases(usageModelAliases);
-    const key = Array.from(aliases, ([from, to]) => `${from}\0${to}`)
+    const ompInstances = new Set(
+      Object.entries(providerInstances).flatMap(([id, { driver, config }]) =>
+        driver === "acpRegistry" && runsOmp(config) ? [id] : [],
+      ),
+    );
+    const key = [...Array.from(aliases, ([from, to]) => `${from}\0${to}`), ...ompInstances]
       .sort()
       .join("\n");
     const now = yield* Clock.currentTimeMillis;
@@ -348,7 +364,7 @@ const make = Effect.gen(function* () {
         const entry = { key, deferred: created };
         inflight = entry;
         // Detach so caller interruption cannot stall other concurrent waiters.
-        yield* compute(aliases).pipe(
+        yield* compute(aliases, ompInstances).pipe(
           Effect.tap((value) =>
             Effect.gen(function* () {
               if (value.spend === undefined) return;

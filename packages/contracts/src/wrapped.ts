@@ -44,6 +44,11 @@ export const WrappedHistory = Schema.Struct({
       untyped: Schema.optionalKey(Schema.Literal(1)),
     }),
   ),
+  /**
+   * Indexes of the `prompts` that omp ran. Not an `f` value, because older clients reject a history
+   * with a family they do not know. Absent from servers that cannot tell.
+   */
+  omp: Schema.optionalKey(Schema.Array(WrappedIndex)),
   /** Thread and settle time. */
   settled: Schema.Array(Schema.Tuple([WrappedIndex, WrappedMillis])),
   /** Thread, start and end of every provider turn that finished in the compared days. */
