@@ -400,6 +400,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           steering: ompSteering,
           extractSubagentUpdate: ompHost.extractSubagentUpdate,
           stopSubagent: ompHost.stopSubagent,
+          runningSubagentSessions: ompHost.runningSubagentSessions,
           rewindSession: ompHost.rewindSession,
           omitsToolRow: ompHost.omitsToolRow,
           reportsBackgroundTasks: true,

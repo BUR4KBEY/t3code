@@ -1,9 +1,11 @@
 import * as NodeNet from "node:net";
+import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -516,6 +518,71 @@ describe("omp rewind over the bridge", () => {
       assert.isTrue(yield* rewind("forked"));
       assert.equal(request?.before, "prompt-4");
       assert.isFalse(yield* rewind("unknown"));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("omp subagent Stop over the bridge", () => {
+  it.effect("cancels a queued child through the main agent's job and spares the other jobs", () =>
+    Effect.gen(function* () {
+      const connected = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const host = makeOmpBridgeHost({
+        onHandled: () => Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
+      });
+      const launch = yield* host.launch(
+        yield* FileSystem.FileSystem,
+        yield* Path.Path,
+      )({ command: "omp", args: ["acp"] });
+      const runtime = launch.attach({
+        getConfigOptions: Effect.succeed([]),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"]);
+      yield* host.registerExtensions({ runtime } as unknown as Parameters<
+        typeof host.registerExtensions
+      >[0]);
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.stubEnv("T3_OMP_BRIDGE_SOCKET", launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!),
+        ),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const extension = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(launch.spawn.args.at(-1)!).href),
+      );
+      const stopped: Array<string> = [];
+      const session = {
+        cancelAsyncJob: (id: string) => {
+          stopped.push(id);
+          Deferred.doneUnsafe(cancelled, Effect.void);
+        },
+      };
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+      extension.default({
+        pi: { AgentRegistry: { global: () => ({ get: () => ({ session }) }) } },
+        on: (name: string, handler: (event: unknown, ctx: unknown) => void) =>
+          handlers.set(name, handler),
+      });
+      handlers.get("session_start")!(
+        {},
+        {
+          agent: { id: "acp:main", parentId: null, kind: "main" },
+          sessionManager: { getBranch: () => [] },
+          setInterval: () => {},
+          getAsyncJobSnapshot: () => ({
+            running: [
+              { id: "bg_1", type: "bash", label: "Gamma" },
+              { id: "Gamma-2", type: "task", label: "Gamma" },
+              { id: "Delta", type: "task", label: "Delta" },
+            ],
+            recent: [],
+          }),
+        },
+      );
+      yield* Deferred.await(connected);
+      assert.isTrue(yield* host.stopSubagent({ runtime, childSessionId: "omp:Gamma" }));
+      yield* Deferred.await(cancelled);
+      assert.deepEqual(stopped, ["Gamma-2"]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
