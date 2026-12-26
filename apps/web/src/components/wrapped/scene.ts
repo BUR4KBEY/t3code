@@ -237,22 +237,24 @@ export function ensureWrappedFonts(): Promise<void> {
   return fontsPromise;
 }
 
-const EXPORT_SCALE = 2;
+/* Phones post portrait images at 1080x1920. */
+const PORTRAIT_PNG_WIDTH = 1080;
 
 export function exportFilename(year: number): string {
   return `t3-code-wrapped-${year}.png`;
 }
 
-/* Rasterises a scene at 2x. The scene is built after the fonts load, so its text fits match the screen. */
+/* Rasterises a landscape scene at 2x. The scene is built after the fonts load, so its text fits match the screen. */
 export async function exportScenePng(build: () => Scene): Promise<Blob> {
   await ensureWrappedFonts();
   const scene = build();
   const canvas = document.createElement("canvas");
-  canvas.width = scene.W * EXPORT_SCALE;
-  canvas.height = scene.H * EXPORT_SCALE;
+  const scale = scene.W < scene.H ? PORTRAIT_PNG_WIDTH / scene.W : 2;
+  canvas.width = Math.round(scene.W * scale);
+  canvas.height = Math.round(scene.H * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2D canvas is unavailable");
-  ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
+  ctx.scale(scale, scale);
   drawScene(ctx, scene);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -267,5 +269,5 @@ export type CardFrame = "dark" | "light";
 /* Design-space insets, so the on-screen frame radius can stay concentric with the tiles. */
 export const CARD_INSET = {
   land: { pad: 16, r: 20, width: 1600, height: 900 },
-  port: { pad: 18, r: 30, width: 900, height: 1548 },
+  port: { pad: 18, r: 30, width: 900, height: 1600 },
 } as const;
