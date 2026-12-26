@@ -1,8 +1,6 @@
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
   displayLimitWindows,
   type LimitAccount,
   type LimitPool,
@@ -16,6 +14,11 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  collectUsageLimitPools,
+  type UsageLimitPool,
+  type UsageLimitPresentations,
+} from "@t3tools/client-runtime/state/usage";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -45,6 +48,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -82,10 +86,8 @@ export function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
-type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
-
 /** The model picker's initials for the instance that names this account. */
-function pickerInitials(account: LimitAccount, presentations: LimitPresentations) {
+function pickerInitials(account: LimitAccount, presentations: UsageLimitPresentations) {
   if (!account.namedBy) return undefined;
   const { environmentId, instanceId } = account.namedBy;
   const entries = sortProviderInstanceEntries(
@@ -299,7 +301,7 @@ function ActiveSegmentPopover({
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
-  readonly presentations: LimitPresentations;
+  readonly presentations: UsageLimitPresentations;
   readonly now: number;
 }) {
   const available = pools.some((pool) =>
@@ -805,12 +807,15 @@ function PoolSection({
   now,
   links,
 }: {
-  readonly pool: LimitPool;
+  readonly pool: UsageLimitPool;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const color = barColor(pool.usageProvider);
+  const label =
+    pool.usageProvider === "omp"
+      ? PROVIDER_PRESENTATION.omp.label
+      : (providerClients.get(pool.driver)?.label ?? String(pool.driver));
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -852,7 +857,7 @@ export function UsageLimitsPooled({
   presentations,
   now,
 }: {
-  readonly presentations: LimitPresentations;
+  readonly presentations: UsageLimitPresentations;
   readonly now: number;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -860,12 +865,13 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools = collectUsageLimitPools(presentations, now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  // ACP links identify a driver, not which registry agent's card they belong to.
   const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
+    (link) => link.driver === "acpRegistry" || !pools.some((pool) => pool.driver === link.driver),
   );
   return (
     <div className="flex flex-col gap-8">
@@ -879,11 +885,15 @@ export function UsageLimitsPooled({
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+          <Fragment key={pool.usageProvider ?? pool.driver}>
             <PoolSection
               pool={pool}
               now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
+              links={
+                pool.driver === "acpRegistry"
+                  ? []
+                  : externalLinks.filter((link) => link.driver === pool.driver)
+              }
             />
           </Fragment>
         ))}

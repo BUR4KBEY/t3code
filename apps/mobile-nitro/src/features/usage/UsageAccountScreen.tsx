@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  collectUsageLimitPools,
+  resetCreditFailureText,
+} from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -10,8 +13,6 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
-  collectLimitAccounts,
-  collectLimitPools,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -182,11 +183,13 @@ export function UsageAccountScreen() {
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
-  const accounts = collectLimitAccounts(selected);
-  const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
-    .find((candidate) => candidate.driver === account?.driver)
-    ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+  const providerPool = collectUsageLimitPools(selected, now).find(({ accounts }) =>
+    accounts.some((candidate) => candidate.key === accountKey),
+  );
+  const account = providerPool?.accounts.find((candidate) => candidate.key === accountKey);
+  const pool = providerPool?.windows.find(
+    (candidate) => candidate.id === windowId && candidate.kind === windowKind,
+  );
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
