@@ -832,6 +832,15 @@ export interface AcpAdapterFlavor {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly childSessionId: string;
   }) => Effect.Effect<boolean>;
+  /**
+   * Child sessions at work under a root session, also those whose card already ended; undefined
+   * when the agent cannot tell now. With the list, Stop on a settled turn cancels them through
+   * `stopSubagent` and keeps the process; without it, Stop ends the process.
+   */
+  readonly runningSubagentSessions?: (input: {
+    readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+    readonly sessionId: string;
+  }) => ReadonlyArray<string> | undefined;
   /** The flavor publishes rosters through `publishBackgroundTasks`. */
   readonly reportsBackgroundTasks?: boolean;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
@@ -3740,12 +3749,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           backgroundRosters.clear();
           backgroundAwaited.clear();
         });
-        const withBackgroundRoster = (
+        const withBackgroundRoster = Effect.fnUntraced(function* (
           sessionId: string,
           providerThread: OrchestrationV2ProviderThread,
-        ): OrchestrationV2ProviderThread => {
+        ): Effect.fn.Return<OrchestrationV2ProviderThread> {
           const roster = backgroundRosters.get(sessionId);
-          if (roster === undefined) return providerThread;
+          // Jobs that outlive a Stop must not put the thread back to Working; the next turn lists them.
+          if (roster === undefined || (yield* Ref.get(stoppedRunQuarantine))) return providerThread;
           return {
             ...providerThread,
             pendingBackgroundTasks: roster.map((task) => {
@@ -3755,7 +3765,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return awaited ? { ...rest, awaited: true as const } : rest;
             }),
           };
-        };
+        });
         // Released outliving tool calls → the completed turn that owns their row. Ended calls stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
         const detachedUnawaitedTools = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
@@ -4056,7 +4066,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           if (knownProviderThread === undefined) return;
           const now = yield* DateTime.now;
-          const providerThread: OrchestrationV2ProviderThread = withBackgroundRoster(sessionId, {
+          const providerThread = yield* withBackgroundRoster(sessionId, {
             ...knownProviderThread,
             // The settled turn's snapshot is still cached as active; no turn runs now.
             ...(context === null && knownProviderThread.status === "active"
@@ -4095,7 +4105,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const known = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
           if (known === undefined) return;
           const active = yield* Ref.get(activeTurn);
-          const providerThread = withBackgroundRoster(sessionId, {
+          const providerThread = yield* withBackgroundRoster(sessionId, {
             ...known,
             // The settled turn's snapshot is still cached as active; no turn runs now.
             ...(known.status === "active" && (active === null || active.finalized)
@@ -11482,7 +11492,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
-          const updatedProviderThread = withBackgroundRoster(context.nativeThreadId, {
+          const updatedProviderThread = yield* withBackgroundRoster(context.nativeThreadId, {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
             status: threadDisposition === "broken" ? "error" : "active",
@@ -13094,7 +13104,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
                     ? turnInput.providerThread.goal
                     : null;
-            const activeProviderThread = withBackgroundRoster(requestedSessionId, {
+            const activeProviderThread = yield* withBackgroundRoster(requestedSessionId, {
               ...resolvedProviderThread,
               providerSessionId: input.providerSessionId,
               status: "active",
@@ -13693,6 +13703,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
 
         const flavorStopSubagent = flavor.stopSubagent;
+        /** Asks the agent to cancel each running subagent; false when that cannot reach them all. */
+        const stopRunningSubagents = Effect.fnUntraced(function* (
+          subagents: Iterable<ActiveAcpSubagent>,
+        ) {
+          if (flavorStopSubagent === undefined) return false;
+          const sessionId = yield* Ref.get(activeSessionId);
+          const running =
+            sessionId === null
+              ? undefined
+              : flavor.runningSubagentSessions?.({ runtime, sessionId });
+          const childSessionIds = new Set<string>(running);
+          for (const { childSessionId, task } of subagents) {
+            if (childSessionId !== null && acpSubagentStatusBlocksTurnSettlement(task.status)) {
+              childSessionIds.add(childSessionId);
+            }
+          }
+          let reachedAll = running !== undefined;
+          for (const childSessionId of childSessionIds) {
+            if (!(yield* flavorStopSubagent({ runtime, childSessionId }))) reachedAll = false;
+          }
+          return reachedAll;
+        });
+        /** Stop on a settled turn without ending the process; false when only that ends the work. */
+        const stopSettledSubagents = Effect.gen(function* () {
+          // A prompt still open past its turn is the main agent at work, not a subagent.
+          if (pendingWirePrompts.size > 0) return false;
+          const carryover = yield* Ref.get(carryoverSubagents);
+          if (!(yield* stopRunningSubagents(carryover?.subagents ?? []))) return false;
+          yield* quarantineStoppedRun();
+          yield* cancelPendingRuntimeRequests();
+          yield* terminalizeCarryoverSubagents(carryover);
+          yield* clearStoppedBackgroundThreads(true);
+          return true;
+        });
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
           const active = yield* Ref.get(activeTurn);
           const activeForegroundTurn = active !== null && !active.finalized;
@@ -14268,16 +14312,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       }
                       if (context?.providerTurnId !== turnInput.providerTurnId) {
                         // Session-wide cleanup must not touch another active turn.
-                        // Fork: for omp this restarts the whole process, unlike the per-child bridge
-                        // cancel on an active turn; see README "omp subagents and background jobs".
-                        const clearSettledBackgroundWork =
+                        const hasSettledBackgroundWork =
                           context === null &&
                           turnInput.requestRuntimeRestart === true &&
                           (yield* sessionHasPendingBackgroundWork);
+                        // Fork: omp cancels its subagents one by one, so its other jobs live on;
+                        // see README "omp subagents and background jobs".
+                        const keepsRuntime =
+                          hasSettledBackgroundWork &&
+                          (yield* runtimeCallbackPermit.withPermit(stopSettledSubagents));
+                        const clearSettledBackgroundWork =
+                          hasSettledBackgroundWork && !keepsRuntime;
                         yield* Effect.logWarning(
-                          clearSettledBackgroundWork
-                            ? "ACP Stop arrived with settled-turn background work; clearing pending work and restarting runtime"
-                            : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
+                          keepsRuntime
+                            ? "ACP Stop arrived with settled-turn background work; cancelled subagents and kept the runtime"
+                            : clearSettledBackgroundWork
+                              ? "ACP Stop arrived with settled-turn background work; clearing pending work and restarting runtime"
+                              : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
                           {
                             driver,
                             requestedProviderTurnId: turnInput.providerTurnId,
@@ -14324,23 +14375,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
                       // ACP cancel leaves an agent's background children running; a user Stop ends them too.
-                      if (
-                        turnInput.requestRuntimeRestart === true &&
-                        flavorStopSubagent !== undefined
-                      ) {
-                        for (const subagent of context.subagents.values()) {
-                          if (
-                            subagent.childSessionId === null ||
-                            !acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
-                          )
-                            continue;
-                          yield* flavorStopSubagent({
-                            runtime,
-                            childSessionId: subagent.childSessionId,
-                          });
-                        }
-                      }
                       if (turnInput.requestRuntimeRestart === true) {
+                        yield* stopRunningSubagents(context.subagents.values());
                         yield* quarantineStoppedRun();
                       }
                       // A settled soft interrupt keeps background subagents, and with them their MCP calls.

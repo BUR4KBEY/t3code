@@ -58,22 +58,31 @@ function connect() {
 // bash that omp moved to the background, so cancel them through its live session.
 function cancelChild(agentId) {
   const ctx = children.get(agentId);
-  if (ctx === undefined) return;
+  if (ctx === undefined) {
+    // A queued child has no session yet, so end the main agent's job that would start it.
+    try {
+      if (main) cancelJobs(main, (item) => item.type === "task" && item.label === agentId);
+    } catch {}
+    return;
+  }
   // A child idle until its jobs report back gets no agent_end from abort, so report it here.
   const idle = ctx.isIdle();
   Promise.resolve(ctx.abort())
     .catch(() => {})
-    .then(() => {
-      const session = omp?.AgentRegistry?.global().get(agentId)?.session;
-      const snapshot = ctx.getAsyncJobSnapshot();
-      if (session && snapshot) {
-        for (const job of snapshot.running) session.cancelAsyncJob(job.id);
-      }
-    })
+    .then(() => cancelJobs(ctx, () => true))
     .catch(() => {})
     .then(() => {
       if (idle) send({ t: "end", agent: who(ctx), status: "cancelled", result: null });
     });
+}
+
+function cancelJobs(ctx, matches) {
+  const session = omp?.AgentRegistry?.global().get(ctx.agent.id)?.session;
+  const snapshot = ctx.getAsyncJobSnapshot();
+  if (!session || !snapshot) return;
+  for (const item of snapshot.running) {
+    if (matches(item)) session.cancelAsyncJob(item.id);
+  }
 }
 
 // omp hides a value everywhere once any environment variable, password or saved secret equals it,

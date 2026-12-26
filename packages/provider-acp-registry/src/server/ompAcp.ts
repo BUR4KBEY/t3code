@@ -553,6 +553,7 @@ interface OmpBridge {
   readonly sockets: Set<NodeNet.Socket>;
   readonly fastReplies: Map<number, Deferred.Deferred<FastReply>>;
   readonly rewindReplies: Map<number, (reply: RewindReply) => void>;
+  readonly work: OmpConsumerState;
   nextRequest: number;
   /** Placeholders that stand for part of the thread's own folder path. */
   folderNames: Readonly<Record<string, string>>;
@@ -737,6 +738,7 @@ export function makeOmpBridgeHost(testHooks?: {
       sockets: new Set(),
       fastReplies: new Map(),
       rewindReplies: new Map(),
+      work: { jobs: new Map(), liveChildren: new Map(), toolStarts: new Map() },
       nextRequest: 1,
       folderNames: {},
       connected: false,
@@ -956,26 +958,23 @@ export function makeOmpBridgeHost(testHooks?: {
     });
   });
 
-  const consume = (bridge: OmpBridge, context: AcpAdapterExtensionContext) => {
-    const state: OmpConsumerState = {
-      jobs: new Map(),
-      liveChildren: new Map(),
-      toolStarts: new Map(),
-    };
-    return Queue.take(bridge.lines).pipe(
+  const consume = (bridge: OmpBridge, context: AcpAdapterExtensionContext) =>
+    Queue.take(bridge.lines).pipe(
       Effect.flatMap((line) =>
         Option.match(decodeBridgeLine(line), {
           onNone: () => Effect.void,
           onSome: (message) =>
-            handle(bridge, context, state, restoreFolderNames(message, bridge.folderNames)).pipe(
-              Effect.andThen(testHooks?.onHandled?.(message.t) ?? Effect.void),
-            ),
+            handle(
+              bridge,
+              context,
+              bridge.work,
+              restoreFolderNames(message, bridge.folderNames),
+            ).pipe(Effect.andThen(testHooks?.onHandled?.(message.t) ?? Effect.void)),
         }),
       ),
       Effect.catchCause((cause) => Effect.logWarning("omp bridge message failed", { cause })),
       Effect.forever,
     );
-  };
 
   return {
     /** Opens a bridge for one omp launch; it closes with the launch scope. Without it omp still starts. */
@@ -1021,6 +1020,20 @@ export function makeOmpBridgeHost(testHooks?: {
       return bridge === undefined
         ? Effect.succeed(false)
         : requestRewind(bridge, input.sessionId, input.nativeTurnId);
+    },
+    runningSubagentSessions: (input: { readonly runtime: Runtime; readonly sessionId: string }) => {
+      const bridge = bridges.get(input.runtime);
+      if (bridge?.connected !== true) return undefined;
+      const agentIds = new Set<string>();
+      for (const [agentId, sessionId] of bridge.work.liveChildren) {
+        if (sessionId === input.sessionId) agentIds.add(agentId);
+      }
+      // A queued child has sent nothing yet, and a finished one that omp woke has no running card.
+      // The label is the agent id; omp suffixes the job id when an earlier job had it.
+      for (const job of bridge.work.jobs.get(input.sessionId)?.running.values() ?? []) {
+        if (job.type === "task") agentIds.add(job.label);
+      }
+      return [...agentIds].map((agentId) => `${CHILD_SESSION_PREFIX}${agentId}`);
     },
     stopSubagent: (input: { readonly runtime: Runtime; readonly childSessionId: string }) =>
       Effect.sync(() => {

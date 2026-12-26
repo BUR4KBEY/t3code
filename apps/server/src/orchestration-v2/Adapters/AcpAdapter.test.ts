@@ -2567,6 +2567,7 @@ describe("AcpAdapter", () => {
           registerExtensions: host.registerExtensions,
           extractSubagentUpdate: host.extractSubagentUpdate,
           stopSubagent: host.stopSubagent,
+          runningSubagentSessions: host.runningSubagentSessions,
           reportsBackgroundTasks: true,
           deferFinalizeForBackgroundWorkAtRuntime: host.connected,
           subagentsIdleOnTurnCompletion: (runtime) => !host.connected(runtime),
@@ -2814,16 +2815,92 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
     );
 
-    it.effect("forgets omp's jobs when Stop on a settled turn ends its process", () =>
+    // regression: Stop after the turn ended killed omp, and the main agent's bash job with it.
+    it.effect("cancels only subagents when Stop hits a settled turn", () =>
       Effect.gen(function* () {
         const omp = yield* openOmpHarness(true);
         yield* Deferred.await(omp.promptHeld);
         yield* endAlphaAndSettle(omp);
         const pendingWork = omp.harness.session.hasPendingBackgroundWork!;
-        assert.isTrue(yield* pendingWork);
+        const make = job("bg_1", "bash", "make");
+        const jobs = { t: "jobs", agent: main, recent: [], idleSince: 1_000 };
+        // omp woke Alpha again after its card ended, and Gamma is queued without a session.
+        yield* omp.send({
+          ...jobs,
+          running: [make, job("Alpha-2", "task", "Alpha"), job("Gamma", "task", "Gamma")],
+        });
+        yield* omp.awaitHandled("jobs");
         yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        // The orchestrator keeps the thread Working for as long as the session reports work.
+        assert.deepEqual(
+          [yield* Queue.take(omp.fromT3), yield* Queue.take(omp.fromT3)].map((line) =>
+            decodeLine(line.trim()),
+          ),
+          [
+            { t: "cancel", agentId: "Alpha" },
+            { t: "cancel", agentId: "Gamma" },
+          ],
+        );
+        assert.equal(omp.closedRuntimes(), 0);
+        yield* omp.harness.awaitEventOf(
+          "provider_thread.updated",
+          ({ providerThread }) =>
+            providerThread.id === omp.turn.providerThread.id &&
+            providerThread.pendingBackgroundTasks?.length === 0,
+        );
+
+        // bg_1 runs on: idle release must spare omp, but the thread must not go back to Working.
+        yield* omp.send({ ...jobs, running: [make] });
+        yield* omp.awaitHandled("jobs");
+        assert.isTrue(yield* pendingWork);
+        // A second Stop has no subagent left to cancel and still spares the job.
+        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal(omp.closedRuntimes(), 0);
+        assert.equal(yield* Queue.size(omp.fromT3), 0);
+
+        yield* omp.send({
+          ...jobs,
+          running: [],
+          recent: [{ ...make, status: "completed", endTime: 2_000 }],
+        });
+        yield* omp.awaitHandled("jobs");
         assert.isFalse(yield* pendingWork);
+        assert.isEmpty(omp.offers, "a stopped thread is not woken");
+        assert.deepEqual(rootThreads(omp).at(-1)?.pendingBackgroundTasks, []);
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("retires a settled runtime if the bridge can no longer cancel its tasks", () =>
+      Effect.gen(function* () {
+        const omp = yield* openOmpHarness(true);
+        yield* Deferred.await(omp.promptHeld);
+        yield* endAlphaAndSettle(omp);
+        yield* omp.send({ t: "hello", version: 4 });
+        yield* omp.awaitHandled("hello");
+        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal(omp.closedRuntimes(), 1);
+        assert.isFalse(yield* omp.harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("cancels a child that outlived an interrupted turn and ends its card", () =>
+      Effect.gen(function* () {
+        const omp = yield* openOmpHarness(true);
+        yield* Deferred.await(omp.promptHeld);
+        // An interrupt for a steering restart keeps the children.
+        yield* omp.turn.interrupt();
+        assert.equal((yield* omp.turn.awaitTerminal()).status, "interrupted");
+        assert.equal(yield* Queue.size(omp.fromT3), 0);
+        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
+        assert.deepEqual(decodeLine((yield* Queue.take(omp.fromT3)).trim()), {
+          t: "cancel",
+          agentId: "Alpha",
+        });
+        yield* omp.harness.awaitEventOf(
+          "subagent.updated",
+          ({ subagent }) =>
+            subagent.nativeTaskRef?.nativeId === "task-1:0" && subagent.status === "interrupted",
+        );
+        assert.equal(omp.closedRuntimes(), 0);
       }).pipe(Effect.provide(layerTest)),
     );
 
