@@ -78,13 +78,14 @@ const make = Effect.gen(function* () {
   const rows = Effect.fnUntraced(function* (id?: ProviderInstanceId) {
     const now = yield* Clock.currentTimeMillis;
     return yield* sql<TemporarySecret>`
-      SELECT s.*, CASE WHEN s.expires_at IS NOT NULL THEN s.expires_at <= ${now}
-        ELSE t.archived_at IS NOT NULL OR t.deleted_at IS NOT NULL
+      SELECT s.*, (s.expires_at IS NOT NULL AND s.expires_at <= ${now})
+        OR (s.thread_id IS NOT NULL AND (
+          t.archived_at IS NOT NULL OR t.deleted_at IS NOT NULL
           OR (t.thread_id IS NULL AND s.created_at <= ${now - 86_400_000})
           OR EXISTS (SELECT 1 FROM orchestration_events e WHERE e.application_event_version = 2
             AND e.aggregate_kind = 'thread' AND e.stream_id = s.thread_id
             AND e.event_type IN ('thread.archived', 'thread.deleted') AND e.sequence > s.start_sequence)
-        END AS expired
+        )) AS expired
       FROM temporary_provider_secrets s
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
       ${id === undefined ? sql`` : sql`WHERE s.instance_id = ${id}`}
@@ -181,8 +182,8 @@ const make = Effect.gen(function* () {
       });
     }
     const now = yield* Clock.currentTimeMillis;
-    const threadId = "threadId" in temporary ? temporary.threadId : null;
-    const expires = "ttlHours" in temporary ? now + temporary.ttlHours * 3_600_000 : null;
+    const { threadId = null, ttlHours } = temporary;
+    const expires = ttlHours === undefined ? null : now + ttlHours * 3_600_000;
     // Reserve a unique vault slot as already expired, so even a crash during save leaves cleanup work.
     const [slot] = yield* sql<{ alias: string }>`
       INSERT INTO temporary_provider_secrets (instance_id, name, alias, thread_id, expires_at, created_at, start_sequence)
