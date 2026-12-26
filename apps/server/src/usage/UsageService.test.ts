@@ -72,6 +72,12 @@ const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unkno
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
+async function readScanCache(path: string) {
+  return decodeUnknownJsonString(
+    NodeZlib.zstdDecompressSync(await NodeFSP.readFile(path)).toString(),
+  );
+}
+
 function claudeLine(
   id: number,
   outputTokens: number,
@@ -895,7 +901,7 @@ describe("UsageService", () => {
           -4,
         );
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
+          const document = (await readScanCache(cachePath)) as {
             files: Record<
               string,
               { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number; mt: number[] }
@@ -911,7 +917,10 @@ describe("UsageService", () => {
             mt: [Date.parse("2026-08-01T10:00:00Z")],
             cs: { ...archived.cs, malformedRecords: 1 },
           };
-          await NodeFSP.writeFile(cachePath, encodeUnknownJsonString(document));
+          await NodeFSP.writeFile(
+            cachePath,
+            NodeZlib.zstdCompressSync(encodeUnknownJsonString(document)),
+          );
         });
         const base = yield* Effect.promise(() => NodeFSP.stat(cachePath));
         const restarted = yield* UsageService.make;
@@ -1827,7 +1836,7 @@ describe("UsageService", () => {
   );
 
   it.effect.each([
-    { label: "default", retention: undefined, cutoff: CURSOR_NOW - 92 * 24 * HOUR_MS },
+    { label: "default", retention: undefined, cutoff: CURSOR_NOW - 365 * 24 * HOUR_MS },
     { label: "unlimited", retention: "unlimited" as const, cutoff: 0 },
   ])(
     "propagates the $label cutoff and restores the Cursor account cache after a restart",
@@ -2538,7 +2547,7 @@ describe("UsageService", () => {
           const { stateDir } = yield* ServerConfig.ServerConfig;
           const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
           yield* Effect.promise(async () => {
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
+            const document = (await readScanCache(cachePath)) as {
               files: Record<string, Record<string, unknown>>;
             };
             const [entry] = Object.values(document.files);
@@ -2546,7 +2555,7 @@ describe("UsageService", () => {
               ...entry,
               r: "broken",
             };
-            await NodeFSP.writeFile(cachePath, JSON.stringify(document));
+            await NodeFSP.writeFile(cachePath, NodeZlib.zstdCompressSync(JSON.stringify(document)));
           });
           const reloaded = yield* UsageService.make;
           assert.isUndefined(claude(yield* reloaded.readSummary(provisional))?.refreshing);
@@ -2984,7 +2993,7 @@ describe("UsageService", () => {
 
           yield* Effect.promise(async () => {
             const livePath = await NodeFSP.realpath(live);
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
+            const document = (await readScanCache(cachePath)) as {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
             for (const [path, file] of Object.entries(document.files)) {
@@ -3161,7 +3170,8 @@ describe("UsageService", () => {
   );
 
   it.effect.each([
-    { label: "the default 92 days", retention: undefined, expected: 1 },
+    { label: "the default year", retention: undefined, expected: 7 },
+    { label: "an explicit 92 days", retention: 92, expected: 1 },
     { label: "unlimited", retention: "unlimited" as const, expected: 15 },
   ])(
     "retains deleted transcripts according to $label across restart and settings changes",
@@ -3171,7 +3181,7 @@ describe("UsageService", () => {
         const now = Date.parse("2026-08-02T12:00:00Z");
         yield* TestClock.setTime(now);
         const window = { ...WINDOW, sinceDay: UsageDay.make("2024-01-01") };
-        const files = [92, 93, 180, 730].map((days, index) => ({
+        const files = [90, 180, 365, 366].map((days, index) => ({
           path: `${transcript}-${index}.jsonl`,
           timestamp: now - days * 86400000,
           content: claudeLine(index, 2 ** index).replace(
@@ -3623,9 +3633,9 @@ describe("UsageService", () => {
           const patches = yield* Effect.promise(async () => {
             const saved = new Map<string, string>();
             for (const suffix of ["", ".changes"]) {
-              const document = decodeUnknownJsonString(
-                await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
-              ) as { files: Record<string, unknown> };
+              const document = (await readScanCache(`${cachePath}${suffix}`)) as {
+                files: Record<string, unknown>;
+              };
               for (const version of [22, 21, 20]) {
                 const files = Object.fromEntries(
                   Object.entries(document.files).filter(([path]) => {
@@ -3708,9 +3718,7 @@ describe("UsageService", () => {
         assert.strictEqual(totalOutputTokens(yield* older.readSummary(WINDOW)), 15);
         yield* older.awaitPersisted;
         const legacySnapshot = yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(
-            await NodeFSP.readFile(cachePath, "utf8"),
-          ) as object;
+          const document = (await readScanCache(cachePath)) as object;
           await NodeFSP.rm(cachePath);
           await NodeFSP.rm(deleted);
           await NodeFSP.writeFile(legacyPath, "{");

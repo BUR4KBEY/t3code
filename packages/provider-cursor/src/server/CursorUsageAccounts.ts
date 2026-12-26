@@ -1,7 +1,7 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { readUsageCache, writeUsageCache } from "@t3tools/shared/usageCache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -59,7 +59,8 @@ const make = Effect.gen(function* () {
   const accountReader = yield* CursorAccountReader.CursorAccountReader;
   const digest = yield* Digest.Digest;
 
-  const cachePath = path.join(host.paths.stateDir, CURSOR_ACCOUNT_CACHE_FILE_NAME);
+  const legacyPath = path.join(host.paths.stateDir, CURSOR_ACCOUNT_CACHE_FILE_NAME);
+  const cachePath = `${legacyPath}.zst`;
   const caches = new Map<string, CursorAccountCache>();
   let cacheDirty = false;
   /** Failed refreshes share the cache TTL to prevent repeated requests; null means no login. */
@@ -69,7 +70,8 @@ const make = Effect.gen(function* () {
   const fetchSpans = new Map<string, number>();
 
   const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
+    readUsageCache(cachePath, legacyPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
       Effect.map((document) => {
@@ -84,7 +86,7 @@ const make = Effect.gen(function* () {
     if (!cacheDirty) return;
     cacheDirty = false;
     yield* Effect.sync(() => encodeCursorAccountCaches(caches)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+      Effect.flatMap((contents) => writeUsageCache(cachePath, contents, legacyPath)),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>

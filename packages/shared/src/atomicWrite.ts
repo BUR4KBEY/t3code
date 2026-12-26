@@ -34,6 +34,7 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
 export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
   readonly contents: string | Iterable<string>;
+  readonly encodeChunk?: (text: string) => Effect.Effect<Uint8Array, E, R>;
   /** Runs once the new contents are on disk; a failure leaves the target untouched. */
   readonly beforeRename?: Effect.Effect<void, E, R>;
 }) =>
@@ -63,9 +64,13 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
         Effect.gen(function* () {
           const file = yield* fs.open(tempPath, { flag: "w" });
           const encoder = new TextEncoder();
+          const write = (text: string) =>
+            input.encodeChunk
+              ? Effect.flatMap(input.encodeChunk(text), (bytes) => file.writeAll(bytes))
+              : file.writeAll(encoder.encode(text));
           const contents = input.contents;
           if (typeof contents === "string") {
-            yield* file.writeAll(encoder.encode(contents));
+            yield* write(contents);
           } else {
             let batch: string[] = [];
             let batchLength = 0;
@@ -73,11 +78,11 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
               batch.push(chunk);
               batchLength += chunk.length;
               if (batchLength < CHUNK_WRITE_LENGTH) continue;
-              yield* file.writeAll(encoder.encode(batch.join("")));
+              yield* write(batch.join(""));
               batch = [];
               batchLength = 0;
             }
-            if (batchLength > 0) yield* file.writeAll(encoder.encode(batch.join("")));
+            if (batchLength > 0) yield* write(batch.join(""));
           }
           if (platform !== "win32") {
             yield* fs.chmod(tempPath, yield* replacedMode(fs, targetPath));

@@ -6,7 +6,7 @@ import {
   type ProviderUsageReader,
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { readUsageCache, writeUsageCache } from "@t3tools/shared/usageCache";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -334,10 +334,9 @@ const loadDiskCacheForStateDir = Effect.fn("openCodeUsageReader.loadDiskCache")(
 ) {
   if (loadedStateDirs.has(stateDir)) return;
   loadedStateDirs.add(stateDir);
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cachePath = path.join(stateDir, OPENCODE_CACHE_FILE_NAME);
-  const document = yield* fileSystem.readFileString(cachePath).pipe(
+  const document = yield* readUsageCache(`${cachePath}.zst`, cachePath).pipe(
     Effect.flatMap((raw) => decodeCacheFile(raw)),
     Effect.catchCause(() => Effect.succeed(null)),
   );
@@ -368,7 +367,7 @@ const schedulePersistForStateDir = Effect.fnUntraced(function* (stateDir: string
     if (!persistState.dirty) return;
     persistState.dirty = false;
     yield* Effect.sync(() => encodeOpenCodeCache(dbSnapshotCache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+      Effect.flatMap((contents) => writeUsageCache(`${cachePath}.zst`, contents, cachePath)),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>

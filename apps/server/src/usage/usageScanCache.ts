@@ -19,9 +19,10 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v23.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v23.json.zst";
 /** Older versions that saved a `.changes` file next to their snapshot. */
 export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v23.json",
   "usage-scan-cache-v22.json",
   "usage-scan-cache-v21.json",
   "usage-scan-cache-v20.json",
@@ -187,9 +188,16 @@ function serializeFile(
   tables: InternTables,
   path: string,
   locations: Map<UsageRecord, CopyRange> | undefined,
+  detailSinceMs: number,
 ): SerializedFile {
+  // Quarter-hour slots preserve local midnights, including Nepal's. Keep request keys and
+  // token counts separate: forks share requests and long-context pricing is per request.
+  // Codex matches saved service-tier corrections to reparsed requests by exact timestamp.
+  const slotMs = 15 * 60 * 1000;
   const serializeRecord = (record: UsageRecord): SerializedRecord => [
-    record.timestampMs,
+    record.timestampMs < detailSinceMs && record.provider !== "codex"
+      ? Math.floor(record.timestampMs / slotMs) * slotMs
+      : record.timestampMs,
     intern(tables.models, tables.modelIndex, record.model),
     intern(tables.sessions, tables.sessionIndex, entry.sessionId ?? record.sessionId),
     record.totals.uncachedInputTokens,
@@ -261,10 +269,9 @@ function serializeFile(
 }
 
 /** Yields the document in pieces so large caches never become one string; growing intern tables preserve indexes, retaining unused strings until restart. */
-export function makeScanCacheWriter(): (
-  cache: ScanCache,
-  extra: Readonly<Record<string, unknown>>,
-) => Iterable<string> {
+export function makeScanCacheWriter(
+  detailSinceMs = 0,
+): (cache: ScanCache, extra: Readonly<Record<string, unknown>>) => Iterable<string> {
   const tables = makeInternTables();
   function* encode(entries: readonly (readonly [string, CachedFile])[], extra: object) {
     const locations = entries.some(([, entry]) => entry.sessionId !== undefined)
@@ -272,7 +279,8 @@ export function makeScanCacheWriter(): (
       : undefined;
     yield '{"files":{';
     for (const [index, [path, entry]] of entries.entries()) {
-      yield `${index === 0 ? "" : ","}${JSON.stringify(path)}:${JSON.stringify(serializeFile(entry, tables, path, locations))}`;
+      const file = serializeFile(entry, tables, path, locations, detailSinceMs);
+      yield `${index === 0 ? "" : ","}${JSON.stringify(path)}:${JSON.stringify(file)}`;
     }
     // Encoded after the files, which may have added to the intern tables.
     const tail = JSON.stringify({
