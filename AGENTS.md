@@ -168,3 +168,11 @@ This checkout is the fork `BUR4KBEY/t3code` (`origin`); `upstream` is `pingdotgg
 - Most PR workflows do not run on the fork. The owner merges ready PRs and tests on his own machines.
 - Fork-only database tables must not take a numbered migration id; upstream reuses those ids. Create them where the owning service starts, with `CREATE TABLE IF NOT EXISTS`.
 - Fork releases follow the rules in the README's fork release section, including the NixOS pin bump after every published release.
+
+### When asked to update the fork
+
+An upstream sync includes a user-facing compatibility review, not just conflict resolution. Compare **both** the previous upstream base → target nightly and the last published `*-burak.*` release → proposed fork head. Name the tags and include fork-only changes since that release.
+
+- Use the README's fork features and the fork diff as a checklist. Check the actual upstream implementations and status of manually imported patches. Flag full replacements, partial overlaps and changed interactions even without merge conflicts. For each, explain what to keep, adapt or remove and why (for example, `/secret` versus `@s:`: storage, lifetime, access and which flow wins).
+- Report breaking changes, changed defaults and important additions in terms of what the owner should do. Cover credentials and permissions, storage and downgrade safety, remote access, costs, and effects on omp, Linux and Android. Distinguish new changes from older features that now matter.
+- Include known regressions and unresolved findings, even pre-existing ones. Link evidence, distinguish reproduced behavior from source-only risks, and say what wasn't checked. Don't infer feature parity from green tests or a clean merge.
