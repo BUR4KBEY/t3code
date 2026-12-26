@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime } from "./baseSchemas.ts";
+import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 /** Also what `@s:<name>` accepts in a prompt. The first character keeps a name from being a flag. */
@@ -10,7 +10,15 @@ export const ProviderSecretName = Schema.String.check(
 
 /** Names only: the agent keeps the values, and nothing sends one back. */
 export const ProviderSecretsResult = Schema.Struct({
-  secrets: Schema.Array(Schema.Struct({ name: Schema.String, updatedAt: IsoDateTime })),
+  secrets: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      updatedAt: IsoDateTime,
+      expiresAt: Schema.optionalKey(IsoDateTime),
+      threadId: Schema.optionalKey(ThreadId),
+    }),
+  ),
+  temporarySupported: Schema.optionalKey(Schema.Boolean),
   /** False when the agent could not use the system keychain and stores values unencrypted. */
   encrypted: Schema.Boolean,
 });
@@ -21,6 +29,12 @@ export const ProviderSecretsListInput = Schema.Struct({ instanceId: ProviderInst
 export const ProviderSecretSaveInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   name: ProviderSecretName,
+  temporary: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ threadId: ThreadId }),
+      Schema.Struct({ ttlHours: Schema.Literals([1, 24]) }),
+    ]),
+  ),
   value: Schema.RedactedFromValue(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(65_536)),
   ),
