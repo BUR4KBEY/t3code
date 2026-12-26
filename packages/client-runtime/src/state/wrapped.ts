@@ -6,9 +6,17 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
-import { WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t3tools/contracts/usage";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { makeWindow } from "@t3tools/shared/usageFormat";
+import { type EnvironmentUsage, mergeUsage } from "@t3tools/shared/usageMerge";
+import { EVERYONE, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import {
   type WrappedMachineSource,
   wrappedMachines,
@@ -17,15 +25,19 @@ import {
 import {
   buildWrappedReport,
   WRAPPED_MIN_PROMPTS,
+  WRAPPED_VENDOR_NAMES,
+  wrappedModelName,
   type WrappedReport,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { type createServerEnvironmentAtoms, isUnknownRequestTag } from "./server.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
+import { usageSummaryInput } from "./usage.ts";
 import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
 
 export interface WrappedAtomOptions {
@@ -33,7 +45,7 @@ export interface WrappedAtomOptions {
   readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
   readonly server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "configValueAtom" | "usageSummary" | "wrappedHistory"
+    "configValueAtom" | "usageModelFilterAtom" | "usageSummary" | "wrappedHistory"
   >;
 }
 
@@ -181,34 +193,98 @@ const USAGE_PATIENCE = "8 seconds";
 const LAST_AT = Date.parse(WRAPPED_UNTIL) - 1;
 const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
 
+/** Their servers mark a model as legacy only when the public model manifest does. */
+const MANIFEST_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
+
+const slugName = (slug: string) => wrappedModelName(formatModelSlugName(slug));
+
+/**
+ * What Usage shows for one window with every environment and provider selected. Usage lists raw
+ * model ids, which can be private, and people share Wrapped, so only public names are kept.
+ */
+export function wrappedYearlyCost(
+  usage: ReadonlyArray<EnvironmentUsage>,
+  histories: ReadonlyArray<Pick<WrappedMachineSource["history"], "models">>,
+  providers: ReadonlyArray<Pick<ServerProvider, "driver" | "models">>,
+): WrappedReport["yearlyCost"] {
+  const [first] = usage;
+  if (first === undefined) return undefined;
+  const merged = mergeUsage(usage, USAGE_CONTRACT_VERSION);
+  // Without any known price, zero would read as a free year.
+  if (merged.costUsd <= 0) return undefined;
+
+  const publicNames = new Set([
+    ...Object.keys(EVERYONE.launched).map(slugName),
+    ...histories.flatMap(({ models }) => models.map(({ name }) => wrappedModelName(name))),
+    ...providers.flatMap(({ driver, models }) =>
+      MANIFEST_DRIVERS.has(driver)
+        ? models.flatMap(({ name, isCustom, isLegacy }) =>
+            isLegacy && !isCustom ? [wrappedModelName(name)] : [],
+          )
+        : [],
+    ),
+  ]);
+  const publicName = (model: string) => {
+    // Agents can add a vendor, date, context size or effort to the id.
+    const id = model.slice(model.lastIndexOf("/") + 1).replace(/(?:-\d{8})?(?:\[\w+\])?$/u, "");
+    return [id, id.replace(/-(?:minimal|low|medium|high|xhigh|max)$/u, "")]
+      .map(slugName)
+      .find((name) => publicNames.has(name));
+  };
+  const usdByName = new Map<string, number>();
+  for (const { provider, model, costUsd } of merged.models) {
+    const name = publicName(model) ?? WRAPPED_VENDOR_NAMES[provider];
+    if (name !== undefined && costUsd > 0) {
+      usdByName.set(name, (usdByName.get(name) ?? 0) + costUsd);
+    }
+  }
+  return {
+    totalUsd: merged.costUsd,
+    since: first.summary.sinceDay,
+    until: first.summary.untilDay,
+    models: Array.from(usdByName, ([name, usd]) => ({ name, usd }))
+      .sort((a, b) => b.usd - a.usd)
+      .slice(0, 3),
+  };
+}
+
+/** Builds again only when an input is another object than last time. */
+function keepLast<A>() {
+  let last: { readonly inputs: ReadonlyArray<unknown>; readonly value: A } | null = null;
+  return (inputs: ReadonlyArray<unknown>, build: () => A): A => {
+    if (
+      last?.inputs.length !== inputs.length ||
+      inputs.some((input, index) => input !== last?.inputs[index])
+    ) {
+      last = { inputs, value: build() };
+    }
+    return last.value;
+  };
+}
+
+/** A manual retry starts at "connecting". Background backoff can last indefinitely. */
+const isArriving = ({ connection, serverConfig }: EnvironmentPresentation) =>
+  connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false;
+
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {
     // Adding up a year takes over 100 ms with many machines, and this atom follows every
     // connection, setting and usage update of each one.
-    let built: {
-      readonly histories: ReadonlyArray<WrappedMachineSource["history"]>;
-      readonly report: WrappedReport;
-    } | null = null;
-    const buildReport = (histories: ReadonlyArray<WrappedMachineSource["history"]>) => {
-      if (
-        built?.histories.length !== histories.length ||
-        histories.some((history, index) => history !== built?.histories[index])
-      ) {
-        built = { histories, report: buildWrappedReport(histories, timeZone) };
-      }
-      return built.report;
-    };
+    const keepReport = keepLast<WrappedReport>();
+    const keepYearlyCost = keepLast<WrappedReport["yearlyCost"]>();
     const patienceAtom = Atom.make(Effect.sleep(PATIENCE));
     // An answer starts a new scan, so each number of open questions has its own wait.
     const usagePatienceAtom = Atom.family((_openQuestions: number) =>
       Atom.make(Effect.sleep(USAGE_PATIENCE)),
     );
     return Atom.make((get): WrappedView => {
+      const presentations = get(options.presentationsAtom);
       const sources: WrappedMachineSource[] = [];
       const read = (
         environmentId: EnvironmentId,
-        { connection, entry, serverConfig }: EnvironmentPresentation,
+        presentation: EnvironmentPresentation,
       ): WrappedMachineStatus => {
+        const { connection, entry, serverConfig } = presentation;
         const { label } = entry.target;
         const isConnected = connection.phase === "connected";
         const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;
@@ -226,19 +302,14 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           });
           return "ready";
         }
-        if (session === null) {
-          // A manual retry starts at "connecting". Background backoff can last indefinitely.
-          return connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false
-            ? "loading"
-            : "offline";
-        }
+        if (session === null) return isArriving(presentation) ? "loading" : "offline";
         if (session._tag === "Initial") return "loading";
         if (session._tag !== "Success") return "failed";
         if (result._tag === "Initial" || result.waiting) return "loading";
         return isUnknownRequestTag(result.cause) ? "outdated" : "failed";
       };
       const environments = Array.from(
-        get(options.presentationsAtom),
+        presentations,
         ([environmentId, presentation]): EnvironmentWrappedStatus => ({
           environmentId,
           label: presentation.entry.target.label,
@@ -248,56 +319,103 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const isReading =
         environments.some(({ status }) => status === "loading") &&
         (sources.length === 0 || get(patienceAtom)._tag !== "Success");
+      const histories = sources.map(({ history }) => history);
       const report =
         isReading || sources.length === 0
           ? null
-          : buildReport(sources.map(({ history }) => history));
-      // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
-      const since =
-        report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
-          ? wrappedSpendSince(sources.map(({ history }) => history))
-          : null;
+          : keepReport(histories, () => buildWrappedReport(histories, timeZone));
+      // Without a story there is nothing to ask permission for.
+      const hasStory = report !== null && report.prompts >= WRAPPED_MIN_PROMPTS;
+      const since = hasStory && report.spend ? wrappedSpendSince(histories) : null;
       const accessPrompts: UsageAccessPrompt[] = [];
       const counting = new Set<EnvironmentId>();
-      const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
+      const readUsage = (
+        source: WrappedMachineSource,
+        input: UsageSummaryInput,
+      ): UsageSummary | null => {
         const { environmentId, label } = source;
         // Servers that old can read every agent's history without asking first.
         if (source.history.fromThreads === 1) return null;
         const session = get(options.sessionStateAtom(environmentId));
         if (session._tag === "Success" && !canReadWrapped(session)) return null;
         // As with its history, a machine that is offline counts what was read from it before.
-        const result = get(
-          options.server.usageSummary({
-            environmentId,
-            // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
-            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
-          }),
-        );
+        const result = get(options.server.usageSummary({ environmentId, input }));
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
           counting.add(environmentId);
         }
-        if (result._tag !== "Success") return null;
-        const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
+        // As in Usage, a failed refresh keeps the last answer.
+        const summary = AsyncResult.getOrElse(result, () => null);
+        if (summary === null) return null;
+        const isScanning = summary.sources.some(({ refreshing }) => refreshing);
         if (isScanning) counting.add(environmentId);
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
           canAnswer:
             session._tag === "Success" &&
             sessionGrantsScope(session.value, AuthProvidersManageScope),
-          summary: result.value,
+          summary,
           config: get(options.server.configValueAtom(environmentId)),
         })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+          // The year and the spend comparison both read this environment.
+          const isListed = accessPrompts.some(
+            (prompt) => prompt.environmentId === environmentId && prompt.instanceId === instanceId,
+          );
+          if (!isListed) {
+            accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+          }
         }
-        // Half a scan would make T3 Code's share look too large.
-        return isScanning ? null : result.value;
+        // Half a scan would make T3 Code's share look too large, and the year too cheap.
+        return isScanning ? null : summary;
       };
+      const readYearlyCost = (): WrappedReport["yearlyCost"] => {
+        const year = makeWindow(365);
+        const usage: EnvironmentUsage[] = [];
+        const providers: ServerProvider[] = [];
+        const inputs: unknown[] = [...histories];
+        let isComplete = true;
+        for (const source of sources) {
+          const { environmentId, label } = source;
+          const presentation = presentations.get(environmentId);
+          const isComing =
+            presentation !== undefined &&
+            (presentation.connection.phase === "connected" || isArriving(presentation));
+          const session = get(options.sessionStateAtom(environmentId));
+          // Usage counts an environment only once it knows what this session may read.
+          if (session._tag !== "Success") {
+            if (session._tag === "Initial" && isComing) {
+              counting.add(environmentId);
+              isComplete = false;
+            }
+            continue;
+          }
+          const modelFilter = get(options.server.usageModelFilterAtom(environmentId));
+          const summary = readUsage(source, usageSummaryInput(year, modelFilter));
+          if (summary === null) {
+            if (isComing && counting.has(environmentId)) isComplete = false;
+            continue;
+          }
+          const listed = get(options.server.configValueAtom(environmentId))?.providers ?? [];
+          usage.push({ environmentId, label, summary });
+          providers.push(...listed);
+          inputs.push(summary, ...listed);
+        }
+        // A total without a machine that is still being read would be too low, with nothing to say so.
+        return isComplete
+          ? keepYearlyCost(inputs, () => wrappedYearlyCost(usage, histories, providers))
+          : undefined;
+      };
+      const yearlyCost = hasStory ? readYearlyCost() : undefined;
       const counted =
         since === null
           ? sources
           : sources.map((source) => {
               const { environmentId } = source;
               const config = get(options.server.configValueAtom(environmentId));
-              const usage = readUsage(source, since);
+              const usage = readUsage(source, {
+                // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
+                sinceDay: utcDay(since),
+                untilDay: utcDay(LAST_AT),
+                timeZone: "UTC",
+              });
               return {
                 ...source,
                 usage,
@@ -323,7 +441,13 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         isLoading: shown.some(({ status }) => status === "loading"),
         accessPrompts,
         report:
-          isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
+          isPending || report === null
+            ? null
+            : {
+                ...report,
+                ...(machines ? { machines } : {}),
+                ...(yearlyCost ? { yearlyCost } : {}),
+              },
       };
     }).pipe(Atom.withLabel(`wrapped:${timeZone}`));
   });
