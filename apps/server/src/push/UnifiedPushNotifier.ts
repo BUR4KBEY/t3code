@@ -1,14 +1,13 @@
-import {
-  type AuthSessionId,
-  type ThreadId,
-  UnifiedPushError,
-  UnifiedPushPreferences,
-  type UnifiedPushRegisterInput,
-} from "@t3tools/contracts";
+import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type RelayAgentActivityAggregateState,
   RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
+import {
+  UnifiedPushError,
+  UnifiedPushPreferences,
+  type UnifiedPushRegisterInput,
+} from "@t3tools/contracts/unifiedPush";
 import { makeAggregateState } from "@t3tools/shared/agentActivityAggregate";
 import {
   androidAgentActivityData,

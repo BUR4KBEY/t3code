@@ -12,7 +12,9 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderInstanceId, ProviderSecretLimits, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderSecretLimits } from "@t3tools/contracts/providerSecrets";
 import {
   formatSavedSecretMention,
   maskSecret,
@@ -21,7 +23,8 @@ import {
 } from "@t3tools/shared/savedSecrets";
 import { T3UIKit } from "app-t3uikit";
 import * as Redacted from "effect/Redacted";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";

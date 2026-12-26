@@ -1,4 +1,4 @@
-import type { OrchestrationV2AgentDevenv } from "@t3tools/contracts";
+import type { OrchestrationV2AgentDevenv } from "@t3tools/contracts/orchestrationV2";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- One bounded synchronous /proc read, like the cgroup helpers in AcpSessionRuntime.ts.
 import * as NodeFS from "node:fs";
 

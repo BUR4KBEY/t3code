@@ -3,7 +3,8 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { HttpClient, HttpClientError } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 
 import { buildDiscordReleaseAnnouncement, postDiscordWebhook } from "./notify-discord-release.ts";
 

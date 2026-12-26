@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ProviderSecretSaveInput,
-  ProviderSecretsError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSecretSaveInput, ProviderSecretsError } from "@t3tools/contracts/providerSecrets";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

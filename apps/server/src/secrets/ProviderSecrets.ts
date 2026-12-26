@@ -1,11 +1,11 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type ProviderInstanceId,
   type ProviderSecretRemoveInput,
   type ProviderSecretSaveInput,
   ProviderSecretsError,
   type ProviderSecretsResult,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSecrets";
 import { findPastedSecret, savedSecretName } from "@t3tools/shared/savedSecrets";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

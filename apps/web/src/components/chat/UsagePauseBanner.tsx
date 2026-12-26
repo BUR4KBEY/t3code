@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { type OrchestrationV2UsagePause } from "@t3tools/contracts";
+import type { OrchestrationV2UsagePause } from "@t3tools/contracts/orchestrationV2";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { PauseCircleIcon } from "lucide-react";
 import { useState } from "react";

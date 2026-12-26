@@ -9,17 +9,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
+import * as AcpErrors from "effect-acp/errors";
 
 import {
   extractOmpElicitationForm,
   extractOmpSubagentUpdates,
-  isOmpCommand,
   makeOmpBridgeHost,
   omitsOmpToolRow,
   ompOutageRetryAt,
   ompUsageLimitResetAt,
   restoreFolderNames,
 } from "./ompAcp.ts";
+import { isOmpCommand } from "../settings.ts";
+import { acpRegistryPromptFailure } from "./adapter.ts";
 
 describe("extractOmpElicitationForm", () => {
   const otherField = (title: string) => ({
@@ -196,6 +198,25 @@ describe("ompUsageLimitResetAt", () => {
       ompUsageLimitResetAt("Provider request failed: 500 retry-after-ms=1000", now),
     );
     assert.isUndefined(ompUsageLimitResetAt("Provider request failed: 429 slow down", now));
+  });
+});
+
+describe("acpRegistryPromptFailure for omp", () => {
+  const failure = (code: number, errorMessage: string, data?: unknown) =>
+    acpRegistryPromptFailure("omp", new AcpErrors.AcpRequestError({ code, errorMessage, data }));
+  it("resumes after a relayed 429 but not after other internal errors", () => {
+    const limited = failure(-32603, "Provider request failed: 429 slow down retry-after-ms=60000");
+    assert.equal(limited.class, "usage_limit");
+    assert.equal(limited.retryable, true);
+    assert.isString(limited.resetAt);
+    assert.equal(failure(-32603, "Provider request failed: 400 bad").class, "provider_error");
+  });
+  it("prefers ACP's own reset time over the hint in the message", () => {
+    const limited = failure(-32003, "429 retry-after-ms=60000", {
+      resetsAt: "2099-10-09T09:00:00Z",
+    });
+    assert.equal(limited.class, "usage_limit");
+    assert.equal(limited.resetAt, "2099-10-09T09:00:00.000Z");
   });
 });
 

@@ -630,7 +630,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     ) {
       return yield* new HttpApiError.Unauthorized({});
     }
-    return;
+    return { dnsMissing: false };
   }
   if (
     verified.action !== "recover" ||
@@ -639,6 +639,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
+  return { dnsMissing: verified.dnsMissing === true };
 });
 
 export const registerEnvironmentTunnelRecovery = Effect.fn(
@@ -687,7 +688,9 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
   readonly environmentId: string;
   readonly environmentPublicKey: string;
   readonly origin: RelayManagedEndpointOrigin;
+  readonly dnsMissing: boolean;
 }) {
+  yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.dns_missing": input.dnsMissing });
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -707,7 +710,8 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     userId: input.userId,
     environmentId: input.environmentId,
     origin: input.origin,
-    reuseReadyTunnel: true,
+    // Reuse trusts the stored DNS record; a full provision restores it on the same tunnel.
+    reuseReadyTunnel: !input.dnsMissing,
   });
   const recoveredTunnelId = recovered.runtime.tunnelId;
   if (
@@ -1520,12 +1524,6 @@ export const layerServerApi = HttpApiBuilder.group(
               reason: "invalid_signature_or_payload",
               traceId,
             }),
-          DpopProofReplayPersistenceError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "persistence_failed",
-              traceId,
-            }),
           ApnsDeliveryJobQueuePayloadInvalid: (_error, traceId) =>
             new RelayInternalError({
               code: "internal_error",
@@ -1662,7 +1660,7 @@ export const layerServerApi = HttpApiBuilder.group(
             if (principal.environmentId !== params.environmentId) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            yield* verifyEnvironmentTunnelRecoveryProof({
+            const { dnsMissing } = yield* verifyEnvironmentTunnelRecoveryProof({
               action: "recover",
               proof: payload.proof,
               userId: payload.cloudUserId,
@@ -1676,6 +1674,7 @@ export const layerServerApi = HttpApiBuilder.group(
               environmentId: params.environmentId,
               environmentPublicKey: principal.environmentPublicKey,
               origin: payload.origin,
+              dnsMissing,
             });
           },
           Effect.tapError(appendCloudflareRetryAfter),

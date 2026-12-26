@@ -4,7 +4,7 @@ A personal fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) for c
 
 For what T3 Code is, how to use it, and the official downloads, read the [upstream README](https://github.com/pingdotgg/t3code#readme). This file only covers how the fork differs.
 
-The fork follows upstream nightly releases. `main` is the newest upstream nightly tag with this fork's commits on top, and it is rebased (and force-pushed) every time it moves to a newer nightly.
+The fork follows upstream nightly releases. Nightly update PRs bring the upstream tag into the fork and pin the Arch package to the matching AppImage. Use a merge commit for these PRs: the package checks that the tag is an ancestor of `main`.
 
 ## What the fork adds
 
@@ -114,8 +114,6 @@ Upstream ignores what omp reports outside ACP's own updates, so a long provider 
 - **Skills**: `$name` anywhere in a message runs the skill, sent to omp as `/skill:name`. Namespaced skills (`team/name`) stay in the `/` menu.
 
 Fast Mode is temporary. omp has no ACP option for it yet, so the bridge extension sets it. [can1357/oh-my-pi#9080](https://github.com/can1357/oh-my-pi/pull/9080) proposes a native `fast` option; T3 hides its own switch when omp offers that one. omp will offer it only to clients that announce `session.configOptions.boolean`, which T3 does not do yet. When it lands, announce that and delete `withFastMode` and `requestFast` in `ompAcp.ts` and `answerFast` in `ompBridgeExtension.ts`.
-
-Upstream [#57531](https://github.com/pingdotgg/t3code/pull/57531) also turns ACP skill commands into `$` skills (from `SKILL.md` metadata, which omp does not send) and touches the same two functions, `normalizeAcpRegistryCommands` and the skill mention rewrite. Expect a conflict there on a rebase.
 
 ### omp rewind, forks, T3 actions and provider outages
 

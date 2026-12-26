@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { createContext, type MouseEvent } from "react";
 

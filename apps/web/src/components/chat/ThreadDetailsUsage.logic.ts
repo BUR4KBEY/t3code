@@ -1,16 +1,20 @@
 import {
-  EnvironmentId,
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
+import { EnvironmentId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-  type RunId,
-  type ThreadId,
-  type ThreadTokenUsageSnapshot,
   type OrchestrationV2ProviderTurnTokenUsage,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -22,7 +26,7 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadOutline, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 
 type Cost = NonNullable<ThreadTokenUsageSnapshot["cost"]>;
@@ -49,7 +53,7 @@ export function formatSessionCostRow(
 }
 
 export function resolveSessionCost(
-  projection: ThreadStructure,
+  projection: ThreadOutline,
   descendants: readonly OrchestrationV2ThreadShell[],
   remote: ReadonlyArray<{
     runId: RunId | null;
@@ -167,6 +171,20 @@ export function resolvePromptCacheWindow(
     DateTime.toEpochMillis(output.startedAt),
   );
 }
+
+/** Reads the thread's rows, so call it through `useThreadStructureValue`. */
+export const selectPromptCacheWindow = (structure: ThreadStructure | null) =>
+  structure &&
+  resolvePromptCacheWindow(
+    structure,
+    latestProviderTurnTokenUsage(
+      keptProviderTurns(structure),
+      structure,
+      structure.providerThreads.find(
+        (entry) => entry.id === structure.thread.activeProviderThreadId,
+      ),
+    ),
+  );
 
 function estimateCacheWindow(model: string, startedAt: number): PromptCacheWindow | null {
   if (/^(?:anthropic\/)?claude-/i.test(model)) {
