@@ -3,7 +3,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
+import {
+  type SecretLifetime,
+  secretLifetimes,
+  secretLimits,
+  secretNameConflict,
+  secretThreadOnly,
+} from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
   formatSavedSecretMention,
@@ -31,6 +37,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Switch } from "./ui/switch";
 
 /** Hands a value to the agent's own secret store. Mount it per value, keyed, so none outlives its question. */
 export function SaveSecretDialog(props: {
@@ -50,7 +57,8 @@ export function SaveSecretDialog(props: {
   const formId = useId();
   const [rawName, setRawName] = useState(props.suggestedName);
   const [typedValue, setTypedValue] = useState("");
-  const [lifetimeId, setLifetimeId] = useState<"forever" | "hour" | "day" | "thread">("forever");
+  const [lifetime, setLifetime] = useState<SecretLifetime>(secretLifetimes[0]);
+  const [threadOnly, setThreadOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = useAtomCommand(serverEnvironment.saveProviderSecret, { reportFailure: false });
@@ -63,12 +71,12 @@ export function SaveSecretDialog(props: {
   const saved = listing.data;
   const name = savedSecretName(rawName);
   const value = props.pastedValue ?? typedValue;
-  const lifetimes = secretLifetimes(props.threadId);
-  const lifetime = lifetimes.find((choice) => choice.id === lifetimeId);
+  const temporary = secretLimits(lifetime, threadOnly ? props.threadId : undefined);
   const temporarySupported = saved?.temporarySupported === true;
   // A server without support would drop the limit and keep the secret for good.
-  const lifetimeUnavailable =
-    lifetime === undefined || (lifetime.temporary !== undefined && !temporarySupported);
+  const limitsUnavailable =
+    (threadOnly && props.threadId === undefined) ||
+    (temporary !== undefined && !temporarySupported);
   const sameName = saved?.secrets.find((secret) => secret.name === name);
   const sameNameExpired = useDeadlinePassed(
     sameName?.expiresAt === undefined ? null : Date.parse(sameName.expiresAt),
@@ -76,17 +84,16 @@ export function SaveSecretDialog(props: {
   const nameTaken = sameName !== undefined && !sameNameExpired;
   const conflicts =
     nameTaken &&
-    (lifetime?.temporary !== undefined ||
+    (temporary !== undefined ||
       sameName.expiresAt !== undefined ||
       sameName.threadId !== undefined);
   const replaces = nameTaken && !conflicts;
-  const blocked =
-    saving || !saved || name === "" || value === "" || conflicts || lifetimeUnavailable;
+  const blocked = saving || !saved || name === "" || value === "" || conflicts || limitsUnavailable;
   const problem =
     error ??
     (conflicts
       ? m(secretNameConflict)
-      : lifetimeUnavailable || (!saved && !listing.isPending)
+      : limitsUnavailable || (!saved && !listing.isPending)
         ? gt`Temporary secrets are not available right now.`
         : null);
 
@@ -100,7 +107,7 @@ export function SaveSecretDialog(props: {
         instanceId: props.instanceId,
         name,
         value: Redacted.make(value),
-        ...(lifetime.temporary === undefined ? {} : { temporary: lifetime.temporary }),
+        ...(temporary === undefined ? {} : { temporary }),
       },
     });
     setSaving(false);
@@ -176,18 +183,22 @@ export function SaveSecretDialog(props: {
                 />
               </label>
             ) : null}
-            {temporarySupported || lifetimeId !== "forever" ? (
+            {temporarySupported || temporary !== undefined ? (
               <div className="grid gap-1.5 text-sm">
                 <label htmlFor={`${formId}-lifetime`}>
                   <T context="how long a saved secret is kept">Lifetime</T>
                 </label>
                 <Select
-                  value={lifetimeId}
+                  value={lifetime.id}
                   disabled={saving}
-                  items={lifetimes.map((choice) => ({ value: choice.id, label: m(choice.label) }))}
+                  items={secretLifetimes.map((choice) => ({
+                    value: choice.id,
+                    label: m(choice.label),
+                  }))}
                   onValueChange={(next) => {
-                    if (next === null) return;
-                    setLifetimeId(next);
+                    const choice = secretLifetimes.find((item) => item.id === next);
+                    if (choice === undefined) return;
+                    setLifetime(choice);
                     setError(null);
                   }}
                 >
@@ -195,7 +206,7 @@ export function SaveSecretDialog(props: {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectPopup>
-                    {lifetimes.map((choice) => (
+                    {secretLifetimes.map((choice) => (
                       <SelectItem key={choice.id} value={choice.id}>
                         {m(choice.label)}
                       </SelectItem>
@@ -203,6 +214,20 @@ export function SaveSecretDialog(props: {
                   </SelectPopup>
                 </Select>
               </div>
+            ) : null}
+            {props.threadId !== undefined && (temporarySupported || threadOnly) ? (
+              <label className="flex items-center justify-between gap-3 text-sm">
+                {m(secretThreadOnly)}
+                <Switch
+                  size="sm"
+                  checked={threadOnly}
+                  disabled={saving}
+                  onCheckedChange={(checked) => {
+                    setThreadOnly(checked);
+                    setError(null);
+                  }}
+                />
+              </label>
             ) : null}
             <div className="grid gap-1 text-xs text-muted-foreground">
               {name === "" || conflicts ? null : (

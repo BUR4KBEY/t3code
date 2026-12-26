@@ -5013,7 +5013,10 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
-  "a9d2daacf47c254a": "Hasta que lo elimine",
+  "50c27ffb6b6959fc": "Sin límite de tiempo",
+  "8ad8e36589d5f16d": "Duración",
+  "f67581b0d25e4cd7": "Disponible en",
+  "a5c510be6394cee8": "Todos los hilos",
   "c02262bdf4551355": "24 horas",
   "3a0233d207949831": "Solo este hilo",
   "6703b359a451fac0": "Elige otro nombre o elimina primero el secreto existente.",

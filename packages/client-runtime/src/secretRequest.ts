@@ -4,6 +4,7 @@ import {
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
+  type ProviderSecretLimits,
   type ProviderSecretsResult,
   type ThreadId,
   type SecretProviderId,
@@ -21,19 +22,19 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const lifetimes = [
-  { id: "forever", label: msg("Until I remove it"), temporary: undefined },
+export const secretLifetimes = [
+  { id: "forever", label: msg("No time limit"), temporary: undefined },
   { id: "hour", label: msg("1 hour"), temporary: { ttlHours: 1 } },
   { id: "day", label: msg("24 hours"), temporary: { ttlHours: 24 } },
 ] as const;
 
-export const secretLifetimes = (threadId: ThreadId | undefined) =>
-  threadId === undefined
-    ? lifetimes
-    : ([
-        ...lifetimes,
-        { id: "thread", label: msg("This thread only"), temporary: { threadId } },
-      ] as const);
+export const secretThreadOnly = msg("This thread only");
+
+export type SecretLifetime = (typeof secretLifetimes)[number];
+
+export function secretLimits(lifetime: SecretLifetime, threadId?: ThreadId): ProviderSecretLimits {
+  return threadId === undefined ? lifetime.temporary : { ...lifetime.temporary, threadId };
+}
 
 export const secretNameConflict = msg("Choose another name or remove the existing secret first.");
 

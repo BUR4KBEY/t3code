@@ -4966,7 +4966,10 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
-  "a9d2daacf47c254a": "Tills jag tar bort den",
+  "50c27ffb6b6959fc": "Ingen tidsgräns",
+  "8ad8e36589d5f16d": "Giltighetstid",
+  "f67581b0d25e4cd7": "Tillgänglig i",
+  "a5c510be6394cee8": "Alla trådar",
   "c02262bdf4551355": "24 timmar",
   "3a0233d207949831": "Endast den här tråden",
   "6703b359a451fac0": "Välj ett annat namn eller ta först bort den befintliga hemligheten.",

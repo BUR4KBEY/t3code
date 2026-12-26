@@ -5161,7 +5161,10 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
-  "a9d2daacf47c254a": "Do usunięcia",
+  "50c27ffb6b6959fc": "Bez limitu czasu",
+  "8ad8e36589d5f16d": "Okres ważności",
+  "f67581b0d25e4cd7": "Dostępność",
+  "a5c510be6394cee8": "Wszystkie wątki",
   "c02262bdf4551355": "24 godziny",
   "3a0233d207949831": "Tylko ten wątek",
   "6703b359a451fac0": "Wybierz inną nazwę lub najpierw usuń istniejący sekret.",

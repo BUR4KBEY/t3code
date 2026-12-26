@@ -35,14 +35,17 @@ function SecretLimit({ secret }: { readonly secret: ProviderSecretsResult["secre
   const expired = useDeadlinePassed(expiresAt === undefined ? null : Date.parse(expiresAt));
   if (threadId === undefined && expiresAt === undefined) return null;
   return (
-    <span className="text-xs text-muted-foreground">
-      {expiresAt === undefined
-        ? gt`One thread only`
-        : expired
-          ? gt`Expired`
-          : gt`Expires ${{
-              time: formatUpcomingTimestamp(expiresAt, timestampFormat, undefined, undefined, m),
-            }}`}
+    <span className="grid text-end text-xs text-muted-foreground">
+      {threadId === undefined ? null : <span>{gt`One thread only`}</span>}
+      {expiresAt === undefined ? null : (
+        <span>
+          {expired
+            ? gt`Expired`
+            : gt`Expires ${{
+                time: formatUpcomingTimestamp(expiresAt, timestampFormat, undefined, undefined, m),
+              }}`}
+        </span>
+      )}
     </span>
   );
 }

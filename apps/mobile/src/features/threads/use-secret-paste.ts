@@ -1,9 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
+import {
+  type SecretLifetime,
+  secretLifetimes,
+  secretLimits,
+  secretNameConflict,
+  secretThreadOnly,
+} from "@t3tools/client-runtime/secret-request";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   ProviderInstanceId,
+  ProviderSecretLimits,
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -70,19 +77,28 @@ function promptForSecret(
   );
 }
 
-type SecretLifetime = ReturnType<typeof secretLifetimes>[number];
-
-function promptForLifetime(threadId: ThreadId, m: MessageResolver): Promise<SecretLifetime | null> {
-  return new Promise((resolve) =>
-    Dialog.choose(
-      m(msg("Save secret")),
-      secretLifetimes(threadId).map((lifetime) => ({
-        text: m(lifetime.label),
-        onPress: () => resolve(lifetime),
-      })),
-      () => resolve(null),
-    ),
+async function promptForLimits(threadId: ThreadId, m: MessageResolver) {
+  const duration = Promise.withResolvers<SecretLifetime | null>();
+  Dialog.choose(
+    m(msg("Lifetime")),
+    secretLifetimes.map((choice) => ({
+      text: m(choice.label),
+      onPress: () => duration.resolve(choice),
+    })),
+    () => duration.resolve(null),
   );
+  const lifetime = await duration.promise;
+  if (lifetime === null) return null;
+  const scope = Promise.withResolvers<ProviderSecretLimits | null>();
+  Dialog.choose(
+    m(msg("Available in")),
+    [
+      { text: m(msg("All threads")), onPress: () => scope.resolve(secretLimits(lifetime)) },
+      { text: m(secretThreadOnly), onPress: () => scope.resolve(secretLimits(lifetime, threadId)) },
+    ],
+    () => scope.resolve(null),
+  );
+  return scope.promise;
 }
 
 /** Asks until the credential is saved, kept or dropped; a failed save asks again with its reason. */
@@ -131,13 +147,13 @@ async function settleSecret(input: {
       notice = m(secretNameConflict);
       continue;
     }
-    let temporary: SecretLifetime["temporary"];
+    let temporary: ProviderSecretLimits;
     // A confirmed replacement was already chosen to be permanent.
     if (replacing !== name) {
       if (listed.value.temporarySupported === true) {
-        const lifetime = await promptForLifetime(threadId, m);
-        if (lifetime === null) return null;
-        temporary = lifetime.temporary;
+        const limits = await promptForLimits(threadId, m);
+        if (limits === null) return null;
+        temporary = limits;
       }
       if (existing !== undefined) {
         if (temporary === undefined) {
@@ -168,7 +184,7 @@ async function settleSecret(input: {
     if (result._tag === "Success") {
       return {
         savedName: name,
-        threadOnly: temporary !== undefined && "threadId" in temporary,
+        threadOnly: temporary?.threadId !== undefined,
       };
     }
     notice = formatEnvironmentQueryError(result.cause, m);

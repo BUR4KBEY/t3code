@@ -485,7 +485,7 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
-  "a9d2daacf47c254a": "Hasta que lo elimine",
+  "50c27ffb6b6959fc": "Sin límite de tiempo",
   "51bc0e376d49308f": "1 hora",
   "c02262bdf4551355": "24 horas",
   "3a0233d207949831": "Solo este hilo",
