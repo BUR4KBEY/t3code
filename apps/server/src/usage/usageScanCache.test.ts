@@ -63,6 +63,22 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("keeps local midnight and distinct requests when aging transcript timestamps", () => {
+    const midnight = Date.parse("2026-01-01T00:00:00+05:45");
+    const records = [
+      record({ timestampMs: midnight - 1 }),
+      record({ timestampMs: midnight + 1, dedupeKey: "second" }),
+      record({ timestampMs: midnight + 2, dedupeKey: "recent" }),
+    ];
+    const files = cacheWith([["/session", midnight + 2, records]]);
+    const saved = parse(makeScanCacheWriter(midnight + 2)(files, {}));
+    expect(decodeScanCache(saved, TEST_FORMAT_MAP).get("/session")?.records).toEqual([
+      { ...records[0], timestampMs: midnight - 900_000 },
+      { ...records[1], timestampMs: midnight },
+      records[2],
+    ]);
+  });
+
   it("compacts when removals reach a quarter of the snapshot rows", () => {
     const files = cacheWith([
       ["/small", 100, []],

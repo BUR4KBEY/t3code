@@ -5,6 +5,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { readUsageCache } from "@t3tools/shared/usageCache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -631,8 +632,8 @@ describe("openCodeUsageReader", () => {
 
       // Disk cache file is written into stateDir so a cold restart can reuse it.
       yield* awaitOpenCodeUsageCachePersisted(stateDir);
-      const persisted = yield* fileSystem.readFileString(
-        path.join(stateDir, "usage-opencode-cache-v1.json"),
+      const persisted = yield* readUsageCache(
+        path.join(stateDir, "usage-opencode-cache-v1.json.zst"),
       );
       assert.include(persisted, "msg-cache-1");
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -701,7 +702,7 @@ describe("openCodeUsageReader", () => {
       // Rewrite the saved snapshot the way a server before the fix stored it: version 2, no cost.
       const [cacheName] = yield* fileSystem.readDirectory(stateDir);
       const cachePath = path.join(stateDir, cacheName!);
-      const cache = JSON.parse(yield* fileSystem.readFileString(cachePath)) as {
+      const cache = JSON.parse(yield* readUsageCache(cachePath)) as {
         version: number;
         databases: Record<string, { r: unknown[][] }>;
       };

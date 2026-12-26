@@ -42,6 +42,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { readUsageCache, writeUsageCache } from "@t3tools/shared/usageCache";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1020,7 +1021,10 @@ export const make = Effect.gen(function* () {
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
       const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
+        (filePath === scanCachePath || filePath === changesPath
+          ? readUsageCache(filePath).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+          : fileSystem.readFileString(filePath)
+        ).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
           Effect.catchCause(() => Effect.succeed("unreadable" as const)),
@@ -1066,28 +1070,33 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const legacy = decodeSnapshot(legacyDocument, pool);
-        for (const [path, entry] of legacy.files) {
-          if (decoded.has(path)) continue;
-          decoded.set(path, entry);
-          cacheDirty = true;
-        }
+        let legacyFiles = legacy.files;
         const changes =
           legacy.id === undefined ? null : yield* readDocument(`${legacyPath}.changes`);
         if (changes === "unreadable") {
           unmergedLegacyPaths.add(legacyPath);
         } else if (changes !== null) {
           const patch = decodeSnapshot(changes, pool);
-          if (patch.id === legacy.id) {
+          if (patch.id !== undefined && patch.id === legacy.id) {
+            // A missing path in the saved order is a deletion, not history to resurrect.
+            const oldBase = scanCacheBase(patch.id, legacy.files, legacy.paths);
+            const overlaid = new Map(legacy.files);
+            for (const [path, entry] of patch.files) overlaid.set(path, entry);
+            legacyFiles = oldBase.restoreOrder(overlaid, patch) ?? overlaid;
             for (const [path, entry] of patch.files) {
-              // An entry scanned again since the legacy snapshot is newer than the changes file.
               const loaded = decoded.get(path);
-              if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
+              if (loaded && loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
                 decoded.set(path, entry);
               }
             }
             legacyDocument = changes;
             cacheDirty = true;
           }
+        }
+        for (const [path, entry] of legacyFiles) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          cacheDirty = true;
         }
         if (document === null) {
           document = legacyDocument;
@@ -1306,13 +1315,17 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
+        const detailSinceMs = (yield* Clock.currentTimeMillis) - 90 * 86_400_000;
+        const contents = makeScanCacheWriter(detailSinceMs)(changes?.files ?? fileCache, {
           order: changes?.order,
           baseId: snapshot.id,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });
-        yield* writeCacheFile(changes === undefined ? scanCachePath : changesPath, contents);
+        yield* writeUsageCache(changes === undefined ? scanCachePath : changesPath, contents).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
         base = snapshot;
         persistedFileCacheVersion = snapshotFileCacheVersion;
         if (changes === undefined) yield* fileSystem.remove(changesPath).pipe(Effect.ignore);

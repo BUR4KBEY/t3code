@@ -8,7 +8,7 @@ import type {
   ProviderUsageReader,
   ProviderUsageScan,
 } from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { readUsageCache, writeUsageCache } from "@t3tools/shared/usageCache";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -61,12 +61,14 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
-  const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  const legacyPath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  const cachePath = `${legacyPath}.zst`;
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
   const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
+    readUsageCache(cachePath, legacyPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
       Effect.map((document) => {
@@ -81,7 +83,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+      Effect.flatMap((contents) => writeUsageCache(cachePath, contents, legacyPath)),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>

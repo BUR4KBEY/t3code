@@ -145,6 +145,7 @@
     "./httpReadiness": "./src/httpReadiness.ts",
     "./devHome": "./src/devHome.ts",
     "./devProxy": "./src/devProxy.ts",
+    "./usageCache": "./src/usageCache.ts",
     "./usageMerge": "./src/usageMerge.ts",
     "./wrappedEveryone": "./src/wrappedEveryone.ts",
     "./wrappedMachines": "./src/wrappedMachines.ts",
