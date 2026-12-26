@@ -24,9 +24,14 @@ const WRAPPERS = new Set(
 const HEADING = /^h[1-6]$/;
 const isBlockTag = (tagName: string) => tagName !== "br" && THREAD_FIND_BLOCK_TAGS.has(tagName);
 const isBlock = (node: Nodes) => node.type === "element" && isBlockTag(node.tagName);
+// ChatMarkdown's components for these drop the attributes they are given.
+const UNNUMBERED_BLOCKS = new Set(["blockquote", "details"]);
 
 export interface MarkdownPiece {
-  /** Some of the file's top-level blocks. Positions in it are offsets into `source`. */
+  /**
+   * Some of the file's top-level blocks. Positions in it are offsets into `source`, and
+   * `data-markdown-block` numbers its block elements, to find them again from the DOM.
+   */
   readonly tree: Root;
   /** The lines of the file from the first position in `tree` to the last. */
   readonly source: string;
@@ -38,6 +43,10 @@ export interface MarkdownPiece {
   readonly ids: readonly string[];
   /** The text of a block that is too large to render, to show in its place. */
   readonly plainText: string | undefined;
+  /** The pieces cut from the same blocks as this one, itself included, in order. */
+  readonly siblings: readonly MarkdownPiece[];
+  /** The blocks of all `siblings`, from `WordsBlocks.markedHast`. */
+  readonly markedTree: Root | null;
 }
 
 interface Sized {
@@ -121,7 +130,11 @@ function toContent(tree: Root, file: string): Content {
   const positioned: Nodes[] = [];
   let first = file.length;
   let last = 0;
+  let blocks = 0;
   const visit = (node: Nodes) => {
+    if (node.type === "element" && isBlock(node) && !UNNUMBERED_BLOCKS.has(node.tagName)) {
+      node.properties = { ...node.properties, dataMarkdownBlock: String(blocks++) };
+    }
     if (node.position) {
       positioned.push(node);
       first = Math.min(first, node.position.start.offset!);
@@ -161,14 +174,26 @@ class LazyPiece implements MarkdownPiece {
   readonly #read: (mathSearch: boolean) => Content;
   readonly #headingIds: () => readonly string[] | null;
   readonly #size: number;
+  readonly #siblings: () => readonly MarkdownPiece[];
+  readonly #markedTree: () => Root | null;
   constructor(
     size: number,
     read: (mathSearch: boolean) => Content,
     headingIds: () => readonly string[] | null,
+    siblings: () => readonly MarkdownPiece[],
+    markedTree: () => Root | null,
   ) {
     this.#size = size;
     this.#read = read;
     this.#headingIds = headingIds;
+    this.#siblings = siblings;
+    this.#markedTree = markedTree;
+  }
+  get siblings() {
+    return this.#siblings();
+  }
+  get markedTree() {
+    return this.#markedTree();
   }
   get #built() {
     return (this.#content ??= this.#read(false));
@@ -201,7 +226,7 @@ class LazyPiece implements MarkdownPiece {
  */
 export function markdownPieces(markdown: string, math: boolean): readonly MarkdownPiece[] {
   const text = maskMarkdownFrontmatter(markdown);
-  const { blocks, hast, headingIds } = wordsBlocks(text, math);
+  const { blocks, hast, headingIds, markedHast } = wordsBlocks(text, math);
   const read = (first: number, last: number, mathSearch: boolean) => {
     const tree = hast(first, last, mathSearch);
     transformMarkdownUrls(tree, markdownUrlTransform);
@@ -209,10 +234,11 @@ export function markdownPieces(markdown: string, math: boolean): readonly Markdo
   };
   const isCut = (index: number) =>
     blocks[index]!.tagName === undefined || isLargeWrapper(blocks[index]!);
-  return groups(blocks, isCut).flatMap(([first, last]): MarkdownPiece[] => {
+  return groups(blocks, isCut).flatMap(([first, last]): readonly MarkdownPiece[] => {
+    const markedTree = () => markedHast(first, last);
     if (isCut(first)) {
       const parts = cut(read(first, last, math).children);
-      return parts.map((children) => {
+      const pieces: readonly MarkdownPiece[] = parts.map((children) => {
         const tree: Root = { type: "root", children };
         const size = hastSize(tree);
         const content = toContent(tree, text);
@@ -220,101 +246,25 @@ export function markdownPieces(markdown: string, math: boolean): readonly Markdo
           size,
           () => content,
           () => null,
+          () => pieces,
+          markedTree,
         );
       });
+      return pieces;
     }
     let size = 0;
     for (let index = first; index < last; index++) size += blocks[index]!.size;
-    return [
+    const pieces: readonly MarkdownPiece[] = [
       new LazyPiece(
         size,
         (mathSearch) => toContent(read(first, last, mathSearch), text),
         () => headingIds(first, last),
+        () => pieces,
+        markedTree,
       ),
     ];
+    return pieces;
   });
-}
-
-/**
- * Where a line of rendered text is next written in `source`, whose escapes, entities and quote
- * markers rendering drops.
- */
-export function findRenderedLine(
-  source: string,
-  line: string,
-  from: number,
-): { readonly start: number; readonly end: number } | null {
-  const text = line.trim();
-  // The start of a long line is enough to find it, and keeps the pattern small.
-  const words = text.slice(0, 1000);
-  if (!words) return null;
-  const pattern = new RegExp(
-    words
-      .split(/\s+/)
-      .map((word) =>
-        word.replace(
-          /[^\p{L}\p{N}]/gu,
-          (mark) => `(?:\\\\?${mark.replace(/[\\^$.*+?()[\]{}|]/, "\\$&")}|&#?\\w+;)`,
-        ),
-      )
-      .join("[\\s>]+"),
-    "g",
-  );
-  pattern.lastIndex = from;
-  const match = pattern.exec(source);
-  // A few characters turn up everywhere, so far away they are some other text.
-  if (!match || (words.length < 12 && match.index - from > 500)) return null;
-  return { start: match.index, end: pattern.lastIndex + text.length - words.length };
-}
-
-const startsByPieces = new WeakMap<readonly MarkdownPiece[], readonly number[]>();
-
-/**
- * Where each piece's text starts in the file. Words gives only code blocks, links, list items and
- * math a position, so the text between those is found by reading the file along with it.
- * Footnotes show last wherever they are written, so they are left out.
- */
-export function markdownPieceStarts(
-  pieces: readonly MarkdownPiece[],
-  source: string,
-): readonly number[] {
-  const known = startsByPieces.get(pieces);
-  if (known) return known;
-  let cursor = 0;
-  const starts = pieces.map((piece) => {
-    let start = -1;
-    const visit = (node: Nodes) => {
-      if (node.type === "text") {
-        for (const line of node.value.split("\n")) {
-          const found = findRenderedLine(source, line, cursor);
-          if (!found) continue;
-          if (start < 0) start = found.start;
-          cursor = found.end;
-        }
-        return;
-      }
-      if (node.type !== "element" && node.type !== "root") return;
-      if (
-        node.type === "element" &&
-        (node.properties.dataFootnotes !== undefined ||
-          node.properties.dataFootnoteRef !== undefined)
-      ) {
-        return;
-      }
-      const { position } = node;
-      if (position) {
-        cursor = piece.start + position.start.offset!;
-        if (start < 0) start = cursor;
-      }
-      if (node.type === "root" || node.tagName !== "svg") node.children.forEach(visit);
-      if (position) cursor = piece.start + position.end.offset!;
-    };
-    const before = cursor;
-    visit(piece.tree);
-    return start < 0 ? before : start;
-  });
-  startsByPieces.set(pieces, starts);
-  return starts;
 }
 
 /** The piece and rendered id that a `#fragment` link scrolls to. */

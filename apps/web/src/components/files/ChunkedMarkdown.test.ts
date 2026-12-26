@@ -5,12 +5,8 @@ import type { Element, Nodes } from "hast";
 import { expect, it } from "vite-plus/test";
 
 import { renderedMarkdownText } from "./ChunkedMarkdown";
-import {
-  findMarkdownFragment,
-  type MarkdownPiece,
-  markdownPieces,
-  markdownPieceStarts,
-} from "./markdownPieces";
+import { findMarkdownFragment, type MarkdownPiece, markdownPieces } from "./markdownPieces";
+import { leafLines, shownLeaves } from "./markdownSelectionLines";
 
 const shownText = (markdown: string, windowsDrivePaths?: boolean) =>
   markdownPieces(markdown, false)
@@ -114,15 +110,30 @@ it("checks the task that was clicked, in any piece and in a footnote", () => {
   }
 });
 
-it("finds where pieces are written, past front matter, footnotes and respelled text", () => {
-  const file = `---\ntitle: Setup\n---\n\n# Setup\n\nOne[^a] &amp; two\\*.\n\n${filler}## Setup\n\nThree.\n\n${filler}## Last 1\n\n[^a]: Setup note.\n`;
-  const pieces = markdownPieces(file, false);
-  const starts = markdownPieceStarts(pieces, maskMarkdownFrontmatter(file));
-  const writtenAt = (href: string) =>
-    file.slice(starts[findMarkdownFragment(pieces, href)!.index]).split(/\n+/, 2);
-  expect(writtenAt("#setup")).toEqual(["Setup", "One[^a] &amp; two\\*."]);
-  expect(writtenAt("#setup-1")).toEqual(["Setup", "Three."]);
-  expect(writtenAt("#last-1")).toEqual(["Last 1", "[^a]: Setup note."]);
+it.each([
+  {
+    name: "respelled text beside hidden copies of it",
+    file: [
+      "---\ntitle: Same\n---\n\n# Same\n\nSame[^a] &amp; *more*\n(Same) \\*Same\\*\n",
+      "<!-- Same -->\n[Same]: https://example.com/Same\n",
+      "| [Same] | - |\n| --- | --- |\n| `Same` | - |\n",
+      "[^a]: Same\n\n<div>\n\n&copy; Same\n\n</div>\n\n&quot;Same&quot;\n",
+    ].join("\n"),
+    lines: [5, 7, 8, 13, 15, 21, 25],
+  },
+  {
+    name: "one wrapper cut into pieces",
+    file: `<div align="center">\n\n${`${filler}## Same\n\n`.repeat(3)}</div>`,
+    lines: [5, 9, 13],
+  },
+])("tells the source line of every copy of a text: $name", ({ file, lines }) => {
+  const source = maskMarkdownFrontmatter(file);
+  const found = markdownPieces(file, false).flatMap((piece) =>
+    shownLeaves(piece.tree)
+      .filter((leaf) => leaf.text.includes("Same"))
+      .map((leaf) => leafLines(piece, source, leaf, leaf.text.indexOf("Same"))),
+  );
+  expect(found).toEqual(lines.map((line) => [line, line]));
 });
 
 it("drops unsafe link protocols", () => {

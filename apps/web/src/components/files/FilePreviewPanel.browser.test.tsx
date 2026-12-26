@@ -1334,7 +1334,7 @@ describe("rendered Markdown citations", () => {
   it("cites the source lines behind a selection", async () => {
     using _settings = setup();
     const contents =
-      "# Title\n\nFirst paragraph\nwraps here.\n\n```ts\nconst answer = 42;\n```\n\nLast **bold** paragraph.\n\n- wraps here.\n";
+      "# Title\n\nFirst paragraph\nwraps here.\n\n```ts\nconst answer = 42;\n```\n\nLast **bold** paragraph.\n\n- wraps here.\n\nOpen `src/app.ts` &amp;\n`src/app.ts`: wraps here.\n\nFirst paragraph\nwraps here.\n";
     await using screen = await render(markdownPreview(false, contents, "notes.md"));
     await expect.element(screen.getByRole("heading", { name: "Title" })).toBeVisible();
     // Until highlighting loads, the code block is a hidden placeholder.
@@ -1373,6 +1373,22 @@ describe("rendered Markdown citations", () => {
     expect(await cite("wraps", "here", 1)).toEqual({
       rangeLabel: "L12",
       diff: "- wraps here.",
+      text: "",
+    });
+    expect(await cite("wraps", "here", 3)).toEqual({
+      rangeLabel: "L18",
+      diff: "wraps here.",
+      text: "",
+    });
+    expect(await cite("&", "&")).toEqual({
+      rangeLabel: "L14",
+      diff: "Open `src/app.ts` &amp;",
+      text: "",
+    });
+    // Both chips show only the file's name.
+    expect(await cite("app.ts", "app.ts", 1)).toEqual({
+      rangeLabel: "L15",
+      diff: "`src/app.ts`: wraps here.",
       text: "",
     });
     expect(await cite("answer", "42")).toEqual({

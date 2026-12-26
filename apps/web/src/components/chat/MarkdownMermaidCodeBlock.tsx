@@ -15,6 +15,7 @@ export function MarkdownMermaidCodeBlock({
   theme,
   isStreaming,
   onExpand,
+  sourceBlock,
   children,
 }: {
   code: string;
@@ -22,6 +23,7 @@ export function MarkdownMermaidCodeBlock({
   theme: "light" | "dark";
   isStreaming: boolean;
   onExpand: (imageUrl: string) => void;
+  sourceBlock?: string | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -41,6 +43,7 @@ export function MarkdownMermaidCodeBlock({
       isStreaming={isStreaming}
       canWrap={!showDiagram}
       diagram={showDiagram}
+      sourceBlock={sourceBlock}
       viewToggle={
         canShowDiagram ? (
           <SharedTooltipTrigger
