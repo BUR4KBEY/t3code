@@ -1,3 +1,4 @@
+import { formatUsd } from "@t3tools/shared/usageFormat";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
 import { FAMILIES, familyColor, familyLogo, familyName, shownFamilies } from "./families";
@@ -5,7 +6,6 @@ import {
   CARD_INSET,
   type CardFrame,
   type CardLayout,
-  exportScenePng,
   fit,
   inkBounds,
   measure,
@@ -32,6 +32,7 @@ export interface ShareCardCopy {
   readonly wrapped: string;
   readonly workdayHours: string;
   readonly busiestHour: string;
+  readonly yearlyCost: string;
 }
 
 const SANS_TRACK = -0.05;
@@ -39,13 +40,15 @@ const NAME_TRACK = -0.045;
 /** Inter's capitals as a part of the font size, to set "Code" as tall as the T3 beside it. */
 const CAP_HEIGHT = 0.727;
 
-/** The image people post. It names public models only: no projects, computers or money. */
+/** The image people post. Only public models, never projects or computers. */
 export function buildShareCard(
   report: WrappedReport,
   layout: CardLayout,
   frame: CardFrame,
   copy: ShareCardCopy,
+  showCosts: boolean,
 ): Scene {
+  const cost = showCosts ? report.yearlyCost : undefined;
   const port = layout === "port";
   const { width: W, height: H, pad: edge, r } = CARD_INSET[layout];
   const gap = 14;
@@ -111,9 +114,13 @@ export function buildShareCard(
   );
 
   /* Main model and the year in Claude and Codex. */
-  const hero: Rect = port
-    ? { x: edge, y: edge + band, w: W - edge * 2, h: 600 }
-    : { x: edge, y: edge + band, w: 790, h: H - edge * 2 - band };
+  const costSpace = cost ? gap + 136 + cost.models.length * 44 : 0;
+  const hero: Rect = {
+    x: edge,
+    y: edge + band,
+    w: port ? W - edge * 2 : 790,
+    h: port ? (cost ? 480 : 600) : H - edge * 2 - band - costSpace,
+  };
   tile(hero, "#13161F");
   const heroW = hero.w - pad * 2;
   const top = report.mainModel?.ranking[0];
@@ -121,7 +128,7 @@ export function buildShareCard(
   const logo = top ? familyLogo(top.model.family) : null;
   // The logo is as tall as a capital, with a gap after it.
   const beside = (size: number) => (logo ? size * 0.92 : 0);
-  const alone = fit(title, port ? 150 : 148, 700, SANS_TRACK, heroW);
+  const alone = fit(title, cost ? 104 : port ? 150 : 148, 700, SANS_TRACK, heroW);
   const together = measure(title, alone, 700, SANS_TRACK) + beside(alone);
   const titleSize = Math.min(alone, Math.floor((alone * heroW) / together));
   const titleBounds = inkBounds(title, titleSize, 700);
@@ -153,7 +160,7 @@ export function buildShareCard(
   if (top) {
     write(hero.x + pad, titleBase + below + 46, copy.mainModelDays, 34, 600, "#F4EFE6", heroW);
   }
-  const chartTop = titleBase + (top ? below + 88 : 56);
+  const chartTop = titleBase + (top ? below + (cost ? 68 : 88) : 56);
   const chartBottom = hero.y + hero.h - pad - 34;
   const families = report.families;
   if (families) {
@@ -225,9 +232,40 @@ export function buildShareCard(
   }
 
   /* The smaller tiles. A short history has no busiest hour yet, and the other rows share its room. */
+  const belowHero = hero.y + hero.h + gap;
+  if (cost) {
+    tile({ x: edge, y: belowHero, w: hero.w, h: costSpace - gap }, "#202747");
+    const x = edge + pad;
+    const amount = formatUsd(cost.totalUsd, copy.locale);
+    const amountSize = fit(amount, 58, 700, SANS_TRACK, heroW * 0.48);
+    write(x, belowHero + 74, copy.yearlyCost, 29, 600, "#F5F3FF", heroW * 0.49);
+    o.push(
+      text(x + heroW, belowHero + 74, amount, amountSize, 700, "#A7B6FF", {
+        anchor: "end",
+        track: SANS_TRACK,
+      }),
+    );
+    cost.models.forEach(({ name, usd }, index) => {
+      const base = belowHero + 132 + index * 44;
+      const value = formatUsd(usd, copy.locale);
+      write(x, base, name, 32, 600, "#F5F3FF", heroW * 0.58);
+      o.push(
+        text(x + heroW, base, value, fit(value, 32, 600, -0.025, heroW * 0.4), 600, "#D1D8FF", {
+          anchor: "end",
+          track: -0.025,
+        }),
+      );
+    });
+  }
+  const statsTop = belowHero + costSpace;
   const right: Rect = port
-    ? { x: edge, y: hero.y + hero.h + gap, w: hero.w, h: H - edge - hero.y - hero.h - gap }
-    : { x: hero.x + hero.w + gap, y: hero.y, w: W - edge * 2 - hero.w - gap, h: hero.h };
+    ? { x: edge, y: statsTop, w: hero.w, h: H - edge - statsTop }
+    : {
+        x: hero.x + hero.w + gap,
+        y: hero.y,
+        w: W - edge * 2 - hero.w - gap,
+        h: hero.h + costSpace,
+      };
   const rows = report.hours ? 4 : 3;
   const rowH = (right.h - gap * (rows - 1)) / rows;
   const row = (index: number) => right.y + index * (rowH + gap);
@@ -393,6 +431,3 @@ export function buildShareCard(
   }
   return { W, H, prims: o };
 }
-
-export const exportShareCard = (...args: Parameters<typeof buildShareCard>) =>
-  exportScenePng(() => buildShareCard(...args));

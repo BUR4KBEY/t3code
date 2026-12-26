@@ -1,18 +1,34 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
 import { T, useGT } from "gt-react";
-import { ChevronLeftIcon, CopyIcon, DownloadIcon, RotateCwIcon, ShareIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  CircleDollarSignIcon,
+  CopyIcon,
+  DownloadIcon,
+  RectangleVerticalIcon,
+  RotateCwIcon,
+  ShareIcon,
+} from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 
 import { Button } from "../ui/button";
-import { CARD_INSET, type CardFrame, exportFilename, fit, measure, type Scene } from "./scene";
+import {
+  CARD_INSET,
+  type CardFrame,
+  type CardLayout,
+  exportFilename,
+  exportScenePng,
+  fit,
+  measure,
+  type Scene,
+} from "./scene";
 
 /* The height of Button's `touch` size, and the least width of a control in the grid. */
 const TOUCH = 44;
 export const FRAME_PAIR_WIDTH = 2 * TOUCH + 2;
-const MIN_GRID_WIDTH = 2 * TOUCH + FRAME_PAIR_WIDTH + 2 * 8;
 
 export const clamp = (lo: number, v: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const cssVars = (vars: Record<string, string | number>): CSSProperties =>
@@ -73,31 +89,45 @@ export function transportBottom(h: number) {
 const captionSize = ({ w, h, portrait }: Vp) =>
   Math.round(portrait ? clamp(26, w * 0.082, 52) : clamp(26, Math.min(w * 0.032, h * 0.062), 60));
 
-export function finaleLayout(v: Vp) {
+/** The card follows the screen's shape until one is picked. */
+export function finaleLayout(v: Vp, picked: CardLayout | null = null) {
   const { w, h, m, portrait } = v;
+  const layout = picked ?? (portrait ? "port" : "land");
   const insets = readMobileInsets();
   const bar = !portrait && w >= 820;
   const gap = Math.round(clamp(10, h * 0.018, 18));
   const controlsBottom = transportBottom(h);
+  const headHeight = Math.ceil(Math.max(captionSize(v) * 1.1, bar ? CTL_H : TOUCH));
   const top = Math.round(
     (insets.top > 0 ? insets.top : isElectron ? 40 : clamp(16, h * 0.032, 34)) +
       gap +
-      captionSize(v) * 1.1 +
+      headHeight +
       gap,
   );
   const ctlGap = 10;
   const bottom = Math.round(controlsBottom + ctlGap + (bar ? TOUCH : TOUCH * 2 + 8 + 4));
   const side = portrait ? 16 : m;
-  const card = portrait ? CARD_INSET.port : CARD_INSET.land;
+  const card = CARD_INSET[layout];
   const aspect = card.width / card.height;
-  const cw = Math.max(120, Math.floor(Math.min(w - 2 * side, (h - top - bottom) * aspect)));
-  const ch = portrait ? cw / aspect : Math.round(cw / aspect);
+  const cw = Math.max(0, Math.floor(Math.min(w - 2 * side, (h - top - bottom) * aspect)));
+  const ch = layout === "port" ? cw / aspect : Math.round(cw / aspect);
   const cx = (w - cw) / 2;
   const cy = Math.round(top + (h - top - bottom - ch) / 2);
-  const edge = portrait
-    ? cx + (cw * card.pad) / card.width
-    : Math.round(Math.max(side, Math.min(cx, w / 2 - 420)));
-  return { bar, cw, ch, cx, cy, edge, ctlBottom: Math.round(controlsBottom + (TBTN - CTL_H) / 2) };
+  // The controls line up with the card, but a slim card must not squeeze them.
+  const cardEdge = portrait ? cx + (cw * card.pad) / card.width : cx;
+  const edge = Math.round(Math.max(side, Math.min(cardEdge, w / 2 - (bar ? 420 : 160))));
+  return {
+    layout,
+    bar,
+    cw,
+    ch,
+    cx,
+    cy,
+    edge,
+    headHeight,
+    headTop: cy - gap - headHeight,
+    ctlBottom: Math.round(controlsBottom + (TBTN - CTL_H) / 2),
+  };
 }
 
 export function smoothPath(pts: readonly (readonly [number, number])[]): string {
@@ -196,15 +226,16 @@ export function prefersReducedMotion(): boolean {
 /** Hands the card to the app around a web view, where a page cannot download a file. */
 export type ShareCardImage = (png: Blob, filename: string) => Promise<void>;
 
-/** The share card with everything to do with it: frame, copy, save, back and replay. */
+/** The share card with everything to do with it: shape, costs, frame, copy, save, back and replay. */
 export function CardStage({
   year,
   vp,
-  scene,
+  buildScene,
+  showCosts,
+  setShowCosts,
   caption,
   frame,
   setFrame,
-  exportPng,
   shareImage,
   saveImage,
   onBack,
@@ -213,12 +244,14 @@ export function CardStage({
 }: {
   readonly year: number;
   readonly vp: Vp;
-  readonly scene: Scene;
+  /** Draws both the preview and the PNG, so what is shown is what is shared. */
+  readonly buildScene: (layout: CardLayout) => Scene;
+  readonly showCosts: boolean | undefined;
+  readonly setShowCosts: (show: boolean) => void;
   /** A sentence over the card. It is not part of the picture. */
   readonly caption: string;
   readonly frame: CardFrame;
   readonly setFrame: (next: CardFrame) => void;
-  readonly exportPng: () => Promise<Blob>;
   /** Replaces the download inside a phone app. */
   readonly shareImage?: ShareCardImage | undefined;
   /** Replaces copying where the app can save the card itself. */
@@ -228,8 +261,12 @@ export function CardStage({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { w, portrait } = vp;
-  const { bar, cw, ch, cx, cy, edge, ctlBottom } = finaleLayout(vp);
+  const [picked, setPicked] = useState<CardLayout | null>(null);
+  const { layout, bar, cw, ch, cx, cy, edge, headHeight, headTop, ctlBottom } = finaleLayout(
+    vp,
+    picked,
+  );
+  const exportPng = () => exportScenePng(() => buildScene(layout));
   const [note, setNote] = useState<{ action: "copy" | "save"; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const noteTimer = useRef(0);
@@ -284,7 +321,7 @@ export function CardStage({
       return true;
     });
 
-  const gridEdge = portrait ? Math.min(edge, (w - MIN_GRID_WIDTH) / 2) : cx;
+  const room = vp.w - 2 * edge;
   const saveLabel = shareImage
     ? gt`Share`
     : bar
@@ -299,7 +336,7 @@ export function CardStage({
   const widest = Math.max(
     ...[gt`Close`, copyLabel, saveLabel].map((label) => 42 + measure(label, 13, 500, 0)),
   );
-  const iconsOnly = !bar && widest * 3 + 16 > w - 2 * gridEdge;
+  const iconsOnly = !bar && widest * 3 + 16 > room;
   const size = bar ? "lg" : "touch";
   const said = (action: "copy" | "save", label: string) =>
     note?.action === action
@@ -311,6 +348,29 @@ export function CardStage({
       : iconsOnly
         ? null
         : label;
+
+  const toggles = [
+    {
+      label: gt`Portrait`,
+      icon: <RectangleVerticalIcon />,
+      on: layout === "port",
+      flip: () => setPicked(layout === "port" ? "land" : "port"),
+    },
+    ...(showCosts !== undefined
+      ? [
+          {
+            label: gt`Show costs`,
+            icon: <CircleDollarSignIcon />,
+            on: showCosts,
+            flip: () => setShowCosts(!showCosts),
+          },
+        ]
+      : []),
+  ];
+  // The toggles keep their words only where the caption still fits beside them at full size.
+  const namedWidth = toggles.reduce((sum, { label }) => sum + 64 + measure(label, 14, 500, 0), 8);
+  const toggleIcons = namedWidth + measure(caption, captionSize(vp), 700, -0.05) > room;
+  const captionRoom = room - (toggleIcons ? toggles.length * (TOUCH + 8) + 8 : namedWidth);
 
   const close = (
     <Button variant="secondary" size={size} onClick={onClose}>
@@ -358,31 +418,47 @@ export function CardStage({
 
   return (
     <div className="hz-stage">
-      <h2
-        className="hz-abs"
-        style={{
-          left: cx,
-          width: cw,
-          top: cy - captionSize(vp) * 1.1 - Math.round(clamp(10, vp.h * 0.018, 18)),
-          margin: 0,
-          fontSize: fit(caption, captionSize(vp), 700, -0.05, cw),
-          fontWeight: 700,
-          lineHeight: 1.1,
-          letterSpacing: "-0.05em",
-          whiteSpace: "nowrap",
-        }}
+      <div
+        className="hz-card-head"
+        style={{ left: edge, right: edge, top: headTop, height: headHeight }}
       >
-        <span className="hz-mask">
-          <span className="hz-up" style={d(260)}>
-            {caption}
+        <h2
+          style={{
+            margin: 0,
+            fontSize: fit(caption, captionSize(vp), 700, -0.05, captionRoom),
+            fontWeight: 700,
+            lineHeight: 1.1,
+            letterSpacing: "-0.05em",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span className="hz-mask">
+            <span className="hz-up" style={d(260)}>
+              {caption}
+            </span>
           </span>
-        </span>
-      </h2>
+        </h2>
+        <div className="hz-toggles hz-fade" style={d(620)}>
+          {toggles.map(({ label, icon, on, flip }) => (
+            <Button
+              key={label}
+              variant="secondary"
+              size={toggleIcons ? (bar ? "icon-lg" : "icon-xl") : size}
+              aria-label={label}
+              aria-pressed={on}
+              onClick={flip}
+            >
+              {icon}
+              {toggleIcons ? null : label}
+            </Button>
+          ))}
+        </div>
+      </div>
       <div className="hz-card-wrap" style={{ left: cx, top: cy }}>
         <div className="hz-card" style={{ width: cw, height: ch, borderRadius: 24 }}>
           <SceneSvg
-            scene={scene}
-            id={`card-${portrait ? "port" : "land"}-${frame}`}
+            scene={buildScene(layout)}
+            id={`card-${layout}-${frame}`}
             label={gt`T3 Code Wrapped ${{ year }} share card`}
           />
         </div>
@@ -401,7 +477,7 @@ export function CardStage({
       ) : (
         <div
           className="hz-ctl-grid hz-fade"
-          style={{ left: gridEdge, right: gridEdge, top: cy + ch + 10, ...d(620) }}
+          style={{ left: edge, right: edge, top: cy + ch + 10, ...d(620) }}
         >
           <div className="hz-ctl-actions">
             {close}

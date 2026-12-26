@@ -228,6 +228,18 @@ export interface WrappedReport {
   };
   /** The same spend by machine, beside what the agents there cost in every tool. */
   readonly machines?: WrappedMachines;
+  /**
+   * API-price USD over the last 365 local days in every tool, as Usage adds it up. Unlike the rest
+   * of the report it follows today's date.
+   */
+  readonly yearlyCost?: {
+    readonly totalUsd: number;
+    /** First and last day (`YYYY-MM-DD`), both included. */
+    readonly since: string;
+    readonly until: string;
+    /** Up to 3 models, most first. One without a public name only counts in the total. */
+    readonly models: ReadonlyArray<{ readonly name: string; readonly usd: number }>;
+  };
   readonly title: WrappedTitle;
 }
 

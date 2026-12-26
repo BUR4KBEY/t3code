@@ -11,7 +11,7 @@ import { observeResize } from "~/lib/observeResize";
 import { Button } from "../ui/button";
 import * as format from "./format";
 import { type CardFrame, ensureWrappedFonts } from "./scene";
-import { buildShareCard, exportShareCard, type ShareCardCopy } from "./shareCard";
+import { buildShareCard, type ShareCardCopy } from "./shareCard";
 import {
   AgentsSlide,
   AwaySlide,
@@ -33,6 +33,7 @@ import {
   StartSlide,
   TitleSlide,
   WorkdaySlide,
+  YearlyCostSlide,
 } from "./slides";
 
 import {
@@ -98,6 +99,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
       { one: "agent hour in one day", other: "agent hours in one day" },
     )}`,
     busiestHour: gt`my busiest hour`,
+    yearlyCost: gt`API estimate · Last 365 days`,
     wrapped: gt`Wrapped ${{ year: String(report.year) }}`,
   };
 }
@@ -136,6 +138,7 @@ export function WrappedStory({
   } | null>(null);
   const [paused, setPaused] = useState(prefersReducedMotion);
   const [frame, setFrame] = useState<CardFrame>(appearance);
+  const [showCosts, setShowCosts] = useState(true);
   const [, setFontsReady] = useState(false);
   const swipe = useRef<{ x: number; y: number } | null>(null);
 
@@ -216,6 +219,8 @@ export function WrappedStory({
         return <SpendSlide {...props} />;
       case "machines":
         return <MachinesSlide {...props} />;
+      case "yearlyCost":
+        return <YearlyCostSlide {...props} />;
       case "launches":
         return <LaunchesSlide {...props} />;
       case "handoffs":
@@ -237,16 +242,16 @@ export function WrappedStory({
       case "title":
         return <TitleSlide {...props} />;
       case "finale": {
-        const layout = vp.portrait ? "port" : "land";
         return (
           <CardStage
             year={report.year}
             vp={vp}
-            scene={buildShareCard(report, layout, frame, shareCopy)}
+            showCosts={report.yearlyCost && showCosts}
+            setShowCosts={setShowCosts}
+            buildScene={(layout) => buildShareCard(report, layout, frame, shareCopy, showCosts)}
             caption={gt`See you next year.`}
             frame={frame}
             setFrame={setFrame}
-            exportPng={() => exportShareCard(report, layout, frame, shareCopy)}
             shareImage={shareImage}
             saveImage={saveImage}
             onBack={() => step(-1)}
