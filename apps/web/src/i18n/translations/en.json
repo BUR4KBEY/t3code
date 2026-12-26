@@ -455,6 +455,11 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "a9d2daacf47c254a": "Until I remove it",
+  "51bc0e376d49308f": "1 hour",
+  "c02262bdf4551355": "24 hours",
+  "3a0233d207949831": "This thread only",
+  "6703b359a451fac0": "Choose another name or remove the existing secret first.",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "ae5217891f33d8de": "Agent access for 24h",
   "e2e8254c030c566c": "Hidden from agent",
@@ -7681,6 +7686,7 @@
   "f8eb9982a2ef2897": "Open a surface",
   "15c3625e1fb38d6f": "Scroll tabs left",
   "9d797b98df95cd23": "Scroll tabs right",
+  "f97c7a28bd9b1160": "Temporary secrets are not available right now.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -9303,6 +9309,7 @@
   "27418c5d14b935cf": "Use letters, digits and underscores, starting with a letter or underscore.",
   "706af922fb7e59d9": "This message already has a key with that name.",
   "cabc718fa1a5c436": "Value",
+  "7e5501d877af2e50": "Lifetime",
   "34aabf4a37fed1e5": "Add a secret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
@@ -18202,6 +18209,8 @@
   "f3208165e06efd92": "Move down",
   "b6ad307ba765d6f4": "Edit name and options",
   "082c6baa31baf1c7": "Remove custom model",
+  "f62733d416618a5b": "One thread only",
+  "19664df1b3a6ccd9": ["Expires ", ["time"]],
   "6dd647ab5f06aad0": "Launch arguments",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR path",
   "edc61db5a86061b3": "Auto-compact after",

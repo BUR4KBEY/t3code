@@ -7,21 +7,45 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ProviderSecretsResult,
 } from "@t3tools/contracts";
 import { formatSavedSecretMention } from "@t3tools/shared/savedSecrets";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useClientSettings } from "../../hooks/useSettings";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { SaveSecretDialog } from "../SaveSecretDialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+
+function SecretLimit({ secret }: { readonly secret: ProviderSecretsResult["secrets"][number] }) {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const { expiresAt, threadId } = secret;
+  const expired = useDeadlinePassed(expiresAt === undefined ? null : Date.parse(expiresAt));
+  if (threadId === undefined && expiresAt === undefined) return null;
+  return (
+    <span className="text-xs text-muted-foreground">
+      {expiresAt === undefined
+        ? gt`One thread only`
+        : expired
+          ? gt`Expired`
+          : gt`Expires ${{
+              time: formatUpcomingTimestamp(expiresAt, timestampFormat, undefined, undefined, m),
+            }}`}
+    </span>
+  );
+}
 
 export function ProviderSecretsSection(props: {
   readonly environmentId: EnvironmentId;
@@ -90,15 +114,18 @@ export function ProviderSecretsSection(props: {
                 <code className="min-w-0 truncate font-mono text-xs">
                   {formatSavedSecretMention(secret.name)}
                 </code>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={!canManage}
-                  aria-label={gt`Remove ${{ mention: formatSavedSecretMention(secret.name) }}`}
-                  onClick={() => void removeSecret(secret.name)}
-                >
-                  <Trash2Icon aria-hidden />
-                </Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <SecretLimit secret={secret} />
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={!canManage}
+                    aria-label={gt`Remove ${{ mention: formatSavedSecretMention(secret.name) }}`}
+                    onClick={() => void removeSecret(secret.name)}
+                  >
+                    <Trash2Icon aria-hidden />
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>

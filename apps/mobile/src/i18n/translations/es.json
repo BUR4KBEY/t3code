@@ -5013,6 +5013,10 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
+  "a9d2daacf47c254a": "Hasta que lo elimine",
+  "c02262bdf4551355": "24 horas",
+  "3a0233d207949831": "Solo este hilo",
+  "6703b359a451fac0": "Elige otro nombre o elimina primero el secreto existente.",
   "56bee13ecd65205d": "Guardado de forma segura, nunca se muestra al agente",
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "e2e8254c030c566c": "Oculto para el agente",

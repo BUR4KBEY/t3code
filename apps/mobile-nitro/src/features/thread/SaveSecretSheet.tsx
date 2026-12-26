@@ -1,11 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   formatSavedSecretMention,
   maskSecret,
@@ -17,28 +18,33 @@ import * as Redacted from "effect/Redacted";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
+import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { RequestError, RequestField, RequestNote } from "./RequestCards.tsx";
 
 export type SaveSecretAnswer = { readonly name: string } | "text" | "cancel";
 
+type SecretLifetime = ReturnType<typeof secretLifetimes>[number];
+
 /** What the sheet shows. The value itself stays with the question that opened it. */
 interface SheetTarget {
   readonly session: number;
-  readonly environmentId: EnvironmentId;
+  /** The composer's thread, which can keep the secret to itself. */
+  readonly threadRef: ScopedThreadRef;
   readonly instanceId: ProviderInstanceId;
   readonly maskedValue: string;
   readonly name: string;
   readonly saving: boolean;
   readonly error: string | null;
-  readonly onSave: (name: string) => void;
+  readonly onSave: (name: string, temporary: SecretLifetime["temporary"]) => void;
   readonly onAnswer: (answer: SaveSecretAnswer) => void;
 }
 
@@ -49,7 +55,7 @@ let sessions = 0;
 const uikit = () => (native ??= new T3UIKit());
 
 interface SaveSecretQuestion {
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly instanceId: ProviderInstanceId;
   readonly secret: PastedSecret;
 }
@@ -66,7 +72,7 @@ export function askToSaveSecret(question: SaveSecretQuestion): Promise<SaveSecre
   return answer;
 }
 
-function ask({ environmentId, instanceId, secret }: SaveSecretQuestion): Promise<SaveSecretAnswer> {
+function ask({ threadRef, instanceId, secret }: SaveSecretQuestion): Promise<SaveSecretAnswer> {
   return new Promise((resolve) => {
     let answer: SaveSecretAnswer = "cancel";
     let open = false;
@@ -83,12 +89,20 @@ function ask({ environmentId, instanceId, secret }: SaveSecretQuestion): Promise
       target = { ...target, ...patch };
       appAtomRegistry.set(sheetTargetAtom, target);
     };
-    const save = async (name: string) => {
+    const save = async (name: string, temporary: SecretLifetime["temporary"]) => {
       update({ name, saving: true, error: null });
       const result = await runAtomCommand(
         appAtomRegistry,
         serverEnvironment.saveProviderSecret,
-        { environmentId, input: { instanceId, name, value: Redacted.make(secret.value) } },
+        {
+          environmentId: threadRef.environmentId,
+          input: {
+            instanceId,
+            name,
+            value: Redacted.make(secret.value),
+            ...(temporary === undefined ? {} : { temporary }),
+          },
+        },
         { reportFailure: false, reportDefect: false },
       );
       if (result._tag === "Success") {
@@ -124,13 +138,13 @@ function ask({ environmentId, instanceId, secret }: SaveSecretQuestion): Promise
     };
     let target: SheetTarget = {
       session: ++sessions,
-      environmentId,
+      threadRef,
       instanceId,
       maskedValue: maskSecret(secret.value),
       name: secret.suggestedName,
       saving: false,
       error: null,
-      onSave: (name) => void save(name),
+      onSave: (name, temporary) => void save(name, temporary),
       onAnswer: close,
     };
     appAtomRegistry.set(sheetTargetAtom, target);
@@ -159,17 +173,34 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
   const m = useMessages();
   const { target } = props;
   const [typedName, setTypedName] = useState(target.name);
-  const saved = useAtomValue(
-    serverEnvironment.providerSecrets({
-      environmentId: target.environmentId,
-      input: { instanceId: target.instanceId },
-    }),
-  );
+  const lifetimes = secretLifetimes(target.threadRef.threadId);
+  const [lifetime, setLifetime] = useState<SecretLifetime>(lifetimes[0]);
+  const [openedAt] = useState(() => Date.now());
+  const savedAtom = serverEnvironment.providerSecrets({
+    environmentId: target.threadRef.environmentId,
+    input: { instanceId: target.instanceId },
+  });
+  const saved = useAtomValue(savedAtom);
+  const list = AsyncResult.getOrElse(saved, () => null);
   const name = savedSecretName(typedName);
-  const replaces =
-    AsyncResult.getOrElse(saved, () => null)?.secrets.some((entry) => entry.name === name) === true;
-  // Until the list is in, saving could replace a secret without saying so.
+  const existing = list?.secrets.find(
+    (entry) =>
+      entry.name === name &&
+      (entry.expiresAt === undefined || Date.parse(entry.expiresAt) > openedAt),
+  );
+  const conflicts =
+    existing !== undefined &&
+    (lifetime.temporary !== undefined ||
+      existing.expiresAt !== undefined ||
+      existing.threadId !== undefined);
+  const temporarySupported = list?.temporarySupported === true;
+  // Until the list is in, saving could replace a secret, or keep this one for good, without saying so.
   const checking = AsyncResult.isInitial(saved) || saved.waiting;
+  const listError =
+    saved._tag === "Failure" && list === null && !checking
+      ? (errorDisplayMessage(squashAtomCommandFailure(saved), m) ??
+        m(msg("Could not save the secret. Try again.")))
+      : null;
   return (
     <ScrollPage
       lazy
@@ -195,19 +226,73 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
         editable={!target.saving}
         onChange={setTypedName}
       />
-      {replaces ? (
+      {temporarySupported || lifetime.temporary !== undefined ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            minHeight: 48,
+            paddingLeft: 14,
+            paddingRight: 14,
+            borderWidth: 1,
+          }}
+          style={{
+            background: theme.inputBackground,
+            cornerRadius: 16,
+            borderColor: theme.inputBorder,
+          }}
+        >
+          <Text fontSize={16} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+            {m(lifetime.label)}
+          </Text>
+          <Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />
+          {target.saving ? null : (
+            <MenuOverlay
+              accessibilityTitle={m(lifetime.label)}
+              items={lifetimes.map((choice) => ({
+                id: choice.id,
+                title: m(choice.label),
+                group: "",
+                on: choice.id === lifetime.id,
+                disabled: choice.temporary !== undefined && !temporarySupported,
+              }))}
+              onSelect={(id) => {
+                const choice = lifetimes.find((candidate) => candidate.id === id);
+                if (choice !== undefined) setLifetime(choice);
+              }}
+            />
+          )}
+        </View>
+      ) : null}
+      {existing !== undefined && !conflicts ? (
         <RequestNote>
           {m(msg`Saving replaces the saved secret ${{ mention: formatSavedSecretMention(name) }}.`)}
         </RequestNote>
       ) : null}
-      <RequestError message={target.error} />
-      <Button
-        label={m(msg("Save secret"))}
-        tone="primary"
-        fullWidth
-        disabled={target.saving || checking || name === ""}
-        onPress={() => target.onSave(name)}
-      />
+      <RequestError message={conflicts ? m(secretNameConflict) : (listError ?? target.error)} />
+      {listError === null ? (
+        <Button
+          label={m(msg("Save secret"))}
+          tone="primary"
+          fullWidth
+          disabled={
+            target.saving ||
+            checking ||
+            name === "" ||
+            conflicts ||
+            (lifetime.temporary !== undefined && !temporarySupported)
+          }
+          onPress={() => target.onSave(name, lifetime.temporary)}
+        />
+      ) : (
+        <Button
+          label={m(msg("Try again"))}
+          tone="primary"
+          fullWidth
+          onPress={() => appAtomRegistry.refresh(savedAtom)}
+        />
+      )}
       <Button
         label={m(msg("Keep as text"))}
         tone="secondary"

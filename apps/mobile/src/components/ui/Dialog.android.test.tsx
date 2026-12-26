@@ -71,3 +71,18 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
+
+it("tells a choice's owner when it closes without a pick", () => {
+  const { container } = mountHost();
+  const onCancel = vi.fn();
+  const choices = [{ text: "1 hour" }];
+
+  act(() => Dialog.choose("Save secret", choices, onCancel));
+  const buttons = container.querySelectorAll("button");
+  act(() => buttons[buttons.length - 1]!.click());
+  expect(onCancel).toHaveBeenCalledTimes(1);
+
+  act(() => Dialog.choose("Save secret", choices, onCancel));
+  act(() => Dialog.alert("Disconnected"));
+  expect(onCancel).toHaveBeenCalledTimes(2);
+});

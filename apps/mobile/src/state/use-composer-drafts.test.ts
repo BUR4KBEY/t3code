@@ -1583,6 +1583,7 @@ describe("mobile composer drafts", () => {
     const draft: ComposerDraft = {
       text: "send this",
       attachments: [],
+      threadId: ThreadId.make("sent-thread"),
       importedShareIds: ["share-1"],
       modelSelection: {
         instanceId: ProviderInstanceId.make("codex"),

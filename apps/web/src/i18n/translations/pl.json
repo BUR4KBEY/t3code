@@ -502,6 +502,11 @@
     ["number"],
     " wymaga ścieżki w sekcji body, headers lub query oraz wartości."
   ],
+  "a9d2daacf47c254a": "Do usunięcia",
+  "51bc0e376d49308f": "1 godzina",
+  "c02262bdf4551355": "24 godziny",
+  "3a0233d207949831": "Tylko ten wątek",
+  "6703b359a451fac0": "Wybierz inną nazwę lub najpierw usuń istniejący sekret.",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
@@ -8590,6 +8595,7 @@
   "f8eb9982a2ef2897": "Otwórz powierzchnię",
   "15c3625e1fb38d6f": "Przewiń karty w lewo",
   "9d797b98df95cd23": "Przewiń karty w prawo",
+  "f97c7a28bd9b1160": "Sekrety tymczasowe są teraz niedostępne.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -10434,6 +10440,7 @@
   "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
   "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
   "cabc718fa1a5c436": "Wartość",
+  "7e5501d877af2e50": "Okres ważności",
   "34aabf4a37fed1e5": "Dodaj sekret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
@@ -19889,6 +19896,8 @@
   "f3208165e06efd92": "Przenieś w dół",
   "b6ad307ba765d6f4": "Edytuj nazwę i opcje",
   "082c6baa31baf1c7": "Usuń model niestandardowy",
+  "f62733d416618a5b": "Tylko jeden wątek",
+  "19664df1b3a6ccd9": ["Wygasa: ", ["time"]],
   "6dd647ab5f06aad0": "Argumenty uruchamiania",
   "1133859d617c8eea": "Ścieżka CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Automatyczne kompaktowanie po",

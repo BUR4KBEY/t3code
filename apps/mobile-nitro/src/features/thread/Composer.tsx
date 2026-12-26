@@ -586,15 +586,15 @@ export function queueComposerDraft(
 async function settleHeldSecrets(input: {
   readonly composerKey: string;
   readonly draftKey: string;
-  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly threadRef: ScopedThreadRef;
   readonly instanceId: ProviderInstanceId;
   readonly held: HeldSecretsEdit;
 }): Promise<void> {
-  const { composerKey, draftKey, environmentId, instanceId, held } = input;
+  const { composerKey, draftKey, threadRef, instanceId, held } = input;
   let expected = held.text;
   let shift = 0;
   for (const { secret, at } of held.secrets) {
-    const answer = await askToSaveSecret({ environmentId, instanceId, secret });
+    const answer = await askToSaveSecret({ threadRef, instanceId, secret });
     if (answer === "cancel") continue;
     const current = readComposerDraft(draftKey).text;
     // A draft that changed meanwhile no longer has the place it was cut from.
@@ -1009,7 +1009,7 @@ export const Composer = memo(function Composer(props: {
     void settleHeldSecrets({
       composerKey,
       draftKey,
-      environmentId,
+      threadRef: props.threadRef,
       instanceId: local.provider.instanceId,
       held,
     });

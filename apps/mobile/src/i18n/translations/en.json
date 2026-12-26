@@ -4913,6 +4913,10 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "a9d2daacf47c254a": "Until I remove it",
+  "c02262bdf4551355": "24 hours",
+  "3a0233d207949831": "This thread only",
+  "6703b359a451fac0": "Choose another name or remove the existing secret first.",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "ae5217891f33d8de": "Agent access for 24h",
   "e2e8254c030c566c": "Hidden from agent",

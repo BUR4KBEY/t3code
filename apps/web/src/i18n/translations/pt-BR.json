@@ -485,6 +485,11 @@
     ["number"],
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
+  "a9d2daacf47c254a": "Até eu remover",
+  "51bc0e376d49308f": "1 hora",
+  "c02262bdf4551355": "24 horas",
+  "3a0233d207949831": "Somente esta conversa",
+  "6703b359a451fac0": "Escolha outro nome ou remova o segredo existente primeiro.",
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
   "ae5217891f33d8de": "Acesso do agente 24 h",
   "e2e8254c030c566c": "Oculto para o agente",
@@ -7820,6 +7825,7 @@
   "f8eb9982a2ef2897": "Abrir uma superfície",
   "15c3625e1fb38d6f": "Rolar abas para a esquerda",
   "9d797b98df95cd23": "Rolar abas para a direita",
+  "f97c7a28bd9b1160": "Os segredos temporários não estão disponíveis no momento.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -9486,6 +9492,7 @@
   "27418c5d14b935cf": "Use letras, dígitos e sublinhados, começando com uma letra ou sublinhado.",
   "706af922fb7e59d9": "Esta mensagem já tem uma chave com esse nome.",
   "cabc718fa1a5c436": "Valor",
+  "7e5501d877af2e50": "Validade",
   "34aabf4a37fed1e5": "Adicionar um segredo",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "min ", ["seconds"], "s"],
@@ -18454,6 +18461,8 @@
   "f3208165e06efd92": "Mover para baixo",
   "b6ad307ba765d6f4": "Editar nome e opções",
   "082c6baa31baf1c7": "Remover modelo personalizado",
+  "f62733d416618a5b": "Uma única conversa",
+  "19664df1b3a6ccd9": ["Expira: ", ["time"]],
   "6dd647ab5f06aad0": "Argumentos de inicialização",
   "1133859d617c8eea": "Caminho do CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactar automaticamente após",
