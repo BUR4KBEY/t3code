@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
+import { runsOmp } from "@t3tools/provider-acp-registry/settings";
 import {
   COMPARED_FROM,
   EVERYONE,
@@ -109,9 +110,10 @@ function makeModels(providers: ServerConfig["providers"]) {
  * send parts of a thread.
  */
 export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* () {
-  const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
-    concurrency: 2,
-  });
+  const [{ providers, settings }, shells] = yield* Effect.all(
+    [getInitialServerConfig(), readShells()],
+    { concurrency: 2 },
+  );
   const { models, driverOf, indexOf } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
@@ -120,6 +122,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     return index;
   };
   const prompts: Array<WrappedHistory["prompts"][number]> = [];
+  const ompPrompts = new Set<WrappedHistory["prompts"][number]>();
   const settled: Array<WrappedHistory["settled"][number]> = [];
   const turns: Array<WrappedHistory["turns"][number]> = [];
   const tasks: Array<WrappedHistory["tasks"][number]> = [];
@@ -153,12 +156,15 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
       const driver = driverOf(run.providerInstanceId);
       const m = indexOf(driver, run.modelSelection.model);
-      prompts.push({
+      const prompt = {
         t: thread(id),
         at,
         f: wrappedFamilyOf(driver, run.modelSelection.model),
         ...(m === undefined ? {} : { m }),
-      });
+      };
+      prompts.push(prompt);
+      const instance = settings.providerInstances[run.providerInstanceId];
+      if (instance?.driver === "acpRegistry" && runsOmp(instance.config)) ompPrompts.add(prompt);
     }
     for (const task of projection.subagents) {
       const at = millis(task.completedAt);
@@ -179,10 +185,12 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   if (first !== undefined && !(yield* read(first))) return null;
   yield* Effect.forEach(rest, read, { concurrency: THREADS_AT_ONCE, discard: true });
 
+  prompts.sort((a, b) => a.at - b.at);
   return {
     threads: Array.from(threads.keys()),
     models,
-    prompts: prompts.sort((a, b) => a.at - b.at),
+    prompts,
+    omp: prompts.flatMap((prompt, index) => (ompPrompts.has(prompt) ? [index] : [])),
     settled,
     turns,
     tasks,

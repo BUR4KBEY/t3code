@@ -1,6 +1,5 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
-import type { WrappedFamily } from "@t3tools/contracts/wrapped";
-import type { WrappedReport } from "@t3tools/shared/wrappedReport";
+import type { WrappedAgent, WrappedReport } from "@t3tools/shared/wrappedReport";
 import type { CSSProperties } from "react";
 
 import { CLAUDE_LOGO_PATH, OPENAI_LOGO_PATH } from "../logoPaths";
@@ -26,7 +25,7 @@ function provider(driver: string, dark: string, light: string): Family {
   };
 }
 
-const FAMILY: Record<WrappedFamily, Family> = {
+const FAMILY: Record<WrappedAgent, Family> = {
   claude: {
     name: "Claude",
     logo: { x: 0, y: 0, w: 256, h: 257, paths: [{ d: CLAUDE_LOGO_PATH }] },
@@ -67,17 +66,19 @@ const FAMILY: Record<WrappedFamily, Family> = {
   muse: provider("muse", "#FF8DB8", "#BE185D"),
   pi: provider("pi", "#A5D86E", "#4D7C0F"),
   fx: provider("fx", "#7DD3FC", "#0369A1"),
+  // omp runs as an ACP agent and has no logo of its own here, as on the Usage page.
+  omp: { ...provider("acpRegistry", "#F84FCC", "#B0127F"), name: "omp" },
   other: { name: "", logo: null, dark: "#8A90A0", light: "#8A90A0" },
 };
 
-export const FAMILIES = Object.keys(FAMILY) as ReadonlyArray<WrappedFamily>;
+export const FAMILIES = Object.keys(FAMILY) as ReadonlyArray<WrappedAgent>;
 
 type Families = NonNullable<WrappedReport["families"]>;
 type Shares = NonNullable<Families[number]["shares"]>;
 
-export const familyName = (family: WrappedFamily) => FAMILY[family].name;
-export const familyLogo = (family: WrappedFamily) => FAMILY[family].logo;
-export const familyColor = (family: WrappedFamily, dark: boolean) =>
+export const familyName = (family: WrappedAgent) => FAMILY[family].name;
+export const familyLogo = (family: WrappedAgent) => FAMILY[family].logo;
+export const familyColor = (family: WrappedAgent, dark: boolean) =>
   FAMILY[family][dark ? "dark" : "light"];
 
 /** The families a chart shows enough of to need a name. */
@@ -92,7 +93,7 @@ export function Logo({
   family,
   style,
 }: {
-  readonly family: WrappedFamily;
+  readonly family: WrappedAgent;
   readonly style?: CSSProperties;
 }) {
   const logo = familyLogo(family);

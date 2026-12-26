@@ -8,7 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { buildWrappedReport } from "@t3tools/shared/wrappedReport";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -49,6 +50,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as WrappedService from "../wrapped/WrappedService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
@@ -564,6 +567,137 @@ describe("Codex usage history", () => {
     }).pipe(Effect.provide(historyLayer)),
   );
 });
+
+it.effect(
+  "credits omp with only its own prompts and spend in Wrapped when agents share a model",
+  () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      const acpRegistry = ProviderDriverKind.make("acpRegistry");
+      const model = "anthropic/claude-opus-5-5";
+      // The ids mislead on purpose: only the command tells which instance runs omp.
+      const drivers = {
+        work: "acpRegistry",
+        omp: "acpRegistry",
+        claudeAgent: "claudeAgent",
+      } as const;
+      const layer = WrappedService.layer.pipe(
+        Layer.provide(ProviderRegistry.layerEmpty),
+        Layer.provide(UsageService.layer),
+        Layer.provideMerge(
+          layerService({
+            home,
+            prefix: "wrapped-omp",
+            ratesDocument: {
+              "claude-opus-5-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+            },
+            settings: {
+              providerInstances: {
+                [ProviderInstanceId.make("work")]: {
+                  driver: acpRegistry,
+                  config: { source: "local", commandPath: "/opt/bin/omp-dev" },
+                },
+                [ProviderInstanceId.make("omp")]: {
+                  driver: acpRegistry,
+                  config: { source: "local", commandPath: "other-agent" },
+                },
+              },
+            },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const selection = yield* encodeUnknownJson({ modelSelection: { model } });
+        const message = yield* encodeUnknownJson({
+          createdBy: "user",
+          creationSource: "web",
+          text: "Hi",
+        });
+        const usage = yield* encodeUnknownJson({
+          turnTokenUsage: {
+            usageStatus: "complete",
+            models: [model],
+            inputTokens: 1_000_000,
+            outputTokens: 0,
+          },
+        });
+        for (const [instanceId, driver] of Object.entries(drivers)) {
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          ${instanceId}, 'project', 'Thread', ${instanceId}, 'full-access', 'default',
+          '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', ${selection}
+        )
+      `;
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, driver, provider_instance_id, status,
+          updated_at, payload_json
+        ) VALUES (
+          ${instanceId}, ${instanceId}, ${instanceId}, ${driver}, ${instanceId}, 'idle',
+          '2026-12-01T00:00:00.000Z', '{}'
+        )
+      `;
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns (
+          provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status,
+          started_at, completed_at, payload_json
+        ) VALUES (
+          ${instanceId}, ${instanceId}, ${instanceId}, ${instanceId}, 0, 'completed',
+          '2026-12-01T10:00:00.000Z', '2026-12-01T10:05:00.000Z', ${usage}
+        )
+      `;
+        }
+        const sent = ["work", "claudeAgent", "work", "omp"] as const;
+        for (let index = 0; index < 24; index += 1) {
+          const instanceId = sent[index % sent.length]!;
+          const at = `2026-12-0${1 + Math.floor(index / 8)}T${10 + (index % 8)}:00:00.000Z`;
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at,
+          payload_json
+        ) VALUES (
+          ${`run-${index}`}, ${instanceId}, ${index}, ${drivers[instanceId]}, ${instanceId}, 'completed',
+          ${at}, ${selection}
+        )
+      `;
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (
+          ${`message-${index}`}, ${instanceId}, ${`run-${index}`}, 'user', 0, ${at}, ${at},
+          ${message}
+        )
+      `;
+        }
+
+        const history = yield* (yield* WrappedService.WrappedService).read();
+
+        expect(history.omp?.map((index) => history.threads[history.prompts[index]!.t])).toEqual(
+          Array.from({ length: 12 }, () => "work"),
+        );
+        // Clients from before omp was told apart still read a family they know.
+        expect(new Set(history.prompts.map(({ f }) => f))).toEqual(new Set(["claude"]));
+        expect(history.models).toEqual([{ name: "Opus 5.5", family: "claude" }]);
+        expect(
+          Object.fromEntries(history.spend!.items.map(({ t, d }) => [history.threads[t], d])),
+        ).toEqual({ work: "omp", omp: "acpRegistry", claudeAgent: "claudeAgent" });
+
+        const report = buildWrappedReport([history], "UTC");
+        expect(report.families?.map(({ shares }) => shares)).toEqual([
+          { omp: 0.5, claude: 0.5 },
+          { omp: 0.5, claude: 0.5 },
+          { omp: 0.5, claude: 0.5 },
+        ]);
+        expect(report.spend?.models).toEqual([
+          { model: { name: "Opus 5.5", family: "claude" }, usd: 30 },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+);
 
 describe("UsageService", () => {
   it.effect(

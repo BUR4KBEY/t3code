@@ -14,6 +14,9 @@ import type { WrappedMachines } from "./wrappedMachines.ts";
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
+/** What a prompt or its cost counts as: omp for all that omp ran, or else the model's family. */
+export type WrappedAgent = WrappedFamily | "omp";
+
 const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   claudeAgent: "claude",
   codex: "codex",
@@ -147,7 +150,7 @@ export interface WrappedReport {
   readonly families?: ReadonlyArray<{
     readonly start: string;
     /** Shares from 0 to 1, of the families used; null when the period has too little to show. */
-    readonly shares: Readonly<Partial<Record<WrappedFamily, number>>> | null;
+    readonly shares: Readonly<Partial<Record<WrappedAgent, number>>> | null;
   }>;
   /** The most prompted model of each day, and for how many days each one was that. */
   readonly mainModel?: {
@@ -218,8 +221,8 @@ export interface WrappedReport {
     readonly peakDay?: { readonly day: string; readonly usd: number };
     /** Set when one family led prompts in the priced window while another took the majority of spend. */
     readonly contrast?: {
-      readonly promptFamily: WrappedFamily;
-      readonly spendFamily: WrappedFamily;
+      readonly promptFamily: WrappedAgent;
+      readonly spendFamily: WrappedAgent;
       readonly spendShare: number;
     };
   };
@@ -246,6 +249,7 @@ interface Sent {
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
   readonly family: WrappedFamily;
+  readonly agent: WrappedAgent;
   readonly model: WrappedModel | undefined;
 }
 
@@ -264,6 +268,7 @@ interface Task {
 interface SpendItem {
   readonly threadId: string;
   readonly model: WrappedModel | undefined;
+  readonly agent: WrappedAgent | undefined;
   readonly usd: number;
 }
 
@@ -569,8 +574,8 @@ function familyShares(
     shares: enough
       ? Object.fromEntries(
           Array.from(
-            Map.groupBy(prompts, (prompt) => prompt.family),
-            ([family, list]) => [family, list.length / prompts.length],
+            Map.groupBy(prompts, (prompt) => prompt.agent),
+            ([agent, list]) => [agent, list.length / prompts.length],
           ),
         )
       : null,
@@ -667,12 +672,14 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, phone, untyped } of history.prompts) {
+    const omp = new Set(history.omp);
+    for (const [index, { t, at, f, m, phone, untyped }] of history.prompts.entries()) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
         sentAt: at,
         family: f,
+        agent: omp.has(index) ? "omp" : f,
         model: model(m),
         fromPhone: phone === 1,
         typed: untyped !== 1,
@@ -701,7 +708,8 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
         const existing = spendByKey.get(key);
         if (!existing || item.usd > existing.usd) {
-          spendByKey.set(key, { threadId, model: named, usd: item.usd });
+          const agent = item.d === "omp" ? "omp" : named?.family;
+          spendByKey.set(key, { threadId, model: named, agent, usd: item.usd });
         }
       }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
@@ -741,9 +749,10 @@ function spendReport(
   let totalUsd = 0;
   let unlistedUsd = 0;
   const byModel = new Map<string, { model: WrappedModel; usd: number }>();
-  const byFamily = new Map<WrappedFamily, number>();
+  const byFamily = new Map<WrappedAgent, number>();
   for (const item of items) {
     totalUsd += item.usd;
+    if (item.agent) byFamily.set(item.agent, (byFamily.get(item.agent) ?? 0) + item.usd);
     if (!item.model) {
       unlistedUsd += item.usd;
       continue;
@@ -751,7 +760,6 @@ function spendReport(
     const existing = byModel.get(item.model.name);
     if (existing) existing.usd += item.usd;
     else byModel.set(item.model.name, { model: item.model, usd: item.usd });
-    byFamily.set(item.model.family, (byFamily.get(item.model.family) ?? 0) + item.usd);
   }
   if (totalUsd < MIN_SPEND_USD) return undefined;
   const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);
@@ -761,7 +769,7 @@ function spendReport(
   // Only compare prompt leader vs spend leader inside the priced window.
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
-    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    Map.groupBy(windowPrompts, (prompt) => prompt.agent),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(
