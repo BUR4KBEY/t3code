@@ -169,6 +169,12 @@ Behavior worth knowing:
 
 The change is `takeHtmlRenders` in [`McpProviderSessions.ts`](./packages/provider-core/src/server/McpProviderSessions.ts) and the turn-end step in `finalizeTurn` in [`adapter.ts`](./packages/provider-acp/src/server/adapter.ts).
 
+### Browser tabs while the desktop window is hidden
+
+On Linux with Wayland, the desktop app draws the Browser tabs that other devices watch. When its window was on another workspace, the session was locked, or the monitors were off, the tab stopped drawing: a remote browser showed an empty page and agents could not take screenshots. The fork carries upstream [#65108](https://github.com/pingdotgg/t3code/pull/65108), which keeps the window drawing while a tab is streamed, captured or recorded.
+
+The whole window draws during that time, so expect extra CPU use for a page that changes constantly. XWayland is not covered. Drop the commit when a nightly includes the upstream PR.
+
 ## Fork CI and releases
 
 Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage and arm64 Android APK. The APK in the workflow artifacts uses a test signature. If you installed it, uninstall it before installing the signed release APK.
