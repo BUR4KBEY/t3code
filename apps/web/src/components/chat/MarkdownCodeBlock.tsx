@@ -50,6 +50,7 @@ export function MarkdownCodeBlockFrame({
   title,
   actions,
   headerProps,
+  sourceBlock,
   children,
 }: {
   as?: React.ElementType;
@@ -60,11 +61,14 @@ export function MarkdownCodeBlockFrame({
   title?: React.ReactNode;
   actions?: React.ReactNode;
   headerProps?: React.HTMLAttributes<HTMLDivElement>;
+  /** Its number in a Markdown file's piece; see `MarkdownPiece.tree`. */
+  sourceBlock?: string | undefined;
   children: React.ReactNode;
 }) {
   return (
     <Wrapper
       dir="ltr"
+      data-markdown-block={sourceBlock}
       className="chat-markdown-codeblock my-[0.65rem] text-start overflow-clip rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
       data-language={language}
       data-wrap={wrapped ? "true" : "false"}
@@ -142,6 +146,7 @@ export function MarkdownCodeBlock({
   viewToggle,
   canWrap = true,
   diagram = false,
+  sourceBlock,
   children,
 }: {
   code: string;
@@ -153,6 +158,7 @@ export function MarkdownCodeBlock({
   viewToggle?: ReactNode;
   canWrap?: boolean;
   diagram?: boolean;
+  sourceBlock?: string | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -206,7 +212,11 @@ export function MarkdownCodeBlock({
 
   if (diagram) {
     return (
-      <div className="my-[0.65rem] border border-transparent" data-language={language}>
+      <div
+        className="my-[0.65rem] border border-transparent"
+        data-language={language}
+        data-markdown-block={sourceBlock}
+      >
         <div className="flex items-center justify-end gap-0.5 pt-1.5 pr-1.5 select-none">
           {viewToggle}
           {copyButton}
@@ -222,6 +232,7 @@ export function MarkdownCodeBlock({
       fenceTitle={fenceTitle}
       theme={theme}
       wrapped={canWrap && wrapped}
+      sourceBlock={sourceBlock}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
         className: canWrap

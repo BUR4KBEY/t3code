@@ -35,6 +35,7 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
+import { markOffsets } from "./offsetMarks";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -2053,8 +2054,32 @@ export interface WordsBlocks {
   readonly blocks: ReadonlyArray<Omit<HtmlBlock, "tagName"> & { readonly tagName?: string }>;
   /** Blocks `first` up to `last` as `wordsHast` gives them for the whole file. */
   readonly hast: (first: number, last: number, mathSearch?: boolean) => Root;
+  /** The same blocks with `markOffsets` marks in their text; null if marks changed the blocks. */
+  readonly markedHast: (first: number, last: number) => Root | null;
   /** The ids in those blocks when headings have them all, which is quicker to tell than `hast`. */
   readonly headingIds: (first: number, last: number) => readonly string[] | null;
+}
+
+/** What `markOffsets` must leave alone: math, directives, images and links, except link labels. */
+function literalRanges(
+  html: string,
+  markdown: string,
+  offsetOf: (byte: number) => number,
+): Array<[start: number, end: number]> {
+  return Array.from(
+    html.matchAll(/<(?:a|img|svg|span|div) [^>]*?data-sourcepos="(\d+)-(\d+)"/g),
+    (match) => {
+      const start = offsetOf(Number(match[1]));
+      const end = offsetOf(Number(match[2]));
+      const written = markdown.slice(start, end);
+      // `[label](destination)` and `[label][reference]`; other brackets hold the reference itself.
+      const label =
+        match[0].startsWith("<a ") && written.startsWith("[") && !written.endsWith("[]")
+          ? Math.max(written.lastIndexOf("]("), written.lastIndexOf("]["), 0)
+          : 0;
+      return [start + label, end];
+    },
+  );
 }
 
 /**
@@ -2145,8 +2170,21 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
     return ids;
   };
 
+  const topBlocks = isWhole
+    ? [{ start: 0, end: markdown.length, size: markdown.length }]
+    : render().blocks;
+  let marked: WordsBlocks | undefined;
   return {
-    blocks: isWhole ? [{ start: 0, end: markdown.length, size: markdown.length }] : render().blocks,
+    blocks: topBlocks,
+    markedHast: (first, last) => {
+      // Never interpret marks from the file as our offsets, or wrap a 25-bit offset.
+      if (!marked && (markdown.length > 2 ** 25 || /[\uFDD0-\uFDEF]/.test(markdown))) return null;
+      marked ??= wordsBlocks(
+        markOffsets(markdown, literalRanges(render().html, markdown, source.offsetOf)),
+        math,
+      );
+      return marked.blocks.length === topBlocks.length ? marked.hast(first, last) : null;
+    },
     hast: (first, last, mathSearch = false) => {
       const hast = contentOf(first, last, mathSearch);
       if (isWhole) addHeadingIds(hast);

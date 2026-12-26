@@ -2278,6 +2278,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, text));
+    const sourceBlock = node?.properties.dataMarkdownBlock as string | undefined;
     const highlightedCode = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
@@ -2312,6 +2313,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               index: 0,
             })
           }
+          sourceBlock={sourceBlock}
         >
           {highlightedCode}
         </MarkdownMermaidCodeBlock>
@@ -2341,6 +2343,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             : undefined
         }
         isStreaming={isStreaming}
+        sourceBlock={sourceBlock}
       >
         {highlightedCode}
       </MarkdownCodeBlock>
