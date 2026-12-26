@@ -12,6 +12,7 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   type ResetCreditChoice,
   paceOf,
@@ -42,21 +43,13 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
   ahead: msg("ahead of pace"),
   on: msg("on pace"),
   under: msg("under pace"),
 } as const;
-
-type Driver = ServerProvider["driver"];
-
-function useBarColor(driver: Driver): string | null {
-  const colors = useProviderColors();
-  const kind = usageProviderKind(driver);
-  return kind ? colors[kind] : null;
-}
 
 function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
@@ -183,7 +176,8 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
 }
 
 export function AccountLimits(props: {
-  readonly driver: Driver;
+  readonly driver: ServerProvider["driver"];
+  readonly usageProvider: UsageProviderKind | null;
   readonly accentColor?: string | undefined;
   readonly label: string;
   readonly instanceLabel: string;
@@ -196,8 +190,10 @@ export function AccountLimits(props: {
   readonly footer?: ReactNode;
 }) {
   const { limits, now, dense = false } = props;
-  const providerColor = useBarColor(props.driver);
-  const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
+  const colors = useProviderColors();
+  const color =
+    normalizeProviderAccentColor(props.accentColor) ??
+    (props.usageProvider ? colors[props.usageProvider] : null);
   const m = useMessages();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);

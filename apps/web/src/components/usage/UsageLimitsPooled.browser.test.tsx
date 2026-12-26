@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -68,7 +69,10 @@ it.each([
           new Map([
             [
               EnvironmentId.make("primary"),
-              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers, settings: DEFAULT_SERVER_SETTINGS },
+              },
             ],
           ])
         }

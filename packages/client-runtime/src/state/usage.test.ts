@@ -1,4 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -13,7 +16,12 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  collectUsageLimitPools,
+  refreshUsage,
+  refreshUsageLimits,
+  withoutUsageProviderLimits,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -97,6 +105,75 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
   } satisfies Parameters<typeof refreshUsage>[0];
   return { registry, environments, requested, refresh: () => refreshUsage(options) };
 }
+
+describe("limits of mixed ACP Registry instances", () => {
+  const checkedAt = "2026-09-05T12:00:00.000Z";
+  const provider = (instanceId: string, driver: string, usedPercent: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    // One login everywhere, so accounts of one driver would merge.
+    auth: { status: "authenticated", email: "same@example.com" },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent }],
+    },
+  });
+  const acpRegistry = ProviderDriverKind.make("acpRegistry");
+  const presentations = new Map([
+    [
+      EnvironmentId.make("env"),
+      {
+        entry: { target: { label: "Laptop" } },
+        serverConfig: {
+          providers: [
+            provider("acp_work", "acpRegistry", 10),
+            provider("acp_devin", "acpRegistry", 90),
+            provider("codex", "codex", 40),
+          ],
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [ProviderInstanceId.make("acp_work")]: {
+                driver: acpRegistry,
+                config: { source: "local", commandPath: "/bin/omp-devenv" },
+              },
+              [ProviderInstanceId.make("acp_devin")]: {
+                driver: acpRegistry,
+                config: { source: "registry", agentId: "devin" },
+              },
+            },
+          },
+        },
+      },
+    ],
+  ]);
+  const rows = (hidden: Parameters<typeof withoutUsageProviderLimits>[1]) =>
+    collectUsageLimitPools(withoutUsageProviderLimits(presentations, hidden), 0).map((pool) => [
+      pool.usageProvider,
+      pool.accounts.map((account) => account.key),
+      pool.windows.map((window) => window.usedPercent),
+    ]);
+  const devin = [null, ["env:acp_devin"], [90]];
+  const codex = ["codex", ["env:codex"], [40]];
+  const omp = ["omp", ["env:acp_work"], [10]];
+
+  it("pools omp apart from other agents", () => {
+    expect(rows(new Set())).toEqual([devin, codex, omp]);
+  });
+
+  it("hides only the chosen provider", () => {
+    expect(rows(new Set(["omp"]))).toEqual([devin, codex]);
+    expect(rows(new Set(["codex"]))).toEqual([devin, omp]);
+  });
+});
 
 describe("manual usage refresh", () => {
   it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {

@@ -2,17 +2,15 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { collectUsageLimitPools, type UsageLimitPool } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
-  type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
@@ -45,7 +43,7 @@ import {
   resetLabels,
 } from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
-import { usageProviderKind } from "./usageProviders.ts";
+import { PROVIDER_LABEL } from "./usageProviders.ts";
 import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
@@ -415,7 +413,7 @@ const EMPTY_PRESENTATIONS_ATOM = Atom.make<
 >(new Map());
 
 const LimitPoolCard = memo(function LimitPoolCard(props: {
-  readonly pool: LimitPool;
+  readonly pool: UsageLimitPool;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
 }) {
@@ -424,7 +422,10 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-  const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const label =
+    pool.usageProvider === "omp"
+      ? PROVIDER_LABEL.omp
+      : (providerClients.get(pool.driver)?.label ?? pool.driver);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -458,7 +459,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
           <PoolWindowRow
             key={`${window.kind}:${window.id}`}
             pool={window}
-            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            color={colors[pool.usageProvider ?? "codex"]}
             now={now}
             environmentIds={environmentIds}
             heading={inlineHeading ? heading : null}
@@ -629,7 +630,7 @@ export function useUsageLimitBlocks(props: {
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
-    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const pools = collectUsageLimitPools(selected, now);
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
@@ -674,7 +675,7 @@ export function useUsageLimitBlocks(props: {
     }
     for (const pool of pools) {
       blocks.push({
-        key: `limits:pool:${pool.driver}`,
+        key: `limits:pool:${pool.usageProvider ?? pool.driver}`,
         signature: JSON.stringify([pool, now, environmentIds]),
         node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
       });

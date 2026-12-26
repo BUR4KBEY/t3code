@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { usageProviderKind } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import { T, useGT } from "gt-react-native";
@@ -6,6 +8,7 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { serverEnvironment } from "../../state/server";
 import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 
 export function ComposerUsageLimits({
@@ -20,6 +23,7 @@ export function ComposerUsageLimits({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const now = Date.parse(report.createdAt);
   const close = (
     <Pressable
@@ -46,6 +50,7 @@ export function ComposerUsageLimits({
               dense
               first={index === 0}
               driver={account.driver}
+              usageProvider={usageProviderKind(account, settings)}
               accentColor={account.accentColor}
               label={driverLabel}
               instanceLabel={

@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageProviderKind } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ServerProviderUsageWindow,
   UsageLimitsReport,
 } from "@t3tools/contracts/providerUsageLimits";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   collectProviderUsageLimits,
   paceOf,
@@ -29,7 +31,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
-import { usageProviderKind } from "../usage/usageProviders.ts";
 
 const PACE_LABEL = {
   ahead: msg("ahead of pace"),
@@ -111,6 +112,7 @@ export function ComposerUsageLimits(props: {
             <AccountLimits
               key={account.id}
               account={account}
+              usageProvider={usageProviderKind(account, picks.config?.settings ?? null)}
               environmentId={props.threadRef.environmentId}
               now={now}
               trailing={index === 0 ? close : null}
@@ -135,17 +137,18 @@ export function ComposerUsageLimits(props: {
 
 function AccountLimits(props: {
   readonly account: Account;
+  readonly usageProvider: UsageProviderKind | null;
   readonly environmentId: EnvironmentId;
   readonly now: number;
   readonly trailing: ReactNode;
 }) {
-  const { account, now } = props;
+  const { account, now, usageProvider } = props;
   const theme = useTheme();
   const m = useMessages();
   const colors = useProviderColors();
-  const kind = usageProviderKind(account.driver);
   const color =
-    normalizeProviderAccentColor(account.accentColor) ?? (kind ? colors[kind] : theme.foreground);
+    normalizeProviderAccentColor(account.accentColor) ??
+    (usageProvider ? colors[usageProvider] : theme.foreground);
   const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;
   const instanceLabel = account.instanceId
     ? account.displayName?.trim() ||
