@@ -1,8 +1,11 @@
+import { secondTick } from "./clock.ts";
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
+  type ProviderSecretsResult,
+  type ThreadId,
   type SecretProviderId,
   type SecretRequestAnswerInput,
   type ServerSettings,
@@ -17,6 +20,35 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+const lifetimes = [
+  { id: "forever", label: msg("Until I remove it"), temporary: undefined },
+  { id: "hour", label: msg("1 hour"), temporary: { ttlHours: 1 } },
+  { id: "day", label: msg("24 hours"), temporary: { ttlHours: 24 } },
+] as const;
+
+export const secretLifetimes = (threadId: ThreadId | undefined) =>
+  threadId === undefined
+    ? lifetimes
+    : ([
+        ...lifetimes,
+        { id: "thread", label: msg("This thread only"), temporary: { threadId } },
+      ] as const);
+
+export const secretNameConflict = msg("Choose another name or remove the existing secret first.");
+
+export function visibleProviderSecrets(
+  result: ProviderSecretsResult | null | undefined,
+  threadId: ThreadId | undefined,
+) {
+  if (!result?.temporarySupported) return result?.secrets ?? [];
+  const now = secondTick.getSnapshot();
+  return result.secrets.filter(
+    (secret) =>
+      (secret.threadId === undefined || secret.threadId === threadId) &&
+      (secret.expiresAt === undefined || Date.parse(secret.expiresAt) > now),
+  );
+}
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,

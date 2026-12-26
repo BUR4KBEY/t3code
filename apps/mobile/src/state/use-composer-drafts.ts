@@ -13,6 +13,7 @@ import {
   OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProjectId as ProjectIdSchema,
+  ThreadId as ThreadIdSchema,
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
@@ -516,6 +517,8 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** The id a new task's thread must get, because a secret was saved for that thread only. */
+  readonly threadId?: ThreadId;
 }
 
 export interface ComposerDraftProject {
@@ -558,6 +561,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "freshContext"
   | "workspaceSelection"
   | "project"
+  | "threadId"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -593,6 +597,7 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  threadId: Schema.optional(ThreadIdSchema),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -1876,6 +1881,8 @@ export function clearComposerDraftContentState(
     modelSelection,
     workspaceSelection,
     project: _project,
+    // The sent thread owns it now; a second thread cannot be created with the same id.
+    threadId: _threadId,
     ...retained
   } = existing;
   const draft = {

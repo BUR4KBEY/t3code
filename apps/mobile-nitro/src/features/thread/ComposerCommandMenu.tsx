@@ -7,6 +7,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { visibleProviderSecrets } from "@t3tools/client-runtime/secret-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -781,7 +782,10 @@ function MenuPopover(props: {
             }))
           : secretQuery !== null
             ? matchSavedSecrets(
-                AsyncResult.getOrElse(savedSecrets, () => null)?.secrets ?? [],
+                visibleProviderSecrets(
+                  AsyncResult.getOrElse(savedSecrets, () => null),
+                  props.threadRef.threadId,
+                ),
                 secretQuery,
               ).map(({ name }) => ({
                 id: `secret:${name}`,

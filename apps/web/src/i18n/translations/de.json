@@ -490,6 +490,11 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
+  "a9d2daacf47c254a": "Bis ich es entferne",
+  "51bc0e376d49308f": "1 Stunde",
+  "c02262bdf4551355": "24 Stunden",
+  "3a0233d207949831": "Nur dieser Thread",
+  "6703b359a451fac0": "Wähle einen anderen Namen oder entferne zuerst das vorhandene Geheimnis.",
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
   "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "e2e8254c030c566c": "Vor Agent verborgen",
@@ -7882,6 +7887,7 @@
   "f8eb9982a2ef2897": "Eine Ansicht öffnen",
   "15c3625e1fb38d6f": "Tabs nach links scrollen",
   "9d797b98df95cd23": "Tabs nach rechts scrollen",
+  "f97c7a28bd9b1160": "Temporäre Geheimnisse sind derzeit nicht verfügbar.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -9532,6 +9538,7 @@
   "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
   "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
   "cabc718fa1a5c436": "Wert",
+  "7e5501d877af2e50": "Gültigkeitsdauer",
   "34aabf4a37fed1e5": "Secret hinzufügen",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
@@ -18500,6 +18507,8 @@
   "f3208165e06efd92": "Nach unten",
   "b6ad307ba765d6f4": "Name und Optionen bearbeiten",
   "082c6baa31baf1c7": "Benutzerdefiniertes Modell entfernen",
+  "f62733d416618a5b": "Nur ein Thread",
+  "19664df1b3a6ccd9": ["Läuft ab: ", ["time"]],
   "6dd647ab5f06aad0": "Startargumente",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR-Pfad",
   "edc61db5a86061b3": "Automatisch komprimieren nach",

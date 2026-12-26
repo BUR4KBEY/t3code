@@ -3,7 +3,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
+import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
   formatSavedSecretMention,
   maskSecret,
@@ -13,6 +14,7 @@ import * as Redacted from "effect/Redacted";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -28,11 +30,14 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 
 /** Hands a value to the agent's own secret store. Mount it per value, keyed, so none outlives its question. */
 export function SaveSecretDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
+  /** The chat it was opened from, which can keep the secret to itself. */
+  readonly threadId?: ThreadId | undefined;
   readonly suggestedName: string;
   /** The credential found in a paste; without one the dialog asks for the value. */
   readonly pastedValue?: string | undefined;
@@ -45,26 +50,58 @@ export function SaveSecretDialog(props: {
   const formId = useId();
   const [rawName, setRawName] = useState(props.suggestedName);
   const [typedValue, setTypedValue] = useState("");
+  const [lifetimeId, setLifetimeId] = useState<"forever" | "hour" | "day" | "thread">("forever");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = useAtomCommand(serverEnvironment.saveProviderSecret, { reportFailure: false });
-  const saved = useEnvironmentQuery(
+  const listing = useEnvironmentQuery(
     serverEnvironment.providerSecrets({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId },
     }),
-  ).data;
+  );
+  const saved = listing.data;
   const name = savedSecretName(rawName);
   const value = props.pastedValue ?? typedValue;
-  const replaces = saved?.secrets.some((secret) => secret.name === name) === true;
+  const lifetimes = secretLifetimes(props.threadId);
+  const lifetime = lifetimes.find((choice) => choice.id === lifetimeId);
+  const temporarySupported = saved?.temporarySupported === true;
+  // A server without support would drop the limit and keep the secret for good.
+  const lifetimeUnavailable =
+    lifetime === undefined || (lifetime.temporary !== undefined && !temporarySupported);
+  const sameName = saved?.secrets.find((secret) => secret.name === name);
+  const sameNameExpired = useDeadlinePassed(
+    sameName?.expiresAt === undefined ? null : Date.parse(sameName.expiresAt),
+  );
+  const nameTaken = sameName !== undefined && !sameNameExpired;
+  const conflicts =
+    nameTaken &&
+    (lifetime?.temporary !== undefined ||
+      sameName.expiresAt !== undefined ||
+      sameName.threadId !== undefined);
+  const replaces = nameTaken && !conflicts;
+  const blocked =
+    saving || !saved || name === "" || value === "" || conflicts || lifetimeUnavailable;
+  const problem =
+    error ??
+    (conflicts
+      ? m(secretNameConflict)
+      : lifetimeUnavailable || (!saved && !listing.isPending)
+        ? gt`Temporary secrets are not available right now.`
+        : null);
 
   const submit = async () => {
-    if (saving || name === "" || value === "") return;
+    if (blocked) return;
     setSaving(true);
     setError(null);
     const result = await save({
       environmentId: props.environmentId,
-      input: { instanceId: props.instanceId, name, value: Redacted.make(value) },
+      input: {
+        instanceId: props.instanceId,
+        name,
+        value: Redacted.make(value),
+        ...(lifetime.temporary === undefined ? {} : { temporary: lifetime.temporary }),
+      },
     });
     setSaving(false);
     if (result._tag === "Success") {
@@ -139,8 +176,36 @@ export function SaveSecretDialog(props: {
                 />
               </label>
             ) : null}
+            {temporarySupported || lifetimeId !== "forever" ? (
+              <div className="grid gap-1.5 text-sm">
+                <label htmlFor={`${formId}-lifetime`}>
+                  <T context="how long a saved secret is kept">Lifetime</T>
+                </label>
+                <Select
+                  value={lifetimeId}
+                  disabled={saving}
+                  items={lifetimes.map((choice) => ({ value: choice.id, label: m(choice.label) }))}
+                  onValueChange={(next) => {
+                    if (next === null) return;
+                    setLifetimeId(next);
+                    setError(null);
+                  }}
+                >
+                  <SelectTrigger id={`${formId}-lifetime`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {lifetimes.map((choice) => (
+                      <SelectItem key={choice.id} value={choice.id}>
+                        {m(choice.label)}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
             <div className="grid gap-1 text-xs text-muted-foreground">
-              {name === "" ? null : (
+              {name === "" || conflicts ? null : (
                 <p>
                   {replaces
                     ? gt`Replaces the saved secret ${{ mention: formatSavedSecretMention(name) }}.`
@@ -154,9 +219,9 @@ export function SaveSecretDialog(props: {
               ) : null}
             </div>
           </form>
-          {error === null ? null : (
+          {problem === null ? null : (
             <p role="alert" className="mt-3 text-sm text-destructive-foreground">
-              {error}
+              {problem}
             </p>
           )}
         </DialogPanel>
@@ -170,7 +235,7 @@ export function SaveSecretDialog(props: {
               <T>Keep as text</T>
             </Button>
           )}
-          <Button type="submit" form={formId} disabled={saving || name === "" || value === ""}>
+          <Button type="submit" form={formId} disabled={blocked}>
             {replaces ? gt`Replace secret` : gt`Save secret`}
           </Button>
         </DialogFooter>

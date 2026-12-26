@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -22,11 +23,13 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import * as Dialog from "../../components/ui/Dialog";
 import type { MessageResolver } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
   getComposerDraftSnapshot,
   insertComposerDraftSecret,
+  updateComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { editAnswersSecretRequest } from "./SecretRequestCard";
 
@@ -67,49 +70,107 @@ function promptForSecret(
   );
 }
 
+type SecretLifetime = ReturnType<typeof secretLifetimes>[number];
+
+function promptForLifetime(threadId: ThreadId, m: MessageResolver): Promise<SecretLifetime | null> {
+  return new Promise((resolve) =>
+    Dialog.choose(
+      m(msg("Save secret")),
+      secretLifetimes(threadId).map((lifetime) => ({
+        text: m(lifetime.label),
+        onPress: () => resolve(lifetime),
+      })),
+      () => resolve(null),
+    ),
+  );
+}
+
 /** Asks until the credential is saved, kept or dropped; a failed save asks again with its reason. */
 async function settleSecret(input: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
+  readonly threadId: ThreadId;
   readonly secret: PastedSecret;
-}): Promise<{ readonly savedName: string | null } | null> {
-  const { environmentId, instanceId, secret } = input;
+}): Promise<{ readonly savedName: string | null; readonly threadOnly: boolean } | null> {
+  const { environmentId, instanceId, threadId, secret } = input;
   const m = await getMessages();
-  const savedNames = executeAtomQuery(
-    appAtomRegistry,
-    serverEnvironment.providerSecrets({ environmentId, input: { instanceId } }),
-    // A cached list can miss a secret another client saved, and saving over it needs a warning.
-    { ...quiet, refresh: true },
-  ).then((result) =>
-    result._tag === "Success" ? result.value.secrets.map((saved) => saved.name) : [],
-  );
+  const listSecrets = () =>
+    executeAtomQuery(
+      appAtomRegistry,
+      serverEnvironment.providerSecrets({ environmentId, input: { instanceId } }),
+      // A cached list can miss a secret another client saved, and saving over it needs a warning.
+      { ...quiet, refresh: true },
+    );
+  let listing = listSecrets();
   let name = secret.suggestedName;
   let notice: string | null = null;
   let replacing: string | null = null;
   for (;;) {
     const answer = await promptForSecret(secret, name, notice, m);
     if (answer.type === "cancel") return null;
-    if (answer.type === "text") return { savedName: null };
+    if (answer.type === "text") return { savedName: null, threadOnly: false };
     name = savedSecretName(answer.name);
     if (name === "") {
       name = secret.suggestedName;
       notice = m(msg("Enter a name with letters or numbers."));
       continue;
     }
-    if (replacing !== name && (await savedNames).includes(name)) {
-      replacing = name;
-      notice = m(
-        msg`Saving replaces the saved secret ${{ mention: formatSavedSecretMention(name) }}.`,
-      );
+    const listed = await listing;
+    // Without the list, a save could replace a secret or keep this one for good unasked.
+    if (listed._tag !== "Success") {
+      notice = formatEnvironmentQueryError(listed.cause, m);
+      listing = listSecrets();
       continue;
+    }
+    const existing = listed.value.secrets.find(
+      (saved) =>
+        saved.name === name &&
+        (saved.expiresAt === undefined || Date.parse(saved.expiresAt) > Date.now()),
+    );
+    if (existing?.expiresAt !== undefined || existing?.threadId !== undefined) {
+      notice = m(secretNameConflict);
+      continue;
+    }
+    let temporary: SecretLifetime["temporary"];
+    // A confirmed replacement was already chosen to be permanent.
+    if (replacing !== name) {
+      if (listed.value.temporarySupported === true) {
+        const lifetime = await promptForLifetime(threadId, m);
+        if (lifetime === null) return null;
+        temporary = lifetime.temporary;
+      }
+      if (existing !== undefined) {
+        if (temporary === undefined) {
+          replacing = name;
+          notice = m(
+            msg`Saving replaces the saved secret ${{ mention: formatSavedSecretMention(name) }}.`,
+          );
+        } else {
+          notice = m(secretNameConflict);
+        }
+        continue;
+      }
     }
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.saveProviderSecret,
-      { environmentId, input: { instanceId, name, value: Redacted.make(secret.value) } },
+      {
+        environmentId,
+        input: {
+          instanceId,
+          name,
+          value: Redacted.make(secret.value),
+          ...(temporary === undefined ? {} : { temporary }),
+        },
+      },
       quiet,
     );
-    if (result._tag === "Success") return { savedName: name };
+    if (result._tag === "Success") {
+      return {
+        savedName: name,
+        threadOnly: temporary !== undefined && "threadId" in temporary,
+      };
+    }
     notice = formatEnvironmentQueryError(result.cause, m);
   }
 }
@@ -117,6 +178,7 @@ async function settleSecret(input: {
 interface HeldPaste {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
+  readonly threadId: ThreadId;
   readonly draftKey: string;
   readonly held: HeldSecretsEdit;
 }
@@ -140,6 +202,10 @@ async function settleHeldSecrets(input: HeldPaste): Promise<void> {
       start: at,
       end: at,
     });
+    // A new task otherwise gets another thread id each time its draft opens.
+    if (settled.threadOnly && isNewTaskDraftKey(draftKey)) {
+      updateComposerDraftSettings(draftKey, { threadId: target.threadId });
+    }
   }
 }
 
@@ -152,7 +218,7 @@ export function useSecretPaste(input: {
   /** The user can answer this thread's secret requests. */
   readonly canFill: boolean;
 }) {
-  const { environmentId, draftKey, provider } = input;
+  const { environmentId, threadId, draftKey, provider } = input;
   const canSave = useAtomValue(serverEnvironment.saveProviderSecret.permissionAtom(environmentId));
   const instanceId = provider?.savedSecrets === true && canSave ? provider.instanceId : null;
   const [heldDrafts, setHeldDrafts] = useState<ReadonlyArray<string>>([]);
@@ -166,12 +232,12 @@ export function useSecretPaste(input: {
     // Native reports one paste as a caret move and an edit; the second must not ask again.
     if (held.secrets.every(({ secret }) => heldValues.current.has(secret.value))) return held;
     // `useSecurePastedKeys` gives this key to the agent's request.
-    if (input.canFill && editAnswersSecretRequest(environmentId, input.threadId, previous, text)) {
+    if (input.canFill && editAnswersSecretRequest(environmentId, threadId, previous, text)) {
       return null;
     }
     for (const { secret } of held.secrets) heldValues.current.add(secret.value);
     setHeldDrafts((keys) => [...keys, draftKey]);
-    void settleInTurn({ environmentId, instanceId, draftKey, held }).finally(() => {
+    void settleInTurn({ environmentId, instanceId, threadId, draftKey, held }).finally(() => {
       for (const { secret } of held.secrets) heldValues.current.delete(secret.value);
       setHeldDrafts((keys) => keys.filter((_, index) => index !== keys.indexOf(draftKey)));
     });

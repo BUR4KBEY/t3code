@@ -5007,6 +5007,10 @@
     ["number"],
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
+  "a9d2daacf47c254a": "Até eu remover",
+  "c02262bdf4551355": "24 horas",
+  "3a0233d207949831": "Somente esta conversa",
+  "6703b359a451fac0": "Escolha outro nome ou remova o segredo existente primeiro.",
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
   "ae5217891f33d8de": "Acesso do agente 24 h",
   "e2e8254c030c566c": "Oculto para o agente",

@@ -490,6 +490,11 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "a9d2daacf47c254a": "Jusqu’à suppression",
+  "51bc0e376d49308f": "1 heure",
+  "c02262bdf4551355": "24 heures",
+  "3a0233d207949831": "Ce fil uniquement",
+  "6703b359a451fac0": "Choisissez un autre nom ou supprimez d’abord le secret existant.",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
@@ -7867,6 +7872,7 @@
   "f8eb9982a2ef2897": "Ouvrir une surface",
   "15c3625e1fb38d6f": "Faire défiler les onglets vers la gauche",
   "9d797b98df95cd23": "Faire défiler les onglets vers la droite",
+  "f97c7a28bd9b1160": "Les secrets temporaires sont indisponibles pour le moment.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -9508,6 +9514,7 @@
   "27418c5d14b935cf": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
   "706af922fb7e59d9": "Ce message contient déjà une clé portant ce nom.",
   "cabc718fa1a5c436": "Valeur",
+  "7e5501d877af2e50": "Durée de validité",
   "34aabf4a37fed1e5": "Ajouter un secret",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -18510,6 +18517,8 @@
   "f3208165e06efd92": "Descendre",
   "b6ad307ba765d6f4": "Modifier le nom et les options",
   "082c6baa31baf1c7": "Supprimer le modèle personnalisé",
+  "f62733d416618a5b": "Un seul fil",
+  "19664df1b3a6ccd9": ["Expire : ", ["time"]],
   "6dd647ab5f06aad0": "Arguments de lancement",
   "1133859d617c8eea": "Chemin CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactage automatique après",

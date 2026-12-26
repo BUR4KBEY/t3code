@@ -756,6 +756,7 @@ type DetectedSecrets = NonNullable<ReturnType<typeof detectPastedSecrets>>;
 /** A secret being saved from this composer, and the draft range its mention replaces. */
 interface ComposerSecretRequest {
   readonly targetKey: string;
+  readonly threadId: ThreadId | undefined;
   readonly start: number;
   readonly end: number;
   readonly expectedText: string;
@@ -1411,6 +1412,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderStatus?.savedSecrets === true && pendingUserInputs.length === 0
       ? selectedProviderStatus.instanceId
       : null;
+  // Each model of a multiple-model send starts a thread of its own, with an id not known yet.
+  const savedSecretsThreadId =
+    multipleModelSelections === null ? (activeThreadId ?? undefined) : undefined;
   const [secretRequest, setSecretRequest] = useState<ComposerSecretRequest | null>(null);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
@@ -1635,6 +1639,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     savedSecretsInstanceId,
+    savedSecretsThreadId,
     canSaveSecrets: canManageProviders,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
@@ -2725,6 +2730,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (item.name === null) {
         setSecretRequest({
           targetKey: attachmentTargetKeyRef.current,
+          threadId: savedSecretsThreadId,
           start: trigger.rangeStart,
           end: trigger.rangeEnd,
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -4097,6 +4103,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (secret === null) return false;
     setSecretRequest({
       targetKey: attachmentTargetKeyRef.current,
+      threadId: savedSecretsThreadId,
       ...range,
       expectedText: promptRef.current.slice(range.start, range.end),
       suggestedName: secret.suggestedName,
@@ -5697,6 +5704,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           key={secretRequest.paste?.secret.value ?? "new"}
           environmentId={environmentId}
           instanceId={savedSecretsInstanceId}
+          threadId={secretRequest.threadId}
           suggestedName={secretRequest.suggestedName}
           pastedValue={secretRequest.paste?.secret.value}
           onSaved={(name) => onSecretSaved(secretRequest, name)}

@@ -480,6 +480,11 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "a9d2daacf47c254a": "Tills jag tar bort den",
+  "51bc0e376d49308f": "1 timme",
+  "c02262bdf4551355": "24 timmar",
+  "3a0233d207949831": "Endast den här tråden",
+  "6703b359a451fac0": "Välj ett annat namn eller ta först bort den befintliga hemligheten.",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",
@@ -7758,6 +7763,7 @@
   "f8eb9982a2ef2897": "Öppna en yta",
   "15c3625e1fb38d6f": "Rulla flikar åt vänster",
   "9d797b98df95cd23": "Rulla flikar åt höger",
+  "f97c7a28bd9b1160": "Tillfälliga hemligheter är inte tillgängliga just nu.",
   "cf0a17d6b4b901cd": [
     [
       "list",
@@ -9402,6 +9408,7 @@
   "27418c5d14b935cf": "Använd bokstäver, siffror och understreck, och börja med en bokstav eller ett understreck.",
   "706af922fb7e59d9": "Det här meddelandet har redan en nyckel med det namnet.",
   "cabc718fa1a5c436": "Värde",
+  "7e5501d877af2e50": "Giltighetstid",
   "34aabf4a37fed1e5": "Lägg till en hemlighet",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -18315,6 +18322,8 @@
   "f3208165e06efd92": "Flytta ned",
   "b6ad307ba765d6f4": "Redigera namn och alternativ",
   "082c6baa31baf1c7": "Ta bort anpassad modell",
+  "f62733d416618a5b": "Endast en tråd",
+  "19664df1b3a6ccd9": ["Upphör: ", ["time"]],
   "6dd647ab5f06aad0": "Startargument",
   "1133859d617c8eea": "Sökväg för CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Komprimera automatiskt efter",

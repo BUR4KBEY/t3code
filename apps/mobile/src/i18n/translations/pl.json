@@ -5161,6 +5161,10 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
+  "a9d2daacf47c254a": "Do usunięcia",
+  "c02262bdf4551355": "24 godziny",
+  "3a0233d207949831": "Tylko ten wątek",
+  "6703b359a451fac0": "Wybierz inną nazwę lub najpierw usuń istniejący sekret.",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",

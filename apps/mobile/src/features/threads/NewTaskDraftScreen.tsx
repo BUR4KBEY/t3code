@@ -64,6 +64,7 @@ import {
   getComposerDraftSnapshot,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
+  useComposerDraft,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
@@ -171,9 +172,23 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
+  const [creation, setCreation] = useState(() => ({
+    draftKey: flow.draftKey,
+    metadata: makeTurnCommandMetadata(),
+  }));
+  // A draft can keep this thread id, so another draft opened in this screen needs its own.
+  if (creation.draftKey !== flow.draftKey) {
+    setCreation({
+      draftKey: flow.draftKey,
+      metadata: creation.draftKey === null ? creation.metadata : makeTurnCommandMetadata(),
+    });
+  }
+  const creationMetadata = {
+    ...creation.metadata,
+    threadId: useComposerDraft(flow.draftKey).threadId ?? creation.metadata.threadId,
+  };
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();

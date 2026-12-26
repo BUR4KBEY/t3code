@@ -14,6 +14,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { visibleProviderSecrets } from "@t3tools/client-runtime/secret-request";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
@@ -588,7 +589,10 @@ export function useComposerCommandMenu({
     }
 
     if (secretQuery !== null) {
-      return matchSavedSecrets(savedSecrets.data?.secrets ?? [], secretQuery).map(({ name }) => ({
+      return matchSavedSecrets(
+        visibleProviderSecrets(savedSecrets.data, currentThreadId ?? undefined),
+        secretQuery,
+      ).map(({ name }) => ({
         id: `secret:${name}`,
         type: "secret",
         name,

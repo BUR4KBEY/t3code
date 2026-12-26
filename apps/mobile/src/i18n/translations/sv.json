@@ -4966,6 +4966,10 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "a9d2daacf47c254a": "Tills jag tar bort den",
+  "c02262bdf4551355": "24 timmar",
+  "3a0233d207949831": "Endast den här tråden",
+  "6703b359a451fac0": "Välj ett annat namn eller ta först bort den befintliga hemligheten.",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",

@@ -8,6 +8,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { visibleProviderSecrets } from "@t3tools/client-runtime/secret-request";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
@@ -97,6 +98,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   savedSecretsInstanceId,
+  savedSecretsThreadId,
   canSaveSecrets,
   modelMentions,
 }: {
@@ -122,6 +124,8 @@ export function useComposerMenuItems({
   readonly questionAttachmentTarget: DraftId | null;
   /** The selected provider when its agent keeps secrets for `@s:`. */
   readonly savedSecretsInstanceId: ProviderInstanceId | null;
+  /** The thread this message goes to, when it is known before sending. */
+  readonly savedSecretsThreadId: ThreadId | undefined;
   readonly canSaveSecrets: boolean;
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -247,7 +251,10 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (secretQuery !== null) {
       return [
-        ...matchSavedSecrets(savedSecrets.data?.secrets ?? [], secretQuery).map(({ name }) => ({
+        ...matchSavedSecrets(
+          visibleProviderSecrets(savedSecrets.data, savedSecretsThreadId),
+          secretQuery,
+        ).map(({ name }) => ({
           id: `secret:${name}`,
           type: "secret" as const,
           name,
