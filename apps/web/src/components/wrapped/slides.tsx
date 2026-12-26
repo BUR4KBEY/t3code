@@ -1,5 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes -- The chapters own their palette */
 
+import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
 import {
@@ -37,6 +38,7 @@ export type SlideId =
   | "mainModel"
   | "spend"
   | "machines"
+  | "yearlyCost"
   | "launches"
   | "handoffs"
   | "hours"
@@ -94,6 +96,15 @@ export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
     ink: "#F7F3E8",
     dim: "rgba(247,243,232,.72)",
     accent: "#6EE7B7",
+    dark: true,
+  },
+  yearlyCost: {
+    id: "yearlyCost",
+    dur: 9000,
+    bg: "#101323",
+    ink: "#F5F3FF",
+    dim: "rgba(245,243,255,.75)",
+    accent: "#A7B6FF",
     dark: true,
   },
   machines: {
@@ -234,6 +245,7 @@ export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
     ...(report.mainModel ? (["mainModel"] as const) : []),
     ...(report.spend ? (["spend"] as const) : []),
     ...(machinesStory(report) ? (["machines"] as const) : []),
+    ...(report.yearlyCost ? (["yearlyCost"] as const) : []),
     ...(report.launches ? (["launches"] as const) : []),
     ...(report.handoffs?.length ? (["handoffs"] as const) : []),
     ...(report.hours ? (["hours"] as const) : []),
@@ -1200,6 +1212,56 @@ export function MainModelSlide({ report, vp }: SlideProps) {
         <Label vp={vp}>{format.shortDay(days[0]!.day, locale)}</Label>
         <Label vp={vp}>{format.shortDay(days.at(-1)!.day, locale)}</Label>
       </div>
+    </Slide>
+  );
+}
+
+export function YearlyCostSlide({ report, vp }: SlideProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const { totalUsd, models, since, until } = report.yearlyCost!;
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
+  const size = clamp(15, Math.min(vp.w * 0.046, vp.h * 0.052), 56);
+  return (
+    <Slide
+      vp={vp}
+      title={<Key>{formatUsd(totalUsd, locale)}</Key>}
+      line={
+        <>
+          <b>{gt`Estimated API cost across tools`}</b>
+          <br />
+          {dates.formatRange(Date.parse(since), Date.parse(until))}
+        </>
+      }
+    >
+      <ol
+        className="flex min-h-0 flex-1 flex-col justify-evenly font-semibold tracking-tight"
+        style={{ fontSize: size }}
+      >
+        {models.map(({ name, usd }, index) => {
+          const share = usd / totalUsd;
+          return (
+            <li key={name} className="hz-fade" style={d(400 + index * 120)}>
+              <div className="flex items-baseline" style={{ gap: "0.55em" }}>
+                <span style={{ fontSize: "0.75em", color: "var(--hg-accent)" }}>
+                  {format.count(index + 1, locale)}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{name}</span>
+                <span style={{ fontSize: "0.75em", color: "var(--hg-dim)" }}>
+                  {formatPercent(share, 1, locale)}
+                </span>
+                <span className="tabular-nums">{formatUsd(usd, locale)}</span>
+              </div>
+              <div className="mt-[.35em] h-[.48em] rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-(--hg-accent)"
+                  style={{ width: `${share * 100}%` }}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ol>
     </Slide>
   );
 }
