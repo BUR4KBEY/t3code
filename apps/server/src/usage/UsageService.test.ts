@@ -2157,6 +2157,11 @@ describe("UsageService", () => {
               providerInstances: {
                 ...current.providerInstances,
                 [ProviderInstanceId.make("claudeAgent")]: instance,
+                [ProviderInstanceId.make("other-acp")]: {
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  enabled: true,
+                  config: { source: "local", commandPath: "other" },
+                },
               },
             }),
           );

@@ -46,6 +46,7 @@ import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { runsOmp } from "@t3tools/provider-acp-registry/settings";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -216,6 +217,7 @@ function grokInstanceEnabled(
 function usageInstanceEnabled(
   instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
 ): boolean {
+  if (instance.driver === "acpRegistry" && !runsOmp(instance.config)) return false;
   return instance.driver === "grok"
     ? grokInstanceEnabled(instance)
     : resolveProviderInstanceEnabled(instance);
