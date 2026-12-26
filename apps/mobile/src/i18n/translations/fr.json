@@ -5036,7 +5036,10 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
-  "a9d2daacf47c254a": "Jusqu’à suppression",
+  "50c27ffb6b6959fc": "Sans limite de temps",
+  "8ad8e36589d5f16d": "Durée de validité",
+  "f67581b0d25e4cd7": "Disponible dans",
+  "a5c510be6394cee8": "Tous les fils",
   "c02262bdf4551355": "24 heures",
   "3a0233d207949831": "Ce fil uniquement",
   "6703b359a451fac0": "Choisissez un autre nom ou supprimez d’abord le secret existant.",

@@ -1,12 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { secretLifetimes, secretNameConflict } from "@t3tools/client-runtime/secret-request";
+import {
+  type SecretLifetime,
+  secretLifetimes,
+  secretLimits,
+  secretNameConflict,
+  secretThreadOnly,
+} from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProviderInstanceId, ProviderSecretLimits, ScopedThreadRef } from "@t3tools/contracts";
 import {
   formatSavedSecretMention,
   maskSecret,
@@ -28,11 +34,10 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { ToggleRow } from "../settings/controls.tsx";
 import { RequestError, RequestField, RequestNote } from "./RequestCards.tsx";
 
 export type SaveSecretAnswer = { readonly name: string } | "text" | "cancel";
-
-type SecretLifetime = ReturnType<typeof secretLifetimes>[number];
 
 /** What the sheet shows. The value itself stays with the question that opened it. */
 interface SheetTarget {
@@ -44,7 +49,7 @@ interface SheetTarget {
   readonly name: string;
   readonly saving: boolean;
   readonly error: string | null;
-  readonly onSave: (name: string, temporary: SecretLifetime["temporary"]) => void;
+  readonly onSave: (name: string, temporary: ProviderSecretLimits) => void;
   readonly onAnswer: (answer: SaveSecretAnswer) => void;
 }
 
@@ -89,7 +94,7 @@ function ask({ threadRef, instanceId, secret }: SaveSecretQuestion): Promise<Sav
       target = { ...target, ...patch };
       appAtomRegistry.set(sheetTargetAtom, target);
     };
-    const save = async (name: string, temporary: SecretLifetime["temporary"]) => {
+    const save = async (name: string, temporary: ProviderSecretLimits) => {
       update({ name, saving: true, error: null });
       const result = await runAtomCommand(
         appAtomRegistry,
@@ -173,8 +178,9 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
   const m = useMessages();
   const { target } = props;
   const [typedName, setTypedName] = useState(target.name);
-  const lifetimes = secretLifetimes(target.threadRef.threadId);
-  const [lifetime, setLifetime] = useState<SecretLifetime>(lifetimes[0]);
+  const [lifetime, setLifetime] = useState<SecretLifetime>(secretLifetimes[0]);
+  const [threadOnly, setThreadOnly] = useState(false);
+  const temporary = secretLimits(lifetime, threadOnly ? target.threadRef.threadId : undefined);
   const [openedAt] = useState(() => Date.now());
   const savedAtom = serverEnvironment.providerSecrets({
     environmentId: target.threadRef.environmentId,
@@ -190,7 +196,7 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
   );
   const conflicts =
     existing !== undefined &&
-    (lifetime.temporary !== undefined ||
+    (temporary !== undefined ||
       existing.expiresAt !== undefined ||
       existing.threadId !== undefined);
   const temporarySupported = list?.temporarySupported === true;
@@ -226,7 +232,7 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
         editable={!target.saving}
         onChange={setTypedName}
       />
-      {temporarySupported || lifetime.temporary !== undefined ? (
+      {temporarySupported || temporary !== undefined ? (
         <View
           layout={{
             flexDirection: "row",
@@ -250,7 +256,7 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
           {target.saving ? null : (
             <MenuOverlay
               accessibilityTitle={m(lifetime.label)}
-              items={lifetimes.map((choice) => ({
+              items={secretLifetimes.map((choice) => ({
                 id: choice.id,
                 title: m(choice.label),
                 group: "",
@@ -258,12 +264,20 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
                 disabled: choice.temporary !== undefined && !temporarySupported,
               }))}
               onSelect={(id) => {
-                const choice = lifetimes.find((candidate) => candidate.id === id);
+                const choice = secretLifetimes.find((candidate) => candidate.id === id);
                 if (choice !== undefined) setLifetime(choice);
               }}
             />
           )}
         </View>
+      ) : null}
+      {temporarySupported || threadOnly ? (
+        <ToggleRow
+          title={m(secretThreadOnly)}
+          value={threadOnly}
+          disabled={target.saving}
+          onChange={setThreadOnly}
+        />
       ) : null}
       {existing !== undefined && !conflicts ? (
         <RequestNote>
@@ -281,9 +295,9 @@ function SaveSecretForm(props: { readonly target: SheetTarget }) {
             checking ||
             name === "" ||
             conflicts ||
-            (lifetime.temporary !== undefined && !temporarySupported)
+            (temporary !== undefined && !temporarySupported)
           }
-          onPress={() => target.onSave(name, lifetime.temporary)}
+          onPress={() => target.onSave(name, temporary)}
         />
       ) : (
         <Button

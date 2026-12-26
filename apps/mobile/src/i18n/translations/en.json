@@ -4913,7 +4913,10 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
-  "a9d2daacf47c254a": "Until I remove it",
+  "50c27ffb6b6959fc": "No time limit",
+  "8ad8e36589d5f16d": "Lifetime",
+  "f67581b0d25e4cd7": "Available in",
+  "a5c510be6394cee8": "All threads",
   "c02262bdf4551355": "24 hours",
   "3a0233d207949831": "This thread only",
   "6703b359a451fac0": "Choose another name or remove the existing secret first.",

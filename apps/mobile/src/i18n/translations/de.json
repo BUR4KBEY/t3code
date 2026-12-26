@@ -4995,7 +4995,10 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
-  "a9d2daacf47c254a": "Bis ich es entferne",
+  "50c27ffb6b6959fc": "Kein Zeitlimit",
+  "8ad8e36589d5f16d": "Gültigkeitsdauer",
+  "f67581b0d25e4cd7": "Verfügbar in",
+  "a5c510be6394cee8": "Alle Threads",
   "c02262bdf4551355": "24 Stunden",
   "3a0233d207949831": "Nur dieser Thread",
   "6703b359a451fac0": "Wähle einen anderen Namen oder entferne zuerst das vorhandene Geheimnis.",
