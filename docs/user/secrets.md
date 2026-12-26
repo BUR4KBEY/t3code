@@ -19,6 +19,18 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 - T3 Code reads secrets on demand (e.g. when starting a provider). If 1Password is locked, unlock it on the server and click **Refresh** in **Settings → Providers**.
 - Removing a secret provider clears fields referencing it in T3 Code without touching 1Password.
 
+## Temporary omp secrets
+
+In an omp chat, type `@s:` and choose **Add a secret**, or paste a recognized credential. Pick a lifetime when saving. Use the same `@s:name` syntax each time.
+
+- **Until I remove it** is the default. Existing secrets stay this way.
+- **1 hour** and **24 hours** work across threads on that provider. The clock starts when you save.
+- **This thread only** stops working when you archive or delete the thread. Reopening it doesn't restore access. If you never send the draft, the secret expires after 24 hours.
+
+Use a different name from any existing secret. To remove one early, open **Settings → Providers → OMP → Secrets** on web or desktop.
+
+Expiry stops new mentions in T3. The server removes the value from omp on its next cleanup, normally within a minute, or when the server and provider are available again. Until then, the underlying omp profile holds it under a generated name. Thread scope isn't a sandbox against other processes with access to that profile. A session or tool that already received a value may still use it. For a hard cutoff, set an expiry or revoke the credential at its source.
+
 ## When an agent asks for a secret
 
 When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
