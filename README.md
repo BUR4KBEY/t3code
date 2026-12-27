@@ -48,7 +48,7 @@ omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/
 
 Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the native oh-my-pi instance there. The legacy ACP Registry reader still limits itself to commands named `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
 
-Usage distinguishes native omp from legacy ACP Registry agents by driver identity. Hiding omp on web or desktop leaves other agents' limits visible. This doesn't add a quota feed: a session total isn't a subscription limit.
+Usage distinguishes native omp from legacy ACP Registry agents by driver identity. Hiding omp on web or desktop leaves other agents' limits visible. Subscription limits for native omp come from `omp usage`, with separate bars for each account omp is signed in to; accounts behind a proxy or an API key report none.
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
 
