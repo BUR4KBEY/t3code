@@ -1260,10 +1260,14 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               active === current ? connection.terminate : Effect.void,
             ).pipe(Effect.delay("5 seconds"), Effect.forkIn(current.scope));
         }, lock.withPermit),
-        stopSubagent: ({ nativeTaskId }) =>
-          connection
-            .request({ type: "cancel_subagent", subagentId: nativeTaskId })
-            .pipe(Effect.asVoid, Effect.mapError(asProtocolError)),
+        stopSubagent: Effect.fn("Omp.stopSubagent")(function* ({ nativeTaskId }) {
+          const result = yield* connection.request({
+            type: "cancel_subagent",
+            subagentId: nativeTaskId,
+          });
+          // omp knows a subagent that still waits for its turn only as a job.
+          if (field(result, "cancelled") === false) yield* silently(`/jobs kill ${nativeTaskId}`);
+        }, Effect.mapError(asProtocolError)),
         respondToRuntimeRequest: (response) => lock.withPermit(dialogs.respond(response)),
         readThreadSnapshot: ({ providerThread }) =>
           lock

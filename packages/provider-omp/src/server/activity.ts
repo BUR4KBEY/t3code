@@ -1,12 +1,13 @@
 import type { NodeId, PlanId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2ProviderTurnTokenUsage,
-  OrchestrationV2TurnItem,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import {
@@ -134,12 +135,14 @@ interface Agent {
   readonly parent: Lane;
   readonly lane: Lane;
   readonly callId: string | undefined;
-  readonly title: string;
-  readonly startedAt: DateTime.Utc;
+  title: string;
+  /** While it is queued, since when. Clients offer Stop only for a subagent that has one. */
+  startedAt: DateTime.Utc;
   prompt: string;
   model: string | null;
   progress: string | undefined;
-  status: OmpItemStatus;
+  /** `pending` while it waits for one of omp's subagent slots. */
+  status: OmpItemStatus | "pending";
   result: string | null;
   completedAt: DateTime.Utc | null;
 }
@@ -338,7 +341,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     lane: Lane,
     base: Pick<OmpItemBase, "nativeItemRef" | "startedAt" | "completedAt"> & {
       readonly nodeId: NodeId;
-      readonly status: OmpItemStatus;
+      readonly status: Agent["status"];
     },
     kind: OrchestrationV2ExecutionNode["kind"],
   ) =>
@@ -676,6 +679,10 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   const updateTool = (lane: Lane, event: unknown) =>
     Effect.suspend(() => {
       const callId = str(event, "toolCallId") ?? "";
+      if (str(event, "toolName") === "task") {
+        const details = field(field(event, "partialResult"), "details");
+        return reportQueue(callId, details, lane.tools.has(callId));
+      }
       const job = lane.jobs.get(callId);
       const tool = job ?? lane.tools.get(callId);
       if (tool === undefined || !isOmpProcessTool(tool.name)) return Effect.void;
@@ -717,6 +724,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     if (tool.name === "ask" && !failed) return;
     if (tool.name === "wait" && !/^## Completed/mu.test(text)) return;
     if (tool.name === "task") {
+      yield* reportQueue(callId, details, true);
       const results = field(details, "results");
       for (const entry of Array.isArray(results) ? results : []) {
         const agent = agents.get(str(entry, "id") ?? "");
@@ -860,10 +868,42 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     yield* emitItem(turnItem);
   });
 
-  const startAgent = Effect.fnUntraced(function* (id: string, payload: unknown) {
+  const writeAgentThread = Effect.fnUntraced(function* (
+    agent: Agent,
+    contextUsage?: ThreadTokenUsageSnapshot,
+  ) {
+    const now = yield* DateTime.now;
+    yield* emit({
+      type: "provider_thread.updated",
+      driver,
+      providerThread: {
+        id: ids.derive.providerThread({ driver, nativeThreadId: agentKey(agent.id) }),
+        driver,
+        providerInstanceId,
+        providerSessionId: input.providerThread.providerSessionId,
+        appThreadId: agent.childThreadId,
+        ownerNodeId: agent.nodeId,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        ...(contextUsage === undefined ? {} : { contextUsage }),
+        createdAt: agent.startedAt,
+        updatedAt: now,
+      },
+    });
+  });
+
+  const addAgent = Effect.fnUntraced(function* (
+    id: string,
+    payload: unknown,
+    callId: string | undefined,
+    status: "pending" | "running",
+  ) {
     const previous = agents.get(id);
-    // OMP repeats the started frame of a running agent.
-    if (previous?.status === "running") return;
     const parent = agents.get(parentAgentId(id) ?? "")?.lane ?? root;
     const now = yield* DateTime.now;
     const nativeKey = agentKey(id);
@@ -896,13 +936,13 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       ordinal,
       parent,
       lane,
-      callId: str(payload, "parentToolCallId"),
+      callId,
       title: str(payload, "description")?.trim() || id,
       startedAt: now,
       prompt: "",
       model: previous?.model ?? null,
       progress: undefined,
-      status: "running",
+      status,
       result: null,
       completedAt: null,
     };
@@ -943,6 +983,45 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       },
     });
     yield* writeAgent(agent);
+    return agent;
+  });
+
+  const startAgent = Effect.fnUntraced(function* (id: string, payload: unknown) {
+    const agent = agents.get(id);
+    // OMP repeats the started frame of a running agent.
+    if (agent?.status === "running") return;
+    if (agent?.status !== "pending") {
+      yield* addAgent(id, payload, str(payload, "parentToolCallId"), "running");
+      return;
+    }
+    agent.status = "running";
+    agent.startedAt = yield* DateTime.now;
+    agent.title = str(payload, "description")?.trim() || agent.title;
+    yield* writeAgent(agent);
+  });
+
+  /**
+   * A `task` call names all its subagents at once, also those omp starts only after the turn. One
+   * that ends before it starts has no lifecycle frame, only its state here.
+   */
+  const reportQueue = Effect.fnUntraced(function* (
+    callId: string,
+    details: unknown,
+    isOpen: boolean,
+  ) {
+    const progress = field(details, "progress");
+    for (const entry of Array.isArray(progress) ? progress : []) {
+      const id = str(entry, "id");
+      if (id === undefined) continue;
+      const agent = agents.get(id);
+      const state = str(entry, "status");
+      if (state === "pending" || state === "running") {
+        if (!isOpen || agent?.callId === callId || agent?.status === "running") continue;
+        yield* updateAgent(yield* addAgent(id, entry, callId, "pending"), entry);
+      } else if (agent?.status === "pending" && agent.callId === callId) {
+        yield* settleAgent(agent, jobStatus(state) ?? "interrupted");
+      }
+    }
   });
 
   const updateAgent = Effect.fnUntraced(function* (agent: Agent, payload: unknown) {
@@ -990,18 +1069,26 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     for (const tool of jobs) yield* writeTool(lane, tool, status);
   });
 
-  const settleAgent = Effect.fnUntraced(function* (agent: Agent, status: Ended) {
-    if (agent.status !== "running") return;
-    yield* settleLane(agent.lane, status);
-    // Its frames stop with it, so nothing would ever end these.
-    yield* settleJobs(agent.lane, status === "completed" ? "interrupted" : status);
-    agent.status = status;
-    agent.completedAt = yield* DateTime.now;
-    agent.result =
-      (status === "failed" ? agent.lane.failure : undefined) ?? agent.lane.lastMessage ?? null;
-    runningSubagents.delete(agent.nodeId);
-    yield* writeAgent(agent);
-  });
+  const settleAgent: (agent: Agent, status: Ended) => Effect.Effect<void> = Effect.fnUntraced(
+    function* (agent, status) {
+      if (!isOrchestrationV2WorkActive(agent.status)) return;
+      // It ends with its queue, and says nothing more about it.
+      for (const child of agents.values()) {
+        if (child.parent === agent.lane && child.status === "pending") {
+          yield* settleAgent(child, "interrupted");
+        }
+      }
+      yield* settleLane(agent.lane, status);
+      // Its frames stop with it, so nothing would ever end these.
+      yield* settleJobs(agent.lane, status === "completed" ? "interrupted" : status);
+      agent.status = status;
+      agent.completedAt = yield* DateTime.now;
+      agent.result =
+        (status === "failed" ? agent.lane.failure : undefined) ?? agent.lane.lastMessage ?? null;
+      runningSubagents.delete(agent.nodeId);
+      yield* writeAgent(agent);
+    },
+  );
 
   const addUsage = Effect.fnUntraced(function* (lane: Lane, message: unknown) {
     const usage = field(message, "usage");
@@ -1243,7 +1330,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       return yield* startAgent(id, payload);
     }
     const agent = agents.get(id);
-    if (agent === undefined || agent.status !== "running") return;
+    if (agent === undefined || !isOrchestrationV2WorkActive(agent.status)) return;
     if (event["type"] === "subagent_progress") return yield* updateAgent(agent, payload);
     if (event["type"] === "subagent_event") {
       return yield* handleSession(agent.lane, field(payload, "event"));
@@ -1266,17 +1353,33 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     });
   });
 
+  const isLiveAgent = (id: string | undefined) => {
+    const agent = agents.get(id ?? "");
+    return agent !== undefined && isOrchestrationV2WorkActive(agent.status);
+  };
+
+  const hasQueued = (callId: string) => {
+    for (const agent of agents.values()) {
+      if (agent.status === "pending" && agent.callId === callId) return true;
+    }
+    return false;
+  };
+
   const owns: OmpActivity["owns"] = (event) => {
     const id = frameAgentId(event);
     if (id !== undefined) {
       return (
-        agents.get(id)?.status === "running" ||
-        agents.get(parentAgentId(id) ?? "")?.status === "running"
+        isLiveAgent(id) ||
+        isLiveAgent(parentAgentId(id)) ||
+        // A script that runs on as a job can start subagents too.
+        root.jobs.has(str(event["payload"], "parentToolCallId") ?? "")
       );
     }
     switch (event["type"]) {
-      case "tool_execution_update":
-        return root.jobs.has(str(event, "toolCallId") ?? "");
+      case "tool_execution_update": {
+        const callId = str(event, "toolCallId") ?? "";
+        return root.jobs.has(callId) || hasQueued(callId);
+      }
       case "auto_compaction_end":
       case "manual_compaction_end":
         return root.compaction !== undefined;
@@ -1339,28 +1442,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     function* (id, contextUsage) {
       const agent = agents.get(id);
       if (agent === undefined) return false;
-      yield* emit({
-        type: "provider_thread.updated",
-        driver,
-        providerThread: {
-          id: ids.derive.providerThread({ driver, nativeThreadId: agentKey(id) }),
-          driver,
-          providerInstanceId,
-          providerSessionId: input.providerThread.providerSessionId,
-          appThreadId: agent.childThreadId,
-          ownerNodeId: agent.nodeId,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: null,
-          lastRunOrdinal: null,
-          handoffIds: [],
-          forkedFrom: null,
-          contextUsage,
-          createdAt: agent.startedAt,
-          updatedAt: yield* DateTime.now,
-        },
-      });
+      yield* writeAgentThread(agent, contextUsage);
       return true;
     },
   );
@@ -1411,7 +1493,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         ...(tool.intent?.trim() ? { description: tool.intent.trim() } : {}),
       })),
       ...[...agents.values()]
-        .filter((agent) => agent.status === "running")
+        .filter((agent) => isOrchestrationV2WorkActive(agent.status))
         .map((agent) => ({
           taskId: agent.id,
           itemId: agent.itemId,
