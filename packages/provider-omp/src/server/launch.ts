@@ -124,6 +124,9 @@ const TOOLLESS_FLAGS: Readonly<Record<string, true>> = {
   "--thinking": true,
 };
 
+/** Those of them that omp would look up in its working directory. */
+const PATH_FLAGS: Readonly<Record<string, true>> = { "--config": true, "--plugin-dir": true };
+
 const flagName = (arg: string) => (arg.startsWith("--") ? arg.split("=", 1)[0]! : arg);
 
 const launchError = (detail: string) => new OmpRpcError({ operation: "launch", detail });
@@ -178,17 +181,25 @@ export const ompLaunchArgs = Effect.fn("OmpLaunch.ompLaunchArgs")(function* (
 
 /**
  * Arguments of a short-lived omp process that saves no session. `--no-tools` also keeps it from
- * starting MCP servers, language servers, extensions and hooks.
+ * starting MCP servers, language servers, extensions and hooks. `resolvePath` places the user's
+ * relative paths when omp runs in another folder than the project.
  */
 export const ompToollessArgs = Effect.fn("OmpLaunch.ompToollessArgs")(function* (
   settings: Pick<OmpSettings, "launchArgs">,
+  resolvePath: (value: string) => string = (value) => value,
 ): Effect.fn.Return<ReadonlyArray<string>, OmpRpcError> {
   const flags = yield* parseLaunchArgs(settings.launchArgs);
   return [
     "--mode",
     "rpc",
     "--allow-home",
-    ...flags.filter(([flag]) => TOOLLESS_FLAGS[flagName(flag!)]).flat(),
+    ...flags
+      .filter(([flag]) => TOOLLESS_FLAGS[flagName(flag!)])
+      .flatMap(([flag, next]) => {
+        const name = flagName(flag!);
+        if (!PATH_FLAGS[name]) return next === undefined ? [flag!] : [flag!, next];
+        return [name, resolvePath(next ?? flag!.slice(name.length + 1))];
+      }),
     "--no-session",
     "--no-tools",
   ];
