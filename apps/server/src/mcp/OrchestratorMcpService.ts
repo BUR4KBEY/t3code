@@ -2252,9 +2252,12 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    instanceId ??= input.parent.thread.modelSelection.instanceId;
+    const named = instanceId ?? input.parent.thread.modelSelection.instanceId;
+    const byId = (id: ServerProvider["instanceId"]) =>
+      input.providers.find((candidate) => candidate.instanceId === id);
+    instanceId = byId(named)?.supersededBy ?? named;
 
-    const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
+    const provider = byId(instanceId);
     if (provider === undefined) {
       return yield* failure(
         "provider_unavailable",

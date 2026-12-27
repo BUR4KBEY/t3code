@@ -345,7 +345,9 @@ const make = Effect.gen(function* () {
         driver === "omp" || (driver === "acpRegistry" && runsOmp(config)) ? [id] : [],
       ),
     );
-    if (!(RETIRED_OMP_INSTANCE_ID in providerInstances)) ompInstances.add(RETIRED_OMP_INSTANCE_ID);
+    if (!Object.hasOwn(providerInstances, RETIRED_OMP_INSTANCE_ID)) {
+      ompInstances.add(RETIRED_OMP_INSTANCE_ID);
+    }
     const key = [...Array.from(aliases, ([from, to]) => `${from}\0${to}`), ...ompInstances]
       .sort()
       .join("\n");

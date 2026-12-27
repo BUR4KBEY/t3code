@@ -57,6 +57,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { RETIRED_OMP_INSTANCE_ID } from "@t3tools/provider-omp/settings";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeDynamicToolItem,
@@ -265,6 +266,62 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("judges and runs a thread of the retired omp instance as omp", () => {
+  const omp = ProviderInstanceId.make("omp");
+  const refusing = ProjectId.make("project:retired-omp:refusing");
+  const layer = makeLayer({
+    adapters: [makeStubAdapter(RETIRED_OMP_INSTANCE_ID), makeStubAdapter(omp)],
+    settings: {
+      providerInstances: { [omp]: { driver: "omp", enabled: true } },
+      projectSettingsOverrides: {
+        [refusing]: { providerInstances: { [omp]: { enabled: false } } },
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const send = Effect.fnUntraced(function* (projectId: ProjectId) {
+      const threadId = ThreadId.make(`thread:${projectId}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${projectId}:create`),
+        threadId,
+        projectId,
+        title: "Old omp thread",
+        modelSelection: { instanceId: RETIRED_OMP_INSTANCE_ID, model: "acme/one" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      // As a schedule does: without a model of its own.
+      yield* threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make(`${projectId}:send`),
+        messageId: MessageId.make(`${projectId}:send`),
+        text: "Weekly sweep",
+        attachments: [],
+        mode: "auto",
+        createdBy: "user",
+        creationSource: "server",
+      });
+      return (yield* orchestrator.getThreadProjection(threadId)).runs;
+    });
+
+    expect(yield* send(ProjectId.make("project:retired-omp"))).toMatchObject([
+      { providerInstanceId: omp, modelSelection: { instanceId: omp, model: "acme/one" } },
+    ]);
+    expect(yield* Effect.flip(send(refusing))).toMatchObject({
+      _tag: "ThreadManagementProviderInstanceDisabledError",
+      instanceId: omp,
+    });
+  }).pipe(Effect.provide(layer));
+});
 
 const startRunningTurn = Effect.fn(function* (threadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;

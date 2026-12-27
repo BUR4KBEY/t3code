@@ -211,23 +211,6 @@ describe("Spec: Selection Restart & Account Switches", () => {
     },
   );
 
-  it.effect("runs a message for a superseded instance on the one that took over", () => {
-    const model = "same-model";
-    const story = Story.make({
-      name: "superseded-instance",
-      defaultModel: { instanceId: ProviderInstanceId.make("retired"), model },
-      providers: { retired: { driver: "omp", supersededBy: "omp" }, omp: {} },
-    });
-    const t1 = Thread.ref("superseded-instance");
-    return story(
-      Story.when(Thread.create(t1)),
-      Story.when(Thread.send(t1, "first")),
-      Story.turnStarts(t1, "first", { provider: story.providers.omp, model }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed"]),
-    );
-  });
-
   it.effect("[#54516] retries the release after the old account keeps a steered thread", () => {
     const primarySelection = { instanceId: primaryId, model: "gpt-5.4" };
     const shadowSelection = { instanceId: shadowId, model: "gpt-5.4" };

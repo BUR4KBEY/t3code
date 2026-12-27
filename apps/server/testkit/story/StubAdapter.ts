@@ -43,7 +43,6 @@ export interface StoryProviderConfig {
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
-  readonly supersededBy?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
@@ -99,9 +98,6 @@ export const make = (input: {
   return {
     instanceId,
     driver,
-    ...(input.config.supersededBy === undefined
-      ? {}
-      : { supersededBy: ProviderInstanceId.make(input.config.supersededBy) }),
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition:
       input.config.planSelectionTransition ??

@@ -157,6 +157,8 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 The server also lists `acpRegistry_omp`, the instance that ran omp over ACP, as switched off and
 superseded by `omp`. It is computed, never saved, and exists only so that old threads keep their name
 and go on. Those threads store omp's session id where native ones store the session file.
+Server code that checks or runs a saved instance id must resolve it with `currentProviderInstanceId`
+first: the old id itself is always off, so a schedule or agent that names it would be refused.
 `supersededBy` is explicit because switching accounts on its own would be wrong for other providers:
 two instances that share history can still bill different accounts. An ACP Registry instance the user
 configured stays separate, and its threads move to `omp` with T3's history.

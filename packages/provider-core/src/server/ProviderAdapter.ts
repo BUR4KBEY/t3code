@@ -1202,8 +1202,6 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
-    /** Set when this instance only names old threads: the instance their new messages run on. */
-    readonly supersededBy?: ProviderInstanceId;
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

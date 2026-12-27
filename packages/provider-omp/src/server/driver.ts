@@ -165,7 +165,6 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: OMP_PROVIDER,
-      supersededBy,
       getCapabilities: () => Effect.succeed(OmpProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./adapter.ts"),
