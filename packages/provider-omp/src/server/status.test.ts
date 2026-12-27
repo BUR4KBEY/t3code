@@ -1,9 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { makeFakeOmp } from "./fakeOmp.testkit.ts";
 import { applyOmpModel, ompLaunchArgs, ompToollessArgs } from "./launch.ts";
-import { parseOmpCommands, parseOmpModels } from "./status.ts";
+import { checkOmpProviderStatus, parseOmpCommands, parseOmpModels } from "./status.ts";
 import { inertOmpPrompt } from "./textGeneration.ts";
 
 const model = (provider: string, id: string) => ({ provider, id });
@@ -141,6 +146,51 @@ describe("applyOmpModel", () => {
 });
 
 describe("omp discovery", () => {
+  it.effect("does not report a failed model listing as a complete one", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp({
+        respond: ({ id, type }) =>
+          type === "get_available_models"
+            ? { id, type: "response", command: type, success: false, error: "catalog is locked" }
+            : undefined,
+      });
+      const version = ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(999_999_999),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode("omp/19.8.14\n")),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+      const snapshot = yield* checkOmpProviderStatus(
+        { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
+        {},
+        "/",
+      ).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            ChildProcess.isStandardCommand(command) && command.args.includes("--version")
+              ? Effect.succeed(version)
+              : fake.spawner.spawn(command),
+          ),
+        ),
+      );
+      assert.containSubset(snapshot, {
+        installed: true,
+        status: "ready",
+        modelsIncomplete: true,
+        message: "oh-my-pi is installed, but T3 Code could not read its models and commands.",
+      });
+    }),
+  );
+
   it("offers only the thinking levels and speed a model supports", () => {
     const parsed = parseOmpModels(
       {
