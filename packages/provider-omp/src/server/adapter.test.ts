@@ -511,7 +511,7 @@ describe("OmpAdapter stop", () => {
 
 describe("OmpAdapter commands", () => {
   const compacting = () => {
-    const state = { isCompacting: false };
+    const state = { isCompacting: false, contextUsage: { tokens: 40, contextWindow: 100 } };
     const respond: FakeOmpOptions["respond"] = (record) =>
       record.type === "prompt" && record.message === "/compact"
         ? {
@@ -554,6 +554,10 @@ describe("OmpAdapter commands", () => {
         { status: "completed", summary: "Short", runId: turn.runId },
       );
       assert.equal(harness.assistantText(turn), "");
+      assert.deepInclude(harness.providerTurns().at(-1)?.tokenUsage, {
+        usedTokens: 40,
+        maxTokens: 100,
+      });
       yield* harness.assertCanonicalInvariants();
     }),
   );

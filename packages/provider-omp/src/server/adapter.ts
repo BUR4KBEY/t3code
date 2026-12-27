@@ -761,7 +761,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             current.failure = promptFailure(error, yield* DateTime.now);
         } else if (event["type"] !== "response" || event["success"] !== true) return false;
         else if (event["id"] === probe) {
-          if (field(event["data"], "isCompacting") !== true) current.pending.delete(id);
+          if (field(event["data"], "isCompacting") === true) return true;
+          current.pending.delete(id);
+          // T3's extension reports the new size too, but often only after the turn has ended.
+          const context = field(event["data"], "contextUsage");
+          const usedTokens = num(context, "tokens");
+          const maxTokens = num(context, "contextWindow");
+          if (current.compaction?.started && usedTokens !== undefined)
+            yield* current.activity.measureContext(
+              { usedTokens, ...(maxTokens === undefined ? {} : { maxTokens }) },
+              true,
+            );
           return true;
         } else if (event["id"] !== id) return false;
         // Not a request: this answer must keep its place behind the frames omp wrote before it.
