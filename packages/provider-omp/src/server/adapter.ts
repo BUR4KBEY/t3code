@@ -1072,7 +1072,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             yield* applySelection(turnInput.modelSelection);
             yield* applyTitle(turnInput.appThread.title);
             busy = field(applied, "isStreaming") === true;
-            yield* integration.writeFolders(turnInput.runtimePolicy);
+            const running = activeModel(applied);
+            yield* integration.writeRuntime({
+              agentFeedback: turnInput.agentFeedback ?? "off",
+              model: running && `${running.provider}/${running.modelId}`,
+              modelName: str(field(applied, "model"), "name"),
+              runtimePolicy: turnInput.runtimePolicy,
+            });
             const next = turnInput.runtimePolicy.workspace?.extraRoots ?? [];
             // omp refuses this during a run of its own; the next turn tries again.
             if (!busy && next.join("\n") !== folders.join("\n")) {
