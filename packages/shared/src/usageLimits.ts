@@ -1199,6 +1199,22 @@ export function hubRoutes(
     account.models ? listed(account) : serving.has(account.driver) || account.driver === driver;
 }
 
+/**
+ * An agent with several model providers reports the limits of all of them. A thread draws only on
+ * those of its model's provider; "default" names none, so every window stays.
+ */
+export function usageWindowsForModel(
+  windows: readonly ServerProviderUsageWindow[],
+  model: string | null,
+): readonly ServerProviderUsageWindow[] {
+  if (!model?.includes("/")) return windows;
+  const provider = model.split("/", 1)[0]!;
+  const shown = windows.filter(
+    ({ providerIds }) => !providerIds?.length || providerIds.includes(provider),
+  );
+  return shown.length === windows.length ? windows : shown;
+}
+
 export function collectProviderUsageLimits(
   instanceId: ProviderInstanceId,
   providers: readonly ServerProvider[],
@@ -1207,7 +1223,7 @@ export function collectProviderUsageLimits(
   model: string | null = null,
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
-  return selected
+  const report = selected
     ? collectDriverUsageLimits(
         selected.driver,
         providers,
@@ -1218,6 +1234,18 @@ export function collectProviderUsageLimits(
         model,
       )
     : null;
+  return (
+    report && {
+      ...report,
+      accounts: report.accounts.map((account) => ({
+        ...account,
+        limits: {
+          ...account.limits,
+          windows: usageWindowsForModel(account.limits.windows, model),
+        },
+      })),
+    }
+  );
 }
 
 /** Without `hubs`, every source account of `driver` counts. */

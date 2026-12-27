@@ -24,6 +24,7 @@ import {
   instanceHubs,
   sortUsageWindows,
   type LimitPoolWindow,
+  usageWindowsForModel,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import type { ThreadOutline, ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -216,7 +217,7 @@ export function resolveThreadDetailsLimits(
   // a different login or workspace, so fall back to the instance's own snapshot.
   const fallbackOwn = provider.usageLimits;
   const fallbackWindows = fallbackOwn
-    ? sortUsageWindows(provider.driver, fallbackOwn.windows)
+    ? usageWindowsForModel(sortUsageWindows(provider.driver, fallbackOwn.windows), model)
     : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
