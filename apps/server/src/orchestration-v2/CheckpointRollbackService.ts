@@ -458,23 +458,10 @@ export const layer: Layer.Layer<
       const modelSelection = context.thread.modelSelection;
       const existingSession = context.providerSession;
       // Non-truncating providers (ACP) discard the native session instead of rewriting it, so
-      // rollback never needs to cold-spawn or reload the outgoing process. An agent that named a
-      // dropped turn (omp) can rewind its own session to it and keep its context, so that one opens.
-      const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-      const keptTurnOrdinal =
-        rollbackTarget.type === "thread_start" ? 0 : rollbackTarget.providerTurn.ordinal;
-      const canRewindNativeSession =
-        nativeThreadId != null &&
-        providerThreadTurns.some(
-          (turn) =>
-            turn.ordinal > keptTurnOrdinal &&
-            turn.nativeTurnRef?.strength === "strong" &&
-            turn.nativeThreadRef?.nativeId === nativeThreadId,
-        );
+      // rollback never needs to cold-spawn or reload the outgoing process.
       const nonTruncatingProvider =
         existingSession?.capabilities.threads.canRollbackThread === true &&
-        existingSession.capabilities.checkpointing.providerCanRollbackConversation === false &&
-        !canRewindNativeSession;
+        existingSession.capabilities.checkpointing.providerCanRollbackConversation === false;
       let session: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
       if (nonTruncatingProvider) {
         yield* ensureProviderCanOpen;
