@@ -1196,7 +1196,19 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
           let busy = false;
           if (!continuation) {
-            yield* applySelection(turnInput.modelSelection);
+            yield* applySelection(turnInput.modelSelection).pipe(
+              // T3 shows a setup error's own text, and only a general one for any other cause.
+              Effect.catchIf(
+                isModelUnusable,
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "set_model",
+                    detail: `omp cannot use the model ${turnInput.modelSelection.model}: it is gone or has no key. Choose another model.`,
+                    cause,
+                  }),
+              ),
+            );
             yield* applyTitle(turnInput.appThread.title);
             busy = field(applied, "isStreaming") === true;
             const running = activeModel(applied);

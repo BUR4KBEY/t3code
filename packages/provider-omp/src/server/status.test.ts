@@ -116,6 +116,11 @@ describe("applyOmpModel", () => {
         { type: "set_thinking_level", level: "high" },
         { type: "set_fast_mode", enabled: true },
       ]);
+      // A subagent's thread has the level in its model.
+      assert.deepEqual(yield* apply(baseline, "acme/big:low"), [
+        { type: "set_model", provider: "acme", modelId: "big" },
+        { type: "set_thinking_level", level: "low" },
+      ]);
     }),
   );
 
