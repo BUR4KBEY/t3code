@@ -4,6 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -422,6 +423,8 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
       ),
       requestsOf: (...types: ReadonlyArray<string>) =>
         requests.filter((record) => types.includes(String(record.type))),
+      hasSession: (file: string) => sessions.has(file),
+      deleteSession: (file: string) => void sessions.delete(file),
       /** The newest spawned process. */
       process: () => processes.at(-1)!,
       /** User message texts on each session's active branch, one list per session that has any. */
@@ -438,6 +441,8 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
 export interface FakeOmp {
   readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly requestsOf: (...types: readonly string[]) => OmpRecord[];
+  readonly hasSession: (file: string) => boolean;
+  readonly deleteSession: (file: string) => void;
   readonly process: () => FakeOmpProcess;
   readonly userTexts: () => string[][];
 }
@@ -461,4 +466,9 @@ export const makeFakeOmpAdapter = (
       offer: (request) => offer(request).pipe(Effect.asVoid),
       take: Effect.never,
     }),
+    Effect.updateService(FileSystem.FileSystem, (fs) => ({
+      ...fs,
+      exists: (file) =>
+        file.startsWith("/fake/") ? Effect.succeed(fake.hasSession(file)) : fs.exists(file),
+    })),
   );

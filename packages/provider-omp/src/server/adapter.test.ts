@@ -439,4 +439,30 @@ describe("OmpAdapter sessions", () => {
       assert.deepEqual(fake.userTexts(), [["Before restart", "After restart"]]);
     }),
   );
+
+  ompTest("refuses to go on in a session whose file is gone", () =>
+    Effect.gen(function* () {
+      const { adapter, fake, thread } = yield* openThread();
+      const unwritten = thread.currentProviderThread();
+      yield* thread.turn("Before");
+      const written = thread.currentProviderThread();
+      fake.deleteSession(written.nativeThreadRef!.nativeId!);
+
+      const reopen = Effect.fn(function* (
+        providerThread: typeof written,
+        options: Parameters<typeof AdapterHarness.open>[1] = {},
+        importedNativeSession = false,
+      ) {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default", ...options });
+        return yield* harness.session
+          .resumeThread({ providerThread, importedNativeSession })
+          .pipe(Effect.exit);
+      }, Effect.scoped);
+      assert.isTrue(Exit.isFailure(yield* reopen(written)));
+      // omp writes the file with the first reply, so a thread without one goes on.
+      assert.isTrue(Exit.isSuccess(yield* reopen(unwritten)));
+      assert.isTrue(Exit.isFailure(yield* reopen(unwritten, { requireExistingSession: true })));
+      assert.isTrue(Exit.isFailure(yield* reopen(unwritten, {}, true)));
+    }),
+  );
 });
