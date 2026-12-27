@@ -245,6 +245,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     // A change notification invalidates the previous request until Claude asks again.
     const pending = new Map<string, Message | undefined>();
     let calls = 0;
+    let usedTools = false;
     let closed = false;
     const writes = yield* Semaphore.make(1);
     let learning = save;
@@ -521,6 +522,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         return HttpServerResponse.empty({ status: 202 });
       }
       if (message.method === "ping") return reply({ result: {} });
+      if (message.method.startsWith("tools/")) usedTools = true;
       // Claude subscribes to list changes while idle. Attach its listener to stdio on first use.
       if (stateless && message.method === "subscriptions/listen") {
         subscription = message;
@@ -630,6 +632,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       initialized: () => !!hello,
       failed: () => ready !== undefined && live === undefined,
       busy: () => calls > 0,
+      usedTools: () => usedTools,
       listening: () => listeners > 0,
       listened: () => listened,
       /** Stops the process. The next call starts another, as after one that exited. */
@@ -675,6 +678,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     handle,
     failed: () => current.failed(),
     busy: () => current.busy(),
+    /** False for a client that only probed the server. */
+    usedTools: () => current.usedTools(),
     listening: () => current.listening(),
     listened: () => current.listened(),
     rest: () => current.rest(),
@@ -788,6 +793,12 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
     ...server,
     shared: true,
     handle,
+    /** The newest client using the server's tools; undefined before any has. */
+    agentSession: () => {
+      let session: { readonly id: string } | undefined;
+      for (const [id, { route }] of clients) if (route.usedTools()) session = { id };
+      return session;
+    },
     failed: () => Array.from(clients.values()).some(({ route }) => route.failed()),
     reset: rest,
     reconnect: rest,

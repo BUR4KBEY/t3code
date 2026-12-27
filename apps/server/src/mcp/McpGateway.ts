@@ -27,6 +27,15 @@ export interface McpGatewayUpstream {
   readonly transport: McpHttpTransport;
 }
 
+/** How the agent addresses a server, for a request that has to land in the same session. */
+export interface McpGatewayAgentSession {
+  /** Absent when the server issues none. */
+  readonly id: string | undefined;
+  readonly protocolVersion?: string | undefined;
+  /** What a server without a handshake wants on every request: protocol version and client. */
+  readonly meta?: Readonly<Record<string, unknown>> | undefined;
+}
+
 interface ThreadBinding {
   /** The provider session credential the routed URLs were issued with. */
   readonly credentialId: string;
@@ -36,8 +45,11 @@ interface ThreadBinding {
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
   readonly routed: ReadonlySet<string>;
-  /** Upstream MCP session ids each routed server issued to this credential. */
-  readonly sessions: Map<string, Set<string>>;
+  /**
+   * Upstream MCP session ids each routed server issued to this credential, oldest first, with
+   * how the agent uses each for tools once it does. The id is undefined for a server without any.
+   */
+  readonly sessions: Map<string, Map<string | undefined, McpGatewayAgentSession | undefined>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
@@ -63,6 +75,10 @@ export interface McpGatewayRoute {
   readonly active: Effect.Effect<boolean>;
   readonly ownsSession: (sessionId: string) => boolean;
   readonly claimSession: (sessionId: string) => void;
+  /** The newest session the agent uses the server's tools in; undefined before it has. */
+  readonly agentSession: () => McpGatewayAgentSession | undefined;
+  readonly usesTools: (sessionId: string | undefined) => boolean;
+  readonly recordToolUse: (session: McpGatewayAgentSession) => void;
   /** Records whether the upstream needs T3 to sign it in again. */
   readonly setSignInRequired: (required: boolean) => void;
   readonly dropSession: (sessionId: string) => void;
@@ -247,7 +263,9 @@ const make = Effect.gen(function* () {
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
     const serverEnded = yield* serverEpoch(name);
-    const sessions = binding.sessions.get(name) ?? new Set<string>();
+    const sessions =
+      binding.sessions.get(name) ??
+      new Map<string | undefined, McpGatewayAgentSession | undefined>();
     binding.sessions.set(name, sessions);
     return {
       upstream: target,
@@ -262,7 +280,12 @@ const make = Effect.gen(function* () {
         Deferred.isDone(serverEnded),
       ]).pipe(Effect.map((done) => !done.some(Boolean))),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
-      claimSession: (sessionId: string) => void sessions.add(sessionId),
+      claimSession: (sessionId: string) => {
+        if (!sessions.has(sessionId)) sessions.set(sessionId, undefined);
+      },
+      agentSession: () => [...sessions.values()].findLast((session) => session !== undefined),
+      usesTools: (sessionId) => sessions.get(sessionId) !== undefined,
+      recordToolUse: (session) => void sessions.set(session.id, session),
       setSignInRequired: (required: boolean) =>
         void (required ? binding.signInRequired.add(name) : binding.signInRequired.delete(name)),
       dropSession: (sessionId: string) => void sessions.delete(sessionId),

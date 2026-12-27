@@ -2,10 +2,12 @@
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MCP_APP_REQUEST_HEADER } from "@t3tools/provider-core/server/ProviderHost";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -27,6 +29,9 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const SESSION_HEADER = "mcp-session-id";
+const VERSION_HEADER = "mcp-protocol-version";
+/** What an app panel may ask of a server on the agent's session. */
+const APP_METHODS = new Set(["tools/list", "tools/call", "resources/read"]);
 
 const isForwardedRequestHeader = (name: string) =>
   name === "accept" ||
@@ -82,6 +87,54 @@ const decodeMethod = Schema.decodeUnknownOption(
 const isHandshake = (body: Uint8Array) => {
   const message = decodeMethod(new TextDecoder().decode(body));
   return Option.isSome(message) && ["initialize", "server/discover"].includes(message.value.method);
+};
+
+const JsonRpc = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeMessage = Schema.decodeUnknownOption(JsonRpc);
+const encodeMessage = Schema.encodeSync(JsonRpc);
+const readMessage = (body: Uint8Array) =>
+  Option.getOrUndefined(decodeMessage(new TextDecoder().decode(body)));
+
+const recordOf = (value: unknown): Record<string, unknown> =>
+  Predicate.isObject(value) ? { ...value } : {};
+
+/** The agent's session as its own tools request addresses it; undefined for any other request. */
+const toolSession = (
+  id: string | undefined,
+  protocolVersion: string | undefined,
+  body: Uint8Array,
+): McpGateway.McpGatewayAgentSession | undefined => {
+  const message = readMessage(body);
+  if (typeof message?.method !== "string" || !message.method.startsWith("tools/")) return undefined;
+  const meta = Object.entries(recordOf(recordOf(message.params)._meta)).filter(([key]) =>
+    key.startsWith("io.modelcontextprotocol/"),
+  );
+  return { id, protocolVersion, ...(meta.length ? { meta: Object.fromEntries(meta) } : {}) };
+};
+
+const headerValue = (value: string) =>
+  /^[\x21-\x7e]+$/.test(value) ? value : `=?base64?${Buffer.from(value).toString("base64")}?=`;
+
+/** An app request addressed like the agent's own; undefined when an app may not make it. */
+const asAgent = (session: McpGateway.McpGatewayAgentSession, body: Uint8Array) => {
+  const message = readMessage(body);
+  const { method, id } = message ?? {};
+  if (typeof method !== "string" || typeof id !== "string" || !APP_METHODS.has(method)) {
+    return undefined;
+  }
+  const headers: Record<string, string> = {};
+  if (session.id !== undefined) headers[SESSION_HEADER] = session.id;
+  if (session.protocolVersion !== undefined) headers[VERSION_HEADER] = session.protocolVersion;
+  if (session.meta === undefined) return { headers, body };
+  const params = recordOf(message?.params);
+  const name = params.name ?? params.uri;
+  headers["mcp-method"] = method;
+  if (typeof name === "string") headers["mcp-name"] = headerValue(name);
+  const _meta = { ...recordOf(params._meta), ...session.meta };
+  return {
+    headers,
+    body: new TextEncoder().encode(encodeMessage({ ...message, params: { ...params, _meta } })),
+  };
 };
 
 const makeHandler = Effect.gen(function* () {
@@ -157,9 +210,15 @@ const makeHandler = Effect.gen(function* () {
       return HttpServerResponse.empty({ status: 404 });
     }
 
+    // A panel continues what the agent's call started, so it gets that session or nothing.
+    const app = request.headers[MCP_APP_REQUEST_HEADER] !== undefined;
+    const agentSession = app && "agentSession" in route ? route.agentSession() : undefined;
+    if (app && (method !== "POST" || agentSession === undefined)) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
     // An upstream session belongs to the credential it was created for; an unknown one is
     // answered as expired, so the agent starts its own.
-    const sessionId = request.headers[SESSION_HEADER];
+    const sessionId = app ? agentSession?.id : request.headers[SESSION_HEADER];
     if (sessionId !== undefined && "ownsSession" in route && !route.ownsSession(sessionId)) {
       return HttpServerResponse.empty({ status: 404 });
     }
@@ -175,6 +234,16 @@ const makeHandler = Effect.gen(function* () {
       if (Option.isNone(read)) return HttpServerResponse.empty({ status: 413 });
       body = read.value;
     }
+    let appHeaders: Record<string, string> | undefined;
+    if (agentSession !== undefined && body !== undefined) {
+      const asked = asAgent(agentSession, body);
+      if (asked === undefined) return HttpServerResponse.empty({ status: 400 });
+      body = asked.body;
+      appHeaders = asked.headers;
+    } else if (body !== undefined && "usesTools" in route && !route.usesTools(sessionId)) {
+      const session = toolSession(sessionId, request.headers[VERSION_HEADER], body);
+      if (session !== undefined) route.recordToolUse(session);
+    }
 
     if ("handle" in route) {
       const current = yield* registry.resolve(bearer);
@@ -185,14 +254,16 @@ const makeHandler = Effect.gen(function* () {
         !(yield* stillAllowed(threadId, route))
       )
         return HttpServerResponse.empty({ status: 404 });
-      return yield* route.handle(method, sessionId, body);
+      const response = yield* route.handle(method, sessionId, body);
+      return app ? HttpServerResponse.removeHeader(response, SESSION_HEADER) : response;
     }
     const { upstream } = route;
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
     }
-    if (sessionId !== undefined) forwarded[SESSION_HEADER] = sessionId;
+    if (appHeaders !== undefined) Object.assign(forwarded, appHeaders);
+    else if (sessionId !== undefined) forwarded[SESSION_HEADER] = sessionId;
     // Header names are case-insensitive; the configured Authorization must not outlive the token.
     const configured = Object.fromEntries(
       Object.entries(mcpServerVariableRecord(upstream.transport.headers)).filter(
@@ -301,7 +372,8 @@ const makeHandler = Effect.gen(function* () {
       "cache-control": "no-store, no-transform",
     };
     for (const [header, value] of Object.entries(response.headers)) {
-      if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
+      if (value === undefined || !isForwardedResponseHeader(header)) continue;
+      if (!app || header !== SESSION_HEADER) headers[header] = value;
     }
     return HttpServerResponse.stream(
       // Revoking the credential or changing settings ends a stream already open.
