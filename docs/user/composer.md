@@ -184,12 +184,17 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 
 ## Goals
 
-With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
+With Codex, Claude, OpenCode 2.2.5+, and oh-my-pi, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
 
 - `/goal` shows the current goal; `/goal clear` removes it.
-- Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).
+- Codex, OpenCode, and oh-my-pi support `/goal pause` and `/goal resume` (stopping pauses the goal).
+- On oh-my-pi, `/goal budget 200000` limits the tokens a goal may use, and `/goal budget off` lifts the limit. Either one also resumes a paused goal. A goal that reached its budget goes on once you raise or lift it.
 - On Claude, stopping ends the current turn but keeps the goal active for your next message.
 - Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
+
+## Loops
+
+On oh-my-pi, `/loop <message>` sends the message again each time the agent finishes. `/loop 5 <message>` repeats it 5 times, and `/loop 30m <message>` for 30 minutes. Without a message, `/loop` repeats the next one you send. **Stop** or `/loop off` ends the loop.
 
 ## Context in your message
 
