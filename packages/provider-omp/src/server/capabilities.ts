@@ -46,6 +46,7 @@ export const OmpProviderCapabilities = {
     emitsToolCompleted: true,
     emitsToolOutput: true,
     supportsMcpTools: true,
+    supportsBackgroundWait: true,
     supportsDynamicToolCallbacks: false,
   },
   approvals: {

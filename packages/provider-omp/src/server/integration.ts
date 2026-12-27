@@ -265,6 +265,10 @@ function continueGoals(pi) {
 }
 `;
 
+/** Unlike other agents, omp needs no call to wait: T3 already waits for the jobs omp wakes up for. */
+const BACKGROUND_WAIT_INSTRUCTIONS =
+  'T3 shows this thread as waiting for your background jobs by itself. Call `t3_background_wait` with `taskIds: ["<job id>"]` only to change that: `waiting: false` for a job that just keeps running (a dev server), `needsUserAction: true` before you end your turn when only the user can finish the job (a sign-in). The job keeps running.';
+
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
@@ -279,6 +283,7 @@ function instructionsSource(
             mcpSession.capabilities?.has("preview") === true || mcpSession.browserToolsAvailable,
           ),
           T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+          BACKGROUND_WAIT_INSTRUCTIONS,
           PULL_REQUEST_LINKING_INSTRUCTIONS,
         ].join("\n\n");
   // omp also loads this into every subagent session; only the thread's own agent orchestrates.
