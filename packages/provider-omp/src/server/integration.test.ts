@@ -96,6 +96,7 @@ describe("prepareOmpIntegration", () => {
       extension.default({
         on: (event: string, handler: (event: unknown, ctx: unknown) => void) =>
           handlers.set(event, handler),
+        events: { on: () => {} },
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session }) }) } },
       });
       const reply = (model: object, agent: object = { kind: "main", id: "Main" }) =>
@@ -158,6 +159,7 @@ describe("prepareOmpIntegration", () => {
       extension.default({
         on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
           handlers.set(event, handler),
+        events: { on: () => {} },
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session: { obfuscator } }) }) } },
       });
       const ctx = {

@@ -76,6 +76,7 @@ import {
   selectedModel,
 } from "./launch.ts";
 import { captureOmpMcpApp, makeOmpMcpApps, type OmpToolPolicy } from "./mcpApps.ts";
+import { makeOmpMcpSignIn } from "./mcpSignIn.ts";
 import { makeOmpFrameLog } from "./nativeLogging.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { type OmpCommands, parseOmpCommands } from "./status.ts";
@@ -341,6 +342,28 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         turn: () => active?.input ?? null,
         ordinal: (id) => active!.activity.ordinal(id),
       }).pipe(Effect.provideService(IdAllocator.IdAllocatorV2, ids));
+      const mcpServers = yield* makeOmpMcpSignIn(connection);
+      /** Settings lists what did not start, once a turn has made the thread one it can sign in from. */
+      const reportMcpServers = Effect.fnUntraced(function* () {
+        const turn = active ?? last;
+        if (!turn || !loaded) return;
+        const { threadId } = turn.input;
+        for (const [name, status] of mcpServers.takeStatuses()) {
+          const gateway = status
+            ? (yield* sessions.read(threadId))?.gatewaySignInRequired
+            : undefined;
+          const signIn = status?.needsSignIn || (gateway !== undefined && (yield* gateway(name)));
+          yield* sessions.reportStartup(
+            threadId,
+            instanceId,
+            name,
+            status && {
+              canDisable: false,
+              ...(signIn ? { signIn: { threadId, providerThreadId: loaded.id } } : {}),
+            },
+          );
+        }
+      });
       // omp killed inside a tool call saves a turn that model providers can refuse on resume, so
       // let it record the abort first.
       yield* Effect.addFinalizer(() =>
@@ -891,10 +914,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           const commands = parseOmpCommands(event);
           skills = new Set(commands.skills.map((s) => s.name));
           if (options.onCommands) yield* options.onCommands(cwd, commands);
-        } else if (type === "command_output" && ignoredOutputs > 0) {
-          ignoredOutputs -= 1;
-          return;
-        } else if (
+        } else if (type === "command_output") {
+          const taken = yield* mcpServers.readOutput(str(event, "text") ?? "");
+          yield* reportMcpServers();
+          if (taken) return;
+          if (ignoredOutputs > 0) {
+            ignoredOutputs -= 1;
+            return;
+          }
+          yield* mcpServers.readOtherOutput;
+        } else if (mcpServers.readStatus(event)) return yield* reportMcpServers();
+        else if (
           type === "extension_ui_request" &&
           event["method"] === "setStatus" &&
           event["statusKey"] === OMP_USAGE_STATUS_KEY
@@ -1233,6 +1263,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           }
           active = current;
           wake = null;
+          yield* reportMcpServers();
           yield* updateTurn(current);
           yield* updateThread({
             ...thread,
@@ -1328,6 +1359,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             ),
           ),
         ...(mcpApps ? { mcpApps } : {}),
+        mcpSignIn: mcpServers.mcpSignIn,
         reportsSteerAcceptance: true,
         steerTurn: Effect.fn("Omp.steerTurn")(
           function* (steer) {
