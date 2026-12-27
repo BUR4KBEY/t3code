@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** omp is not in the ACP registry; local installs run `omp` or a wrapper named `omp-*`. */
-export function isOmpCommand(commandPath: string): boolean {
+function isOmpCommand(commandPath: string): boolean {
   return /^omp(?:-[\w.-]+)?(?:\.exe|\.cmd)?$/i.test(commandPath.split(/[\\/]/).pop() ?? "");
 }
 
