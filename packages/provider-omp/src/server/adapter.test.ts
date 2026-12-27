@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CheckpointId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CheckpointId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Deferred from "effect/Deferred";
@@ -499,6 +505,204 @@ describe("OmpAdapter stop", () => {
       yield* TestClock.adjust("1 minute");
       assert.equal((yield* thread.turn("Next")).terminal.status, "completed");
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+});
+
+describe("OmpAdapter commands", () => {
+  const compacting = () => {
+    const state = { isCompacting: false };
+    const respond: FakeOmpOptions["respond"] = (record) =>
+      record.type === "prompt" && record.message === "/compact"
+        ? {
+            id: record.id,
+            type: "response",
+            command: "prompt",
+            success: true,
+            data: { agentInvoked: false },
+          }
+        : record.type === "get_state" && String(record.id).endsWith(":end")
+          ? { id: record.id, type: "response", command: "get_state", success: true, data: state }
+          : undefined;
+    return { state, respond };
+  };
+
+  ompTest("ends a compaction turn when the compaction ends, not when omp accepts it", () =>
+    Effect.gen(function* () {
+      const { state, respond } = compacting();
+      const { fake, harness, thread } = yield* openThread({ respond });
+      yield* thread.turn("First");
+      state.isCompacting = true;
+      const turn = yield* thread.compact();
+      yield* fake.process().emit({ type: "manual_compaction_start" });
+      yield* harness.awaitMatchingEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+      );
+      assert.lengthOf(harness.terminals(), 1);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("Wait"))));
+
+      state.isCompacting = false;
+      yield* fake
+        .process()
+        .emit(
+          { type: "manual_compaction_end", aborted: false, result: { summary: "Short" } },
+          { type: "command_output", text: "Compacted." },
+        );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepInclude(
+        harness.turnItems().findLast((item) => item.type === "compaction"),
+        { status: "completed", summary: "Short", runId: turn.runId },
+      );
+      assert.equal(harness.assistantText(turn), "");
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("does not compact over a run omp started by itself", () =>
+    Effect.gen(function* () {
+      const { respond } = compacting();
+      const { fake, harness, offers, thread } = yield* openThread({ respond });
+      yield* thread.turn("First");
+      yield* fake.process().startRun;
+      yield* Queue.take(offers);
+      const turn = yield* thread.compact();
+      assert.notInclude(promptsOf(fake), "/compact");
+      yield* fake.process().endRun();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(promptsOf(fake), "/compact");
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("declines to steer a command that would abort the turn", () =>
+    Effect.gen(function* () {
+      const { adapter, fake, harness, thread } = yield* openThread({
+        onPrompt: (_record, process) => process.say("Working"),
+      });
+      const turn = yield* thread.startTurn("Long task");
+      yield* awaitText(harness, "Working");
+      const text = "/compact keep the plan";
+      const providerThreadId = thread.currentProviderThread().id;
+      assert.isTrue(yield* adapter.needsOwnTurn!({ text, providerThreadId }));
+      assert.isFalse(yield* adapter.needsOwnTurn!({ text: "/compacted", providerThreadId }));
+      const steer = yield* Effect.flip(turn.steer(text));
+      assert.equal(steer._tag, "ProviderAdapterSteerDeclinedError");
+      assert.deepEqual(promptsOf(fake), ["Long task"]);
+    }),
+  );
+
+  ompTest("continues without a message, and says when there is nothing to continue", () =>
+    Effect.gen(function* () {
+      let empty = false;
+      const { fake, harness, thread } = yield* openThread({
+        respond: (record) =>
+          empty && record.type === "resume"
+            ? {
+                id: record.id,
+                type: "response",
+                command: "resume",
+                success: false,
+                error: "Nothing to resume",
+              }
+            : undefined,
+      });
+      const { turn: first } = yield* thread.turn("First");
+      const kept = harness.providerTurns().at(-1)!;
+      const resume = Effect.fn(function* (ordinal: number) {
+        const { message: _, resume: __, ...input } = first.input;
+        const runId = RunId.make(`run:resume:${ordinal}`);
+        yield* harness.session.resumeTurn!({
+          ...input,
+          runId,
+          runOrdinal: ordinal,
+          providerTurnOrdinal: ordinal,
+          attemptId: RunAttemptId.make(`attempt:resume:${ordinal}`),
+          providerThread: thread.currentProviderThread(),
+          messageId: first.messageId,
+        });
+        const terminal = yield* harness.awaitEventOf(
+          "turn.terminal",
+          (event) => event.runOrdinal === ordinal,
+        );
+        return { terminal, text: harness.assistantText({ runId, threadId: thread.threadId }) };
+      });
+      const continued = yield* resume(2);
+      assert.equal(continued.terminal.status, "completed");
+      assert.equal(continued.text, "Continued");
+      assert.deepEqual(promptsOf(fake), ["First"]);
+
+      empty = true;
+      const refused = yield* resume(3);
+      assert.include(refused.terminal.failure?.message ?? "", "nothing to continue");
+
+      const snapshot = yield* thread.rollback({
+        type: "provider_turn",
+        checkpointId: CheckpointId.make("checkpoint:1"),
+        appRunOrdinal: 1,
+        providerTurn: kept,
+      });
+      assert.deepEqual(
+        snapshot.messages.map(({ text }) => text),
+        ["First", "Reply to: First"],
+      );
+    }),
+  );
+
+  ompTest("moves the picker to a model the user typed, but not to a retry's fallback", () =>
+    Effect.gen(function* () {
+      let live = "acme/one";
+      let level = "low";
+      const { fake, harness, thread } = yield* openThread({
+        // A fallback also changes omp's model without a request from T3.
+        respond: (record) => {
+          if (record.type === "prompt" && String(record.message).startsWith("/model "))
+            live = String(record.message).slice(7);
+          else if (record.type === "set_model")
+            live = `${String(record.provider)}/${String(record.modelId)}`;
+          if (record.type === "get_state") {
+            const [provider, id] = live.split("/");
+            const sessionFile = "/fake/.omp/agent/sessions/workspace/session-2.jsonl";
+            const data = { model: { provider, id }, configuredThinkingLevel: level, sessionFile };
+            return { id: record.id, type: "response", command: "get_state", success: true, data };
+          }
+          if (record.type === "set_thinking_level") level = String(record.level);
+          return String(record.message).startsWith("/")
+            ? {
+                id: record.id,
+                type: "response",
+                command: "prompt",
+                success: true,
+                data: { agentInvoked: false },
+              }
+            : undefined;
+        },
+        onPrompt: (_record, process) =>
+          Effect.gen(function* () {
+            live = "acme/spare";
+            yield* process.emit(
+              { type: "model_changed" },
+              { type: "retry_fallback_applied", from: "acme/one", to: "acme/spare", role: "x" },
+            );
+            yield* process.endRun();
+          }),
+      });
+      const picked = {
+        instanceId: harness.defaultModelSelection.instanceId,
+        model: "acme/one",
+        options: [{ id: "thinking", value: "low" }],
+      };
+      yield* thread.turn("Go", { modelSelection: picked });
+      assert.isEmpty(harness.eventsOf("thread_model_selection.updated"));
+
+      yield* thread.turn("/model acme/two", { modelSelection: picked });
+      assert.deepEqual(
+        harness
+          .eventsOf("thread_model_selection.updated")
+          .map(({ modelChange, changes }) => ({ modelChange, changes })),
+        [{ modelChange: { from: "acme/one", to: "acme/two" }, changes: [] }],
+      );
+      yield* thread.turn("Go", { modelSelection: { ...picked, model: "acme/two" } });
+      assert.lengthOf(fake.requestsOf("set_model"), 1);
     }),
   );
 });
