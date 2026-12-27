@@ -1,6 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -9,7 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeFakeOmp } from "./fakeOmp.testkit.ts";
 import { applyOmpModel, ompLaunchArgs, ompToollessArgs } from "./launch.ts";
 import { checkOmpProviderStatus, parseOmpCommands, parseOmpModels } from "./status.ts";
-import { inertOmpPrompt } from "./textGeneration.ts";
+import { inertOmpPrompt, makeOmpTextGeneration } from "./textGeneration.ts";
 
 const model = (provider: string, id: string) => ({ provider, id });
 
@@ -55,7 +57,8 @@ describe("omp launch arguments", () => {
         "--allow-home",
         "--profile",
         "work",
-        "--config=a.yml",
+        "--config",
+        "a.yml",
         "--no-session",
         "--no-tools",
       ]);
@@ -301,6 +304,72 @@ describe("omp discovery", () => {
       ["review"],
     );
   });
+});
+
+describe("review guides", () => {
+  const writeGuide = Effect.fn(function* (tools: ReadonlyArray<string>) {
+    const fake = yield* makeFakeOmp({
+      respond: ({ id, type }) => {
+        const data =
+          type === "get_state"
+            ? { dumpTools: tools.map((name) => ({ name })) }
+            : type === "get_last_assistant_text"
+              ? { text: '{"stops":[]}' }
+              : undefined;
+        return data && { id, type: "response", command: type, success: true, data };
+      },
+    });
+    const launches: Array<ChildProcess.StandardCommand> = [];
+    const generation = yield* makeOmpTextGeneration(
+      { binaryPath: "omp", launchArgs: "--config=mine.yml -e ./ext.ts --tools bash" },
+      {},
+    ).pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || command.command === "git")
+            return Effect.succeed(endedProcess("", 0));
+          launches.push(command);
+          return fake.spawner.spawn(command);
+        }),
+      ),
+    );
+    const guide = yield* generation
+      .generateReviewGuide({
+        cwd: "/checkout",
+        projectCwd: "/project",
+        modelSelection: { instanceId: ProviderInstanceId.make("omp"), model: "default" },
+        number: 1,
+        title: "Add sub",
+        description: "",
+        baseBranch: "main",
+        baseCommit: "a".repeat(40),
+        settledReview: "",
+      })
+      .pipe(Effect.result);
+    return { guide, launch: launches[0]!, prompts: fake.requestsOf("prompt") };
+  });
+
+  it.effect("runs omp with reading tools only, outside the checkout under review", () =>
+    Effect.gen(function* () {
+      const { guide, launch, prompts } = yield* writeGuide(["read", "grep"]);
+      assert.deepEqual(Result.getOrThrow(guide), { stops: [] });
+      assert.lengthOf(prompts, 1);
+      const args = launch.args.join(" ");
+      assert.include(args, "--config /project/mine.yml --no-session --no-tools --tools read,grep");
+      assert.notMatch(args, /bash|ext\.ts/);
+      // omp would load the checkout's own `.env` and `.omp/config.yml` there.
+      assert.notInclude(launch.options.cwd, "/checkout");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("asks nothing of an omp that loaded more than its reading tools", () =>
+    Effect.gen(function* () {
+      const { guide, prompts } = yield* writeGuide(["read", "write"]);
+      assert.isTrue(Result.isFailure(guide));
+      assert.deepEqual(prompts, []);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 it("keeps omp from running commands or attaching files quoted in a generation prompt", () => {

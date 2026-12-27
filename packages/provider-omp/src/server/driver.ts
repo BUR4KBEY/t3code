@@ -258,6 +258,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
             ),
       orchestrationAdapter,
       textGeneration,
+      investigatesCheckout: true,
       auth: auth.controller,
       secrets,
     } satisfies ProviderInstance;
