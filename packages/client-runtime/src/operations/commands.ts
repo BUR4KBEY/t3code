@@ -248,6 +248,10 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly onSent?: () => void;
 }
 
+export interface MessageSubagentInput extends ThreadCommandInput {
+  readonly text: string;
+}
+
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
@@ -1039,6 +1043,24 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     },
     resend,
   );
+});
+
+/** A message for a provider's own running subagent, which shows up in its thread once it was read. */
+export const messageSubagent = Effect.fn("EnvironmentCommands.messageSubagent")(function* (
+  input: MessageSubagentInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  return yield* dispatch({
+    type: "message.dispatch",
+    commandId,
+    createdBy: "user",
+    creationSource: "web",
+    threadId: input.threadId,
+    messageId: MessageId.make(commandId),
+    text: input.text,
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+  });
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (

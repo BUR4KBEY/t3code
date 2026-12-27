@@ -15,6 +15,7 @@ import {
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
   type OrchestrationV2ForceStopThreadResult,
@@ -1188,6 +1189,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  providers: ReadonlyArray<ServerProvider>,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1212,7 +1214,10 @@ function listItemFromShell(
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
-    ...orchestratorMcpThreadReadOnly(shell),
+    ...orchestratorMcpThreadReadOnly(
+      shell,
+      providers.find(({ instanceId }) => instanceId === shell.modelSelection.instanceId),
+    ),
     ...orchestratorMcpThreadMovedTo(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
@@ -1363,6 +1368,7 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   firstPage: boolean,
+  providers: ReadonlyArray<ServerProvider>,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
@@ -1405,7 +1411,12 @@ function threadDetail(
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
     relationshipToParent: projection.thread.lineage.relationshipToParent,
-    ...orchestratorMcpThreadReadOnly(projection.thread),
+    ...orchestratorMcpThreadReadOnly(
+      projection.thread,
+      providers.find(
+        ({ instanceId }) => instanceId === projection.thread.modelSelection.instanceId,
+      ),
+    ),
     ...orchestratorMcpThreadMovedTo(projection.thread),
     ...(projection.thread.delegatedFrom == null
       ? {}
@@ -4350,8 +4361,9 @@ const make = Effect.gen(function* () {
         }
       }
       const currentThreadId = parent?.thread.id ?? null;
+      const providers = yield* loadProviders;
       const rows = page.map((shell) =>
-        threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs)),
+        threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs, providers)),
       );
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
@@ -4466,6 +4478,7 @@ const make = Effect.gen(function* () {
         shell,
         yield* Clock.currentTimeMillis,
         firstPage,
+        yield* loadProviders,
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
@@ -4567,15 +4580,69 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
-      yield* assertSendableThread(target.thread, parent?.thread.id);
-
       const mode = input.mode ?? "auto";
+      const toSubagent =
+        isProviderNativeSubagentThread(target.thread) &&
+        (mode === "auto" || mode === "steer") &&
+        !input.freshContext &&
+        input.outputSchema === undefined &&
+        (yield* loadProviders).some(
+          (provider) =>
+            provider.instanceId === target.thread.modelSelection.instanceId &&
+            provider.supportsSubagentMessages === true,
+        );
+      if (!toSubagent) yield* assertSendableThread(target.thread, parent?.thread.id);
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
         operation: "thread-send",
       });
+      if (toSubagent) {
+        // A provider's subagent has no runs, so name the one of the thread it works for.
+        let runId: OrchestrationV2ThreadShell["latestRunId"] = null;
+        let ownerId = target.thread.lineage.parentThreadId;
+        while (runId === null && ownerId !== null) {
+          const owner = yield* threadManagement
+            .getThreadShell(ownerId)
+            .pipe(Effect.mapError(threadManagementFailure));
+          runId = owner?.latestRunId ?? null;
+          ownerId = owner?.lineage.parentThreadId ?? null;
+        }
+        if (runId === null)
+          return yield* failure(
+            "thread_not_sendable",
+            `Nothing was sent to subagent thread ${input.threadId}: the thread it works for never ran.`,
+          );
+        yield* threadManagement
+          .dispatch({
+            type: "message.dispatch",
+            commandId: stableCommandId({ scope, requestKey: key, operation: "thread-send" }),
+            threadId: input.threadId,
+            messageId,
+            text: input.message,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "thread_not_sendable",
+                `Nothing was sent to subagent thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              ),
+            ),
+          );
+        return {
+          threadId: input.threadId,
+          link: threadLinkFor(scope, input.threadId, target.thread.title),
+          messageId,
+          runId,
+          status: "running",
+          delivery: "steered",
+        } satisfies OrchestratorMcpThreadSendResult;
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,

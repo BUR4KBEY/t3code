@@ -397,7 +397,7 @@ import type {
 } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
-import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+import { ProviderSubagentBar, SubagentMessageForm } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
@@ -1134,8 +1134,7 @@ export default function ChatView(props: ChatViewProps) {
   const runlessWorkStartedAt = serverRunState?.runlessWorkStartedAt ?? null;
   const providerSubagentStatus = serverRunState?.providerSubagentStatus ?? null;
   const sideThreadKind = serverThread === null ? null : sideThreadKindOf(serverThread.source);
-  const isProviderSubagent =
-    sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
+  const isProviderSubagent = sideThreadKind === "provider-subagent";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
@@ -2158,7 +2157,7 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo ||
     (activeProject?.trackedFolders?.length ?? 0) > 0 ||
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
-  // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
+  // A provider-native subagent takes text at most; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
@@ -4538,6 +4537,16 @@ export default function ChatView(props: ChatViewProps) {
                                 modelLabel={providerSubagentModelLabel}
                                 effortLabel={providerSubagentEffortLabel}
                                 status={providerSubagentStatus}
+                                message={
+                                  canOperateThread &&
+                                  activeThreadRef !== null &&
+                                  sideThreadComposer("provider-subagent", {
+                                    provider: selectedProviderEntry?.snapshot,
+                                    status: providerSubagentStatus,
+                                  }) === "subagent-message" ? (
+                                    <SubagentMessageForm threadRef={activeThreadRef} />
+                                  ) : null
+                                }
                                 onOpenParent={
                                   originLink?.open === undefined ? null : openOriginStable
                                 }

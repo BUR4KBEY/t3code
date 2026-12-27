@@ -5476,6 +5476,8 @@
   "b929b38be4ab615e": ["Zamknij informację o gotowości dostawcy ", ["provider"]],
   "544eb530acf27298": ["Zamknij informację o wyłączeniu dostawcy ", ["provider"]],
   "4c47bc8dea0162ad": "Otwórz konfigurację dostawcy",
+  "d9829ff416cd9e16": "Nie udało się wysłać wiadomości",
+  "7b397af7e7017c61": "Wiadomość do tego subagenta",
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",

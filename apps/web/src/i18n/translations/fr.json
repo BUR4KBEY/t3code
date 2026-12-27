@@ -4998,6 +4998,8 @@
   "b929b38be4ab615e": ["Ignorer l’avis « fournisseur ", ["provider"], " prêt »"],
   "544eb530acf27298": ["Ignorer l’avis « fournisseur ", ["provider"], " désactivé »"],
   "4c47bc8dea0162ad": "Ouvrir la configuration du fournisseur",
+  "d9829ff416cd9e16": "Impossible d’envoyer le message",
+  "7b397af7e7017c61": "Message à ce sous-agent",
   "cca1b18e73991009": ["Sous-agent ", ["model"], " : ", ["status"]],
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",

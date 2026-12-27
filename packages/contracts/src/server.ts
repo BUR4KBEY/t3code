@@ -325,6 +325,8 @@ export const ServerProvider = Schema.Struct({
   configurableProviders: Schema.optional(Schema.Boolean),
   /** The agent keeps named secrets that a prompt refers to as `@s:<name>`. */
   savedSecrets: Schema.optionalKey(Schema.Boolean),
+  /** A message to the thread of a running subagent the agent started itself reaches that subagent. */
+  supportsSubagentMessages: Schema.optionalKey(Schema.Boolean),
   runtimePaths: Schema.optionalKey(
     Schema.Struct({
       homePath: TrimmedNonEmptyString,

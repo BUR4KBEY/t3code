@@ -1471,6 +1471,16 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           yield* publishRoster();
           return { matched };
         }, lock.withPermit),
+        steerSubagent: ({ nativeTaskId, text }) =>
+          connection
+            .request({ type: "steer_subagent", subagentId: nativeTaskId, message: text })
+            .pipe(
+              Effect.mapError(
+                ({ detail }) =>
+                  new Adapter.ProviderAdapterSubagentMessageError({ driver, reason: detail }),
+              ),
+              Effect.asVoid,
+            ),
         stopSubagent: Effect.fn("Omp.stopSubagent")(function* ({ nativeTaskId }) {
           const result = yield* connection.request({
             type: "cancel_subagent",
