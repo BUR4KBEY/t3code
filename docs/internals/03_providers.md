@@ -137,6 +137,13 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
   `/jobs kill all`, because T3's Stop ends the thread's background work.
 - **`switch_session` reports success for a missing file** and opens an empty session. Check the file
   first. omp writes it with the first reply, so an earlier thread has a valid path and no file.
+- **One process at a time writes a session.** Another that opens it goes on in a full copy without
+  an error, so check `get_session_lease` first. Only the `--fork` start option copies a held session.
+- **omp saves a move of the session's head only with its next entry.** A rewind without one is undone
+  by a crash.
+- **The RPC `compact` command blocks the command queue**, Stop included. Send `/compact` as a prompt.
+- **Abort a running turn before closing omp.** Killed inside a tool call, it saves half a turn, and
+  the next request can fail with a 400.
 
 Keep existing ACP Registry instances separate. Their saved session references and driver identity
 are not interchangeable with an `omp` RPC session, even though both read the same usage files.
