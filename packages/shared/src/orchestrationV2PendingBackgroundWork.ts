@@ -331,8 +331,15 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
+  // A provider that ids its background work apart from its tool calls names the call's item.
+  const listedItemIds = new Set<string>();
+  for (const { itemId } of byTaskId.values()) {
+    if (itemId !== undefined) listedItemIds.add(itemId);
+  }
+
   const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
+    if (listedItemIds.has(String(item.id))) continue;
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     if (existing !== undefined) {

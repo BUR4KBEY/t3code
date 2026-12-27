@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   backgroundWorkHoldsCompletion,
@@ -84,6 +84,27 @@ describe("derivePendingBackgroundWork", () => {
       ],
     });
     expect(tasks).toEqual([]);
+  });
+
+  it("counts a job once that has its own id apart from the call that started it", () => {
+    const job = {
+      taskId: "sleep-1",
+      kind: "command" as const,
+      itemId: TurnItemId.make("item-1"),
+      nativeItemId: "call-1",
+    };
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [{ id: "pt-1" as never, pendingBackgroundTasks: [job] }],
+      turnItems: ["1", "2"].map((n) => ({
+        id: `item-${n}`,
+        type: "command_execution" as const,
+        status: "running" as const,
+        title: "bash",
+        nativeItemRef: { nativeId: `call-${n}` },
+      })),
+    });
+    expect(tasks.map(({ taskId }) => taskId)).toEqual(["sleep-1", "call-2"]);
   });
 
   it("does not keep a settled parent waiting for an idle child", () => {
