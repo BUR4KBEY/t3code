@@ -1401,8 +1401,10 @@ export function collectDriverUsageLimits(
 /** Filled in when the usage pause first switches to a script, so users start from working code. */
 export const USAGE_PAUSE_SCRIPT_EXAMPLE = `// Runs on the server every few seconds while enabled.
 // usage: [{ provider, accountId, account, kind, window, windowId, remainingPercent, usedPercent,
-//   resetsAt, priority }], one entry per account window. kind is "session", "weekly", "monthly"
-//   or "other". priority is the CLIProxyAPI routing priority, or null off a hub.
+//   resetsAt, priority, providerIds }], one entry per account window. kind is "session", "weekly",
+//   "monthly" or "other". priority is the CLIProxyAPI routing priority, or null off a hub.
+//   providerIds is set when the limit is only for some of the agent's models: those whose
+//   "provider/model" id starts with one of them.
 // runs: [{ runId, threadId, title, projectId, project, workspaceRoot, provider, providerInstanceId,
 //   model, delegated, parentThreadId, startedAt, runningMinutes }], the agents running now.
 // now: a Date. state: an object kept between runs until the server restarts or the script changes.
@@ -1415,8 +1417,11 @@ export const USAGE_PAUSE_SCRIPT_EXAMPLE = `// Runs on the server every few secon
 // Example: stop each thread once when its provider's weekly window is down to 20%, not on weekends.
 const weekend = now.getDay() === 0 || now.getDay() === 6;
 const low = usage.filter((w) => w.kind === "weekly" && w.remainingPercent <= 20);
+const covers = (w, run) =>
+  w.provider === run.provider &&
+  (!w.providerIds?.length || w.providerIds.includes(run.model?.split("/")[0]));
 return runs.filter((run) => {
-  if (weekend || !low.some((w) => w.provider === run.provider)) return false;
+  if (weekend || !low.some((w) => covers(w, run))) return false;
   if (state[run.threadId]) return false; // a thread you continue by hand keeps running
   state[run.threadId] = true;
   return true;

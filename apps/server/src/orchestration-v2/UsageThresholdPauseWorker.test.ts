@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts/providerUsageLimits";
 import type { UsageThresholdPauseSettings } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { USAGE_PAUSE_SCRIPT_EXAMPLE } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -27,7 +28,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageThresholdPauseWorker from "./UsageThresholdPauseWorker.ts";
 import { crossingForRun, thresholdCrossings, usageReadings } from "./UsageThresholdPauseWorker.ts";
-import { runUsagePauseScript, type ScriptRun } from "./usagePauseScript.ts";
+import { runUsagePauseScript, type ScriptRun, scriptUsage } from "./usagePauseScript.ts";
 
 const settings = (
   overrides: Partial<UsageThresholdPauseSettings> = {},
@@ -269,6 +270,34 @@ describe("runUsagePauseScript", () => {
     const second = runUsagePauseScript(script, input, first.stateJson);
     assert.deepEqual(second.stops, [{ runId: "one", resumeAt: null }]);
     assert.deepEqual(JSON.parse(second.stateJson), { calls: 2 });
+  });
+
+  it("stops only the runs a low weekly limit is for with the built-in example", () => {
+    const weekly = (vendor: string, usedPercent: number) => ({
+      ...ompWindow(vendor, "a", usedPercent),
+      kind: "weekly" as const,
+    });
+    const ompAccount = {
+      ...account("omp", omp, []),
+      limits: {
+        checkedAt: "2026-11-16T10:00:00.000Z",
+        windows: [weekly("anthropic", 10), weekly("openai-codex", 95)],
+      },
+    };
+    const usage = scriptUsage(
+      [report(account("a", claude, [{ kind: "weekly", usedPercent: 90 }]), ompAccount)],
+      [],
+    );
+    const runs = [
+      ...input.runs,
+      { ...run("omp-claude", "omp"), model: "anthropic/claude-opus-5-5" },
+      { ...run("omp-codex", "omp"), model: "openai-codex/gpt-6-codex" },
+      { ...run("omp-default", "omp"), model: "default" },
+    ];
+    assert.deepEqual(
+      runUsagePauseScript(USAGE_PAUSE_SCRIPT_EXAMPLE, { ...input, usage, runs }, "{}").stops,
+      [{ runId: "one" }, { runId: "omp-codex" }],
+    );
   });
 
   it("reports the last priority per account and the shortest re-check", () => {
