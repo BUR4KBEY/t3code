@@ -54,6 +54,7 @@ import {
   type OmpMcpCall,
   type OmpToolCall,
 } from "./activityItems.ts";
+import { splitThinkingLevel } from "./launch.ts";
 import { field, num, str } from "./rpc.ts";
 
 const encodeResult = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -989,6 +990,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     const nativeItemRef = ref(agent.id);
     const progress =
       status === "running" && agent.progress !== undefined ? { progress: agent.progress } : {};
+    const [model, level] = agent.model === null ? [null] : splitThinkingLevel(agent.model);
     const node = { nodeId: agent.nodeId, nativeItemRef, status, startedAt, completedAt };
     yield* emitNode(parent, node, "subagent");
     yield* emit({
@@ -1029,7 +1031,16 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         nativeTaskRef: nativeItemRef,
         prompt,
         title,
-        model: agent.model,
+        model,
+        ...(model === null
+          ? {}
+          : {
+              modelSelection: {
+                instanceId: providerInstanceId,
+                model,
+                ...(level === undefined ? {} : { options: [{ id: "thinking", value: level }] }),
+              },
+            }),
         status,
         stoppable: true,
         ...progress,
