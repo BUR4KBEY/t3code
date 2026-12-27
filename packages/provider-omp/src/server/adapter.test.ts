@@ -7,6 +7,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
@@ -1043,6 +1044,54 @@ describe("OmpAdapter sessions", () => {
       yield* thread.resume();
       yield* thread.turn("Next", { runOrdinal: 2 });
       assert.deepEqual(fake.userTexts(), [["Kept", "Next"]]);
+    }),
+  );
+
+  ompTest("goes on with, and rewinds, a session T3 knows by its id from omp over ACP", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp();
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      const before = yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.turn("Kept");
+        yield* TestClock.adjust("1 second");
+        yield* thread.turn("Dropped");
+        return { saved: thread.currentProviderThread(), turns: harness.providerTurns() };
+      }).pipe(Effect.scoped);
+      const file = before.saved.nativeThreadRef!.nativeId!;
+      const byId = (nativeId: string) => ({
+        ...before.saved,
+        nativeThreadRef: { ...before.saved.nativeThreadRef!, nativeId },
+        nativeConversationHeadRef: null,
+      });
+      // ACP turns name no session, and only by T3's own id.
+      const acp = ProviderDriverKind.make("acpRegistry");
+      const turns = before.turns.map(({ nativeThreadRef: _, ...turn }) => ({
+        ...turn,
+        nativeTurnRef: { driver: acp, nativeId: `acp-${turn.ordinal}`, strength: "weak" as const },
+      }));
+
+      const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+      const lost = yield* harness.session
+        .resumeThread({ providerThread: byId("gone") })
+        .pipe(Effect.flip);
+      assert.equal(lost._tag, "ProviderAdapterResumeThreadError");
+      const resumed = yield* harness.session.resumeThread({
+        providerThread: byId(fake.sessionId(file)!),
+      });
+      assert.equal(resumed.nativeThreadRef?.nativeId, file);
+      yield* harness.session.rollbackThread({
+        providerThread: resumed,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:1"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.deepEqual(fake.userTexts(), [["Kept"]]);
     }),
   );
 

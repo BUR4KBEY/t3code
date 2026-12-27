@@ -581,9 +581,11 @@ it.effect(
       const { home } = yield* setup;
       const acpRegistry = ProviderDriverKind.make("acpRegistry");
       const model = "anthropic/claude-opus-5-5";
-      // The ids mislead on purpose: only the command tells which instance runs omp.
+      // The ids mislead on purpose: only the command tells which instance runs omp. The retired
+      // instance is known by its id, since its settings are gone.
       const drivers = {
         work: "acpRegistry",
+        acpRegistry_omp: "acpRegistry",
         omp: "acpRegistry",
         claudeAgent: "claudeAgent",
       } as const;
@@ -657,7 +659,7 @@ it.effect(
         )
       `;
         }
-        const sent = ["work", "claudeAgent", "work", "omp"] as const;
+        const sent = ["work", "claudeAgent", "acpRegistry_omp", "omp"] as const;
         for (let index = 0; index < 24; index += 1) {
           const instanceId = sent[index % sent.length]!;
           const at = `2026-12-0${1 + Math.floor(index / 8)}T${10 + (index % 8)}:00:00.000Z`;
@@ -683,14 +685,19 @@ it.effect(
         const history = yield* (yield* WrappedService.WrappedService).read();
 
         expect(history.omp?.map((index) => history.threads[history.prompts[index]!.t])).toEqual(
-          Array.from({ length: 12 }, () => "work"),
+          Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? "work" : "acpRegistry_omp")),
         );
         // Clients from before omp was told apart still read a family they know.
         expect(new Set(history.prompts.map(({ f }) => f))).toEqual(new Set(["claude"]));
         expect(history.models).toEqual([{ name: "Opus 5.5", family: "claude" }]);
         expect(
           Object.fromEntries(history.spend!.items.map(({ t, d }) => [history.threads[t], d])),
-        ).toEqual({ work: "omp", omp: "acpRegistry", claudeAgent: "claudeAgent" });
+        ).toEqual({
+          work: "omp",
+          acpRegistry_omp: "omp",
+          omp: "acpRegistry",
+          claudeAgent: "claudeAgent",
+        });
 
         const report = buildWrappedReport([history], "UTC");
         expect(report.families?.map(({ shares }) => shares)).toEqual([
@@ -699,7 +706,7 @@ it.effect(
           { omp: 0.5, claude: 0.5 },
         ]);
         expect(report.spend?.models).toEqual([
-          { model: { name: "Opus 5.5", family: "claude" }, usd: 30 },
+          { model: { name: "Opus 5.5", family: "claude" }, usd: 40 },
         ]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped),

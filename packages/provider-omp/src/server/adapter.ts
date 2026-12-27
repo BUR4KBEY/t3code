@@ -550,17 +550,22 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         liveFile = str(live, "sessionFile");
         sessionName = str(live, "sessionName");
       });
-      const switchTo = Effect.fn("Omp.switchTo")(function* (file: string, picked: ModelSelection) {
+      /** Opens a session by its file, or by its id: that is what T3 stored while omp ran over ACP. */
+      const switchTo = Effect.fn("Omp.switchTo")(function* (
+        session: string,
+        picked: ModelSelection,
+      ) {
+        const isFile = path.isAbsolute(session);
         const inUse = new Adapter.ProviderAdapterThreadInUseError({
           driver,
-          providerThreadId: ids.derive.providerThread({ driver, nativeThreadId: file }),
+          providerThreadId: ids.derive.providerThread({ driver, nativeThreadId: session }),
           detail:
             "This conversation is open in another omp process, such as a terminal. Close it there, then send your message again.",
           cause: protocolError("Another process holds the omp session"),
         });
-        const id = yield* readSessionId(file).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-        );
+        const id = isFile
+          ? yield* readSessionId(session).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+          : session;
         const isHeld = connection.request({ type: "get_session_lease", sessionIds: [id] }).pipe(
           Effect.map((lease) => {
             const held = field(lease, "held");
@@ -571,15 +576,19 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         // omp goes on in a full copy of a session another process holds. A process that just ended
         // takes a moment to let go of it.
         for (let tries = 0; id !== undefined && (yield* isHeld); tries += 1) {
-          if (tries === 20 || heldFile === file) {
-            heldFile = file;
+          if (tries === 20 || heldFile === session) {
+            heldFile = session;
             return yield* inUse;
           }
           yield* Effect.sleep("100 millis");
         }
         heldFile = undefined;
         const open = (model?: { readonly provider: string; readonly modelId: string }) =>
-          transition({ type: "switch_session", sessionPath: file, ...model });
+          transition({
+            type: "switch_session",
+            ...(isFile ? { sessionPath: session } : { sessionId: session }),
+            ...model,
+          });
         // omp refuses a session whose saved model is gone. The next turn sets its model anyway.
         yield* setStartupPhase("resume");
         yield* open().pipe(
@@ -587,7 +596,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           Effect.catchIf(isModelUnusable, () => open(activeModel(baseline))),
           Effect.ensuring(setStartupPhase(undefined)),
         );
-        if (liveFile !== file) return yield* inUse;
+        if (isFile && liveFile !== session) return yield* inUse;
       });
       /** omp saves a move only with its next entry. Clearing `dropped`'s label adds one. */
       const navigate = Effect.fn("Omp.navigate")(function* (entryId: string, dropped: string) {
@@ -1065,8 +1074,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         if (forceNew || (!requested && loaded && loaded.appThreadId !== id)) {
           yield* transition({ type: "new_session" });
         } else if (requested && requested !== liveFile) {
-          // omp opens a missing file as a new, empty session without saying so.
+          // omp opens a missing file as a new, empty session without saying so. It refuses an id.
           if (
+            path.isAbsolute(requested) &&
             (mustExist || existing?.nativeConversationHeadRef) &&
             !(yield* fs.exists(requested).pipe(Effect.orElseSucceed(() => false)))
           )

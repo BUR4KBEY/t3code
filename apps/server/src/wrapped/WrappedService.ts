@@ -4,6 +4,7 @@ import {
   WrappedReadError,
 } from "@t3tools/contracts/wrapped";
 import { runsOmp } from "@t3tools/provider-acp-registry/settings";
+import { RETIRED_OMP_INSTANCE_ID } from "@t3tools/provider-omp/settings";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
@@ -344,6 +345,7 @@ const make = Effect.gen(function* () {
         driver === "omp" || (driver === "acpRegistry" && runsOmp(config)) ? [id] : [],
       ),
     );
+    if (!(RETIRED_OMP_INSTANCE_ID in providerInstances)) ompInstances.add(RETIRED_OMP_INSTANCE_ID);
     const key = [...Array.from(aliases, ([from, to]) => `${from}\0${to}`), ...ompInstances]
       .sort()
       .join("\n");

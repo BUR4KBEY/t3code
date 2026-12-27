@@ -40,6 +40,15 @@ describe("resolveUnstartedThreadModelSelection", () => {
     );
   });
 
+  it("moves a started thread to the instance that took over, on the same model", () => {
+    const retired = [codexProvider({ enabled: false, supersededBy: claude.instanceId })];
+    const started = { ...unstarted, itemCount: 1 };
+    expect(resolveUnstartedThreadModelSelection(started, retired, () => null)).toEqual({
+      ...codex,
+      instanceId: claude.instanceId,
+    });
+  });
+
   it("replaces a seed whose provider instance was removed", () => {
     const custom = { instanceId: ProviderInstanceId.make("codex-custom"), model: "gpt-5.4" };
     const seeded = { ...unstarted, modelSelection: custom };

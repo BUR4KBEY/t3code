@@ -350,7 +350,9 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
             s.session = createEmptySession();
             return { ...base, data: { cancelled: false } };
           case "switch_session": {
-            const target = findSession(record.sessionPath);
+            const target = findSession(record.sessionPath ?? record.sessionId);
+            if (target === undefined && record.sessionId !== undefined)
+              return fail(`Session "${String(record.sessionId)}" not found`);
             if (target !== undefined && isHeldElsewhere(target)) {
               s.session = createSession(target.entries, target.entries.at(-1)?.id ?? null);
               return { ...base, data: { cancelled: false } };

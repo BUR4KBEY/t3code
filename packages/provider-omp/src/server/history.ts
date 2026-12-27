@@ -134,7 +134,11 @@ export const firstDiscarded = Effect.fn("Omp.firstDiscarded")(function* (
   const index = known.findIndex((turn) => turn.ordinal > keep);
   const boundary = known[index];
   if (!boundary) return undefined;
-  if (boundary.nativeThreadRef?.nativeId !== thread.nativeThreadRef?.nativeId)
+  // Turns from when omp ran over ACP name the session by its id, or not at all.
+  if (
+    boundary.nativeTurnRef?.driver === driver &&
+    boundary.nativeThreadRef?.nativeId !== thread.nativeThreadRef?.nativeId
+  )
     return yield* invalidHistory();
   if (boundary.nativeTurnRef?.strength === "strong" && boundary.nativeTurnRef.nativeId)
     return boundary.nativeTurnRef.nativeId;

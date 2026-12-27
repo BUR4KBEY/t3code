@@ -323,6 +323,8 @@ export const ServerProvider = Schema.Struct({
     }),
   ),
   configurableProviders: Schema.optional(Schema.Boolean),
+  /** This instance only names old threads. New work in them goes to the given instance. */
+  supersededBy: Schema.optionalKey(ProviderInstanceId),
   /** The agent keeps named secrets that a prompt refers to as `@s:<name>`. */
   savedSecrets: Schema.optionalKey(Schema.Boolean),
   /** A message to the thread of a running subagent the agent started itself reaches that subagent. */
