@@ -22,7 +22,12 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { withCommandsOnFirstUse } from "@t3tools/provider-core/server/mcpSession";
+import {
+  type BackgroundWorkReport,
+  backgroundWorkNotification,
+} from "@t3tools/provider-core/server/notification";
 import * as Adapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
@@ -60,17 +65,44 @@ export type OmpAdapterDriverEnv =
   | McpProviderSessions.McpProviderSessions;
 
 type Thread = OrchestrationV2ProviderThread;
+type Frame = Record<string, unknown>;
 interface ActiveTurn {
   input: Adapter.ProviderAdapterTurnInput;
   turn: OrchestrationV2ProviderTurn;
   activity: OmpActivity;
   scope: Scope.Closeable;
-  pending: Map<string, MessageId | null>;
+  /** Prompts omp has not reported on yet, in send order. `steer` is null for the turn's own. */
+  pending: Map<string, { readonly steer: MessageId | null; read: boolean }>;
   head: string | null;
-  waitingForSettlement: boolean;
+  /** The turn took over a run omp started by itself. */
+  adopted: boolean;
+  running: boolean;
+  stopping: boolean;
   interrupted: boolean;
   failure?: OrchestrationV2ProviderFailure;
 }
+
+/** The one command that ends omp's background jobs. An abort leaves them running. */
+const KILL_JOBS = "/jobs kill all";
+
+/** The agent finished its turn. omp also ends a run it goes on with itself, such as a retry. */
+const yields = (event: Frame) =>
+  event["type"] === "agent_end" &&
+  (typeof event["yielded"] === "boolean" ? event["yielded"] : event["isTerminal"] !== false);
+
+/** omp recorded something the user wrote. A `/skill:` prompt is a custom message. */
+const recordsUserPrompt = (event: Frame) => {
+  const message = field(event, "message");
+  if (event["type"] !== "message_end" || field(message, "synthetic") === true) return false;
+  const attribution = str(message, "attribution");
+  return str(message, "role") === "user"
+    ? attribution !== "agent"
+    : str(message, "customType") === "skill-prompt" && attribution === "user";
+};
+
+/** The run T3 starts to show what omp already did by itself. */
+const isContinuation = ({ message }: Adapter.ProviderAdapterTurnInput) =>
+  message.createdBy === "agent" && message.creationSource === "provider";
 
 const protocolError = (detail: string, cause?: unknown) =>
   new Adapter.ProviderAdapterProtocolError({ driver, detail, cause });
@@ -111,6 +143,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
   const { instanceId, config } = options;
   const host = yield* ProviderHost.ProviderHost;
   const sessions = yield* McpProviderSessions.McpProviderSessions;
+  const continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const agentScope = yield* AgentScope;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -194,6 +227,16 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         lastError: null,
       };
       let active: ActiveTurn | null = null;
+      let last: ActiveTurn | null = null;
+      /** Finished turns whose jobs or subagents still run. */
+      const lingering = new Set<ActiveTurn>();
+      /** What a run omp started by itself did before its T3 turn began. */
+      let wake: { readonly frames: Array<Frame> } | null = null;
+      /** Background work that ended since the last turn, to name in the next continuation. */
+      let ended: Array<BackgroundWorkReport> = [];
+      /** False while omp works, or will on its own once a job reports. */
+      let settled = true;
+      let ignoredOutputs = 0;
       let loaded: Thread | undefined;
       let skills: Set<string> | undefined;
       let sequence = 0;
@@ -212,16 +255,65 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         session = { ...session, status, lastError, updatedAt: yield* DateTime.now };
         yield* emit({ type: "provider_session.updated", driver, providerSession: session });
       });
+      const roster = () =>
+        [...lingering].flatMap(({ activity }) => activity.pendingBackgroundTasks());
       const updateThread = Effect.fn("Omp.updateThread")(function* (thread: Thread) {
-        loaded = { ...thread, updatedAt: yield* DateTime.now };
+        loaded = {
+          ...thread,
+          pendingBackgroundTasks: roster(),
+          updatedAt: yield* DateTime.now,
+        };
         yield* emit({ type: "provider_thread.updated", driver, providerThread: loaded });
+      });
+      const releaseIfDone = (turn: ActiveTurn) =>
+        turn.activity.pendingBackgroundTasks().length === 0 && lingering.delete(turn)
+          ? Scope.close(turn.scope, Exit.void)
+          : Effect.void;
+      const publishRoster = Effect.fnUntraced(function* () {
+        if (!loaded) return;
+        const tasks = roster();
+        const running = new Set(tasks.map(({ taskId }) => taskId));
+        const previous = loaded.pendingBackgroundTasks ?? [];
+        const gone = previous.filter(({ taskId }) => !running.has(taskId));
+        if (gone.length === 0 && tasks.length === previous.length) return;
+        // A running turn reads the result itself, so no later wake is about it.
+        for (const task of active ? [] : gone)
+          ended.push(
+            task.kind === "subagent"
+              ? {
+                  kind: "subagent",
+                  label: task.description,
+                  childThreadId: task.childThreadId,
+                  outcome: "unknown",
+                }
+              : {
+                  kind: "command",
+                  label: task.description ?? task.command,
+                  outcome: "unknown",
+                },
+          );
+        yield* updateThread(loaded);
+      });
+      const endBackground = Effect.fn("Omp.endBackground")(function* (
+        status: "cancelled" | "interrupted",
+      ) {
+        for (const turn of lingering) {
+          yield* turn.activity.stopBackground(status);
+          yield* releaseIfDone(turn);
+        }
       });
       let liveFile: string | undefined;
       const state = () => connection.request({ type: "get_state" });
-      const transition = Effect.fn("Omp.transition")(function* (record: Record<string, unknown>) {
+      const transition = Effect.fn("Omp.transition")(function* (record: Frame) {
         const result = yield* connection.request(record);
         if (field(result, "cancelled") !== false || field(result, "aborted") === true)
           return yield* protocolError("omp cancelled the session change");
+        // omp ends the jobs of a session it leaves, without a frame for each.
+        if (record["type"] !== "navigate_tree") {
+          wake = null;
+          yield* endBackground("cancelled");
+          yield* publishRoster();
+        }
         return yield* state();
       });
       const switchTo = Effect.fn("Omp.switchTo")(function* (file: string) {
@@ -258,6 +350,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         current: ActiveTurn,
         messageId: MessageId,
         status: "pending" | "completed" | "cancelled",
+        atPromptStart = false,
       ) =>
         emit({
           type: "steer.updated",
@@ -266,6 +359,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           runId: current.input.runId,
           messageId,
           status,
+          ...(atPromptStart ? { atPromptStart: true } : {}),
         });
       const finish = Effect.fn("Omp.finish")(function* (current: ActiveTurn, broken = false) {
         const { input: turnInput, turn, activity } = current;
@@ -276,12 +370,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           : (current.failure ?? (lastError ? promptFailure(lastError, completedAt) : undefined));
         const status = current.interrupted ? "interrupted" : failure ? "failed" : "completed";
         yield* dialogs.cancel;
-        for (const id of current.pending.values())
-          if (id) yield* setSteer(current, id, "cancelled");
+        for (const { steer, read } of current.pending.values())
+          if (steer && !read) yield* setSteer(current, steer, "cancelled");
         yield* activity.finish(status === "interrupted" ? "cancelled" : status);
-        // session_settled is stronger than agent_end: no job or subagent can wake this turn now.
-        if (activity.pendingBackgroundTasks().length) yield* activity.finish("cancelled");
-        yield* Scope.close(current.scope, Exit.void);
+        if (broken || current.stopping)
+          yield* activity.stopBackground(broken ? "interrupted" : "cancelled");
+        lingering.add(current);
+        yield* releaseIfDone(current);
         const thread = loaded ?? turnInput.providerThread;
         const live = broken
           ? undefined
@@ -296,8 +391,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           : yield* readBranch(connection, since ?? undefined).pipe(
               Effect.orElseSucceed(() => undefined),
             );
+        // An adopted run begins with the agent's own messages.
         const first = sameFile
-          ? branch?.messages.find((message) => message.role === "user")
+          ? branch?.messages.find((message) => current.adopted || message.role === "user")
           : undefined;
         const usage = activity.usage();
         const maxTokens =
@@ -328,7 +424,6 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           status: broken ? "error" : "idle",
           nativeThreadRef,
           nativeConversationHeadRef: branch?.leaf ? nativeRef(branch.leaf) : null,
-          pendingBackgroundTasks: [],
         });
         yield* updateSession(failure || broken ? "error" : "ready", failure?.message ?? null);
         const base = {
@@ -338,7 +433,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           runOrdinal: turnInput.runOrdinal,
           threadDisposition: broken ? ("broken" as const) : ("reusable" as const),
         };
+        const children =
+          lingering.has(current) && status !== "completed"
+            ? { childTurnsContinue: true as const }
+            : {};
         active = null;
+        last = current;
         if (failure) {
           const itemOrdinal = activity.ordinal(`terminal-failure:${turn.id}`);
           const turnItem = makeProviderFailureTurnItem({
@@ -354,6 +454,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           yield* emit({
             type: "turn.terminal",
             ...base,
+            ...children,
             status: "failed",
             failure,
             failureItemOrdinal: itemOrdinal,
@@ -362,60 +463,133 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           yield* emit({
             type: "turn.terminal",
             ...base,
+            ...children,
             status: current.interrupted ? "interrupted" : "completed",
             failure: null,
           });
         }
       });
 
+      const abort = () => connection.request({ type: "abort_and_restore_queue" }, 5000);
+      const dropWake = Effect.suspend(() => {
+        const edge = wake?.frames.findLast(
+          (frame) => frame["type"] === "agent_start" || yields(frame),
+        );
+        wake = null;
+        return edge?.["type"] === "agent_start" ? abort().pipe(Effect.ignore) : Effect.void;
+      });
+      const startWake = Effect.fn("Omp.startWake")(function* (event: Frame) {
+        // No thread could show this run.
+        if (!loaded?.appThreadId) return yield* connection.send({ type: "abort" });
+        const held = { frames: [event] };
+        wake = held;
+        const notification = backgroundWorkNotification(ended);
+        ended = [];
+        const clear = () =>
+          lock.withPermit(Effect.suspend(() => (wake === held ? dropWake : Effect.void)));
+        yield* continuations.offer({
+          threadId: loaded.appThreadId,
+          providerThreadId: loaded.id,
+          driver,
+          detail: null,
+          ...(notification ? { notification } : {}),
+          delivery: "adapter_buffered",
+          dispatchIfCurrent: (dispatch) =>
+            lock.withPermit(
+              Effect.suspend(() => (wake === held ? Effect.asSome(dispatch) : Effect.succeedNone)),
+            ),
+          clearIfCurrent: clear,
+          onRunEndedWithoutStarting: clear,
+        });
+      });
+      const handleIdle = Effect.fnUntraced(function* (event: Frame) {
+        if (event["type"] === "agent_start") return yield* startWake(event);
+        const dialog = event["type"] === "extension_ui_request";
+        if (dialog && event["method"] !== "notify") return yield* dialogs.handle(event);
+        if (last)
+          yield* last.activity.handle(
+            dialog
+              ? { type: "notice", level: event["notifyType"], message: event["message"] }
+              : event,
+          );
+      });
+      /** Gives a frame to the finished turn whose job, subagent or compaction it is about. */
+      const handleOwned = Effect.fnUntraced(function* (event: Frame) {
+        let owned = false;
+        for (const turn of new Set(last ? [...lingering, last] : lingering)) {
+          if (!turn.activity.owns(event)) continue;
+          owned = true;
+          yield* turn.activity.handle(event);
+          yield* releaseIfDone(turn);
+        }
+        if (owned) yield* publishRoster();
+        return owned;
+      });
+
       // One serial consumer keeps every output row ahead of the terminal that closes it.
-      const handle = Effect.fnUntraced(function* (event: Record<string, unknown>) {
+      const handle = Effect.fnUntraced(function* (event: Frame) {
         const type = event["type"];
-        if (type === "extension_ui_request") return yield* dialogs.handle(event);
-        if (type === "available_commands_update")
+        if (type === "agent_start") settled = false;
+        else if (type === "session_settled") settled = true;
+        else if (type === "available_commands_update")
           skills = new Set(parseOmpCommands(event).skills.map((s) => s.name));
-        const current = active;
-        if (!current) {
-          if (type === "agent_start")
-            return yield* new OmpRpcError({
-              operation: "prompt",
-              detail: "omp started work without a T3 turn",
-            });
+        else if (type === "command_output" && ignoredOutputs > 0) {
+          ignoredOutputs -= 1;
           return;
         }
+        // One message can report jobs of several turns, the active one included.
+        if (type !== "message_update" && (yield* handleOwned(event)) && type !== "message_end")
+          return;
+        const current = active;
+        if (!current) {
+          if (!wake) return yield* handleIdle(event);
+          wake.frames.push(event);
+          return;
+        }
+        if (type === "extension_ui_request") return yield* dialogs.handle(event);
         yield* current.activity.handle(event);
-        if (type === "prompt_result" || (type === "response" && event["command"] === "prompt")) {
+        if (recordsUserPrompt(event)) {
+          // omp names no prompt here, but it reads them in the order they were sent.
+          const prompt = [...current.pending.values()].find(({ read }) => !read);
+          if (prompt) prompt.read = true;
+          if (prompt?.steer) yield* setSteer(current, prompt.steer, "completed", true);
+        } else if (type === "agent_start") {
+          current.running = true;
+        } else if (type === "session_settled" || yields(event)) {
+          current.running = false;
+        } else if (
+          type === "prompt_result" ||
+          (type === "response" && event["command"] === "prompt")
+        ) {
           const id = str(event, "id");
-          if (!id || !current.pending.has(id)) return;
+          const prompt = id ? current.pending.get(id) : undefined;
+          if (!id || !prompt) return;
           if (
             type === "response" &&
             event["success"] === true &&
             field(event["data"], "agentInvoked") !== false
           )
             return;
-          const steer = current.pending.get(id);
+          const { steer, read } = prompt;
           current.pending.delete(id);
           const failed = event["status"] === "error" || event["success"] === false;
           const aborted = event["status"] === "aborted";
-          if (steer) yield* setSteer(current, steer, aborted || failed ? "cancelled" : "completed");
+          if (steer && !read)
+            yield* setSteer(current, steer, aborted || failed ? "cancelled" : "completed");
           if (failed && !steer)
             current.failure = promptFailure(event["error"], yield* DateTime.now);
           if (aborted && !steer) current.interrupted = true;
-          if (type === "prompt_result")
-            current.waitingForSettlement = event["sessionSettled"] !== true;
-          if (current.pending.size === 0 && !current.waitingForSettlement) yield* finish(current);
-        } else if (type === "session_settled") {
-          current.waitingForSettlement = false;
-          if (current.pending.size === 0) yield* finish(current);
         } else if (type === "rpc_frame_error") {
           return yield* new OmpRpcError({
             operation: "read",
             detail: "omp output exceeded its transport limit",
           });
-        }
+        } else return;
+        if (current.pending.size === 0 && !current.running) yield* finish(current);
       });
       const disconnect = Effect.fn("Omp.disconnect")(function* (cause: unknown) {
         const current = active;
+        wake = null;
         if (current) {
           current.failure = makeProviderFailure({
             message: "omp disconnected before the turn finished.",
@@ -423,6 +597,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           });
           yield* finish(current, true);
         }
+        // The roster stays: the server reads it to tell the agent what it lost, then clears it.
+        yield* endBackground("interrupted");
+        if (last) yield* last.activity.stopBackground("interrupted");
         yield* Queue.fail(
           events,
           new Adapter.ProviderAdapterEventStreamError({ driver, providerSessionId, cause }),
@@ -463,6 +640,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           providerSessionId,
           appThreadId: id,
           status: "idle",
+          pendingBackgroundTasks: roster(),
           nativeThreadRef: nativeRef(liveFile),
           ...(head ? { nativeConversationHeadRef: nativeRef(head) } : {}),
           ...(forceNew ? { nativeConversationHeadRef: null, contextUsage: null } : {}),
@@ -517,11 +695,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             return yield* protocolError("The requested omp session is not loaded");
           if (turnInput.runtimePolicy.runtimeMode !== runtimePolicy.runtimeMode)
             return yield* protocolError("Changing omp permissions requires a new session");
-          const body = yield* payload(turnInput.message);
+          const continuation = isContinuation(turnInput);
+          const body = continuation ? undefined : yield* payload(turnInput.message);
           // A fork or a missed history read can leave a nonempty session without a saved head.
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
-          yield* applyOmpModel(connection, turnInput.modelSelection, baseline);
+          if (!continuation) yield* applyOmpModel(connection, turnInput.modelSelection, baseline);
           const startedAt = yield* DateTime.now;
           const synthetic = `${thread.id}:attempt:${turnInput.attemptId}`;
           const turn: OrchestrationV2ProviderTurn = {
@@ -546,20 +725,30 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             Effect.provideService(Scope.Scope, turnScope),
             Effect.provideService(IdAllocator.IdAllocatorV2, ids),
           );
-          const id = `prompt-${++sequence}`;
-          yield* connection.send({ type: "prompt", id, ...body });
-          active = {
+          const held = wake;
+          const current: ActiveTurn = {
             input: turnInput,
             turn,
             activity,
             scope: turnScope,
-            pending: new Map([[id, null]]),
+            pending: new Map(),
             head,
-            waitingForSettlement: false,
+            adopted: held !== null,
+            running: false,
+            stopping: false,
             interrupted: false,
           };
+          if (body) {
+            const id = `prompt-${++sequence}`;
+            // omp can be in a run of its own that T3 has not seen yet, and refuses a plain prompt then.
+            yield* connection.send({ type: "prompt", id, streamingBehavior: "steer", ...body });
+            current.pending.set(id, { steer: null, read: false });
+            session = { ...session, model: turnInput.modelSelection.model };
+            ended = [];
+          }
+          active = current;
+          wake = null;
           const agentDevenv = readAgentDevenv(connection.pid);
-          session = { ...session, model: turnInput.modelSelection.model };
           yield* emit({
             type: "provider_turn.updated",
             threadId: turnInput.threadId,
@@ -576,9 +765,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               : { nativeMetadata: { ...thread.nativeMetadata, agentDevenv } }),
           });
           yield* updateSession("running");
+          yield* Effect.gen(function* () {
+            for (const frame of held?.frames ?? []) yield* handle(frame);
+            // Another turn already showed that run.
+            if (continuation && !held) yield* finish(current);
+          }).pipe(Effect.catch(disconnect));
         },
         (effect, turnInput) =>
           effect.pipe(
+            Effect.tapError(() => (isContinuation(turnInput) ? dropWake : Effect.void)),
             lock.withPermit,
             Effect.mapError((cause) =>
               cause._tag === "ProviderAdapterTurnStartError"
@@ -606,7 +801,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         canResumeAfterRestart: true,
         retireProcess: connection.terminate,
         backgroundTasksEndWithProcess: true,
-        hasPendingBackgroundWork: Effect.sync(() => active !== null && active.pending.size === 0),
+        hasPendingBackgroundWork: Effect.sync(
+          () => !settled || wake !== null || lingering.size > 0,
+        ),
         ensureThread: ({ threadId: id, existingProviderThread, forceNewNativeThread }) =>
           register(id, existingProviderThread, forceNewNativeThread).pipe(
             lock.withPermit,
@@ -645,7 +842,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               streamingBehavior: "steer",
               ...(yield* payload(steer.message)),
             });
-            current.pending.set(id, steer.message.messageId);
+            current.pending.set(id, { steer: steer.message.messageId, read: false });
             yield* setSteer(current, steer.message.messageId, "pending");
           },
           (effect, steer) =>
@@ -665,19 +862,37 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         ),
         interruptTurn: Effect.fn("Omp.interruptTurn")(function* (stop) {
           const current = active;
-          if (!current || current.turn.id !== stop.providerTurnId || current.interrupted) return;
-          current.interrupted = true;
-          yield* dialogs.cancel;
-          for (const subagentId of current.activity.runningSubagents.values())
-            yield* connection
-              .request({ type: "cancel_subagent", subagentId }, 2000)
-              .pipe(Effect.ignore);
-          yield* connection.request({ type: "abort_and_restore_queue" }, 5000).pipe(
+          // With no turn running, Stop is for the work the last ones left behind.
+          if (
+            current
+              ? current.turn.id !== stop.providerTurnId || current.stopping
+              : settled && !wake && !lingering.size
+          )
+            return;
+          if (current) {
+            current.interrupted = true;
+            current.stopping = true;
+            yield* dialogs.cancel;
+          }
+          for (const { activity } of current ? [...lingering, current] : lingering)
+            for (const subagentId of activity.runningSubagents.values())
+              yield* connection
+                .request({ type: "cancel_subagent", subagentId }, 2000)
+                .pipe(Effect.ignore);
+          yield* abort().pipe(
+            Effect.andThen(connection.request({ type: "prompt", message: KILL_JOBS }, 5000)),
             Effect.tapError(() => connection.terminate),
             Effect.mapError(asProtocolError),
           );
-          // An acknowledged abort may still leave a background job holding the session open.
-          yield* connection.terminate.pipe(Effect.delay("5 seconds"), Effect.forkIn(current.scope));
+          ignoredOutputs += 1;
+          wake = null;
+          yield* endBackground("cancelled");
+          yield* publishRoster();
+          ended = [];
+          if (current)
+            yield* Effect.suspend(() =>
+              active === current ? connection.terminate : Effect.void,
+            ).pipe(Effect.delay("5 seconds"), Effect.forkIn(current.scope));
         }, lock.withPermit),
         stopSubagent: ({ nativeTaskId }) =>
           connection
@@ -714,14 +929,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               target.type === "thread_start" ? 0 : target.providerTurn.ordinal,
             );
             if (entryId) {
-              const branch = yield* readBranch(connection);
-              if (
-                !branch.messages.some(
-                  (message) => message.id === entryId && message.role === "user",
-                )
-              )
+              const { messages } = yield* readBranch(connection);
+              const index = messages.findIndex((message) => message.id === entryId);
+              // omp drops a user message it is sent to, but keeps any other. A turn it started
+              // itself begins with one of those, so go to the message before it.
+              const target =
+                messages[index]?.role === "user" ? messages[index] : messages[index - 1];
+              if (!target || (target.id !== entryId && target.role === "user"))
                 return yield* protocolError("omp rollback point is not on this branch");
-              yield* transition({ type: "navigate_tree", entryId, summarize: false });
+              yield* transition({ type: "navigate_tree", entryId: target.id, summarize: false });
             }
             const snapshot = yield* readSnapshot(
               connection,

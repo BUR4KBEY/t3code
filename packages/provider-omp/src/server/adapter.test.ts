@@ -1,8 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
+import { CheckpointId } from "@t3tools/contracts/baseSchemas";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import { type FakeOmpOptions, makeFakeOmp, makeFakeOmpAdapter, omp } from "./fakeOmp.testkit.ts";
 
@@ -15,10 +20,33 @@ const ompTest = <A, E>(
 
 const openThread = Effect.fn("OmpTest.openThread")(function* (options?: FakeOmpOptions) {
   const fake = yield* makeFakeOmp(options);
-  const adapter = yield* makeFakeOmpAdapter(fake);
+  const offers = yield* Queue.unbounded<ProviderContinuationRequest>();
+  const adapter = yield* makeFakeOmpAdapter(fake, (request) => Queue.offer(offers, request));
   const harness = yield* AdapterHarness.open(adapter, { model: "default" });
-  return { fake, adapter, harness, thread: yield* harness.ensureThread() };
+  return { fake, adapter, harness, offers, thread: yield* harness.ensureThread() };
 });
+
+const CONTINUATION = { createdBy: "agent", creationSource: "provider" } as const;
+
+/** Whether T3 would still start the run this request asks for. */
+const isCurrent = (request: ProviderContinuationRequest) =>
+  request.dispatchIfCurrent!(Effect.void).pipe(Effect.map(Option.isSome));
+
+const promptsOf = (fake: { requestsOf: (type: string) => ReadonlyArray<object> }) =>
+  fake.requestsOf("prompt").map((record) => Reflect.get(record, "message"));
+
+const steerStatuses = (harness: AdapterHarness.AdapterHarness) =>
+  harness.eventsOf("steer.updated").map(({ messageId, status }) => [messageId, status]);
+
+const awaitRoster = (harness: AdapterHarness.AdapterHarness, taskIds: ReadonlyArray<string>) =>
+  harness.awaitMatchingEvent(
+    (event) =>
+      event.type === "provider_thread.updated" &&
+      event.providerThread.status === "idle" &&
+      JSON.stringify(event.providerThread.pendingBackgroundTasks?.map((task) => task.taskId)) ===
+        JSON.stringify(taskIds),
+    `idle roster ${taskIds.join()}`,
+  );
 
 const awaitText = (harness: AdapterHarness.AdapterHarness, text: string) =>
   harness.awaitMatchingEvent(
@@ -31,27 +59,157 @@ const awaitText = (harness: AdapterHarness.AdapterHarness, text: string) =>
   );
 
 /** The prompt yields while a background job is still running. */
-const yieldToBackground: FakeOmpOptions["onPrompt"] = (_record, process) =>
-  process.say("Started the job").pipe(Effect.andThen(process.endRun({ settled: false })));
+const yieldToBackground: FakeOmpOptions["onPrompt"] = (record, process) =>
+  record.message === "Next"
+    ? process.say("Next reply").pipe(Effect.andThen(process.endRun()))
+    : process
+        .emit(
+          omp.toolStart("call-1", "bash", { command: "make" }),
+          omp.toolEnd("call-1", "bash", "moved", {
+            async: { state: "running", jobId: "job-1", type: "bash" },
+          }),
+        )
+        .pipe(
+          Effect.andThen(process.say("Started the job")),
+          Effect.andThen(process.endRun({ settled: false })),
+        );
 
 describe("OmpAdapter turn completion", () => {
-  ompTest("keeps the turn open until background work settles the session", () =>
+  ompTest("ends the turn at the yield, lists its job, and gives the wake a turn of its own", () =>
     Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
-      const turn = yield* thread.startTurn("Run it in the background");
-      yield* awaitText(harness, "Started the job");
+      const { fake, harness, offers, thread } = yield* openThread({ onPrompt: yieldToBackground });
+      const first = yield* thread.turn("Run it in the background");
+      assert.equal(first.terminal.status, "completed");
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+        ["job-1"],
+      );
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
 
       const process = fake.process();
-      yield* process.emit(omp.agentStart);
-      yield* process.say("The job finished");
-      yield* process.emit(omp.agentEnd);
-      yield* awaitText(harness, "The job finished");
-      assert.isEmpty(harness.terminals());
+      yield* process.emit(omp.jobEnd("call-1", "job-1", "built"));
+      yield* awaitRoster(harness, []);
+      const command = harness.turnItems().findLast((item) => item.type === "command_execution");
+      assert.deepInclude(command, {
+        status: "completed",
+        output: "built",
+        runId: first.turn.runId,
+      });
 
-      yield* process.emit(omp.sessionSettled);
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.include(harness.assistantText(turn), "The job finished");
+      yield* process.startRun;
+      yield* process.say("The job finished");
+      const offer = yield* Queue.take(offers);
+      assert.deepInclude(offer, { delivery: "adapter_buffered", threadId: thread.threadId });
+      assert.equal(offer.notification?.summary, 'Command "make" finished');
+      assert.isTrue(yield* isCurrent(offer));
+
+      const wake = yield* thread.startTurn("Background activity", CONTINUATION);
+      yield* awaitText(harness, "The job finished");
+      assert.lengthOf(harness.terminals(), 1);
+      yield* process.endRun();
+      assert.equal((yield* wake.awaitTerminal()).status, "completed");
+      assert.equal(harness.assistantText(wake), "The job finished");
+      assert.deepEqual(promptsOf(fake), ["Run it in the background"]);
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("shows a run of omp's own in the user turn that starts meanwhile", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread();
+      yield* thread.turn("First");
+      const process = fake.process();
+      yield* process.startRun;
+      yield* process.say("The service exited");
+      const offer = yield* Queue.take(offers);
+
+      const mine = yield* thread.turn("Mine");
+      assert.equal(mine.terminal.status, "completed");
+      assert.equal(harness.assistantText(mine.turn), "The service exited\nReply to: Mine");
+      assert.isFalse(yield* isCurrent(offer));
+
+      const stale = yield* thread.turn("Background activity", CONTINUATION);
+      assert.equal(stale.terminal.status, "completed");
+      assert.equal(harness.assistantText(stale.turn), "");
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("rewinds a turn omp started by itself", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread();
+      yield* thread.turn("First");
+      const kept = harness.providerTurns()[0]!;
+      yield* fake.process().startRun;
+      yield* fake.process().say("The service exited");
+      yield* fake.process().endRun();
+      yield* Queue.take(offers);
+      yield* thread.turn("Background activity", CONTINUATION);
+      yield* thread.turn("Second");
+
+      const snapshot = yield* thread.rollback({
+        type: "provider_turn",
+        checkpointId: CheckpointId.make("checkpoint:1"),
+        appRunOrdinal: 1,
+        providerTurn: kept,
+      });
+      assert.deepEqual(
+        snapshot.messages.map(({ text }) => text),
+        ["First", "Reply to: First"],
+      );
+    }),
+  );
+
+  ompTest("shows what omp reports between turns on the last turn", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread();
+      const { turn } = yield* thread.turn("First");
+      yield* fake
+        .process()
+        .emit(
+          { type: "command_output", text: "Signed in to linear" },
+          { type: "manual_compaction_start" },
+          { type: "manual_compaction_end", aborted: false, result: { summary: "Short" } },
+          { type: "extension_ui_request", id: "n1", method: "notify", message: "Reloaded" },
+        );
+      yield* harness.awaitMatchingEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "system_notice" &&
+          event.turnItem.message === "Reloaded",
+      );
+      const late = harness
+        .eventsOf("turn_item.updated")
+        .filter((event) => event.sessionScoped === true);
+      assert.deepEqual(
+        late.map(({ turnItem }) => [turnItem.type, turnItem.status, turnItem.runId]),
+        [
+          ["system_notice", "completed", turn.runId],
+          ["compaction", "running", turn.runId],
+          ["compaction", "completed", turn.runId],
+          ["system_notice", "completed", turn.runId],
+        ],
+      );
+    }),
+  );
+
+  ompTest("settles every open row when the process exits with jobs running", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
+      yield* thread.turn("Run it in the background");
+      yield* fake.process().emit({
+        type: "subagent_lifecycle",
+        payload: { id: "Anna", description: "Look", status: "started", index: 0 },
+      });
+      yield* fake.process().crash;
+      yield* harness.awaitStreamExit();
+      const open = new Map<string, string>();
+      for (const event of harness.events()) {
+        if (event.type === "node.updated") open.set(event.node.id, event.node.status);
+        if (event.type === "turn_item.updated") open.set(event.turnItem.id, event.turnItem.status);
+      }
+      assert.isNotEmpty([...open]);
+      assert.notInclude([...open.values()], "running");
     }),
   );
 
@@ -167,15 +325,97 @@ describe("OmpAdapter stop", () => {
     }),
   );
 
-  // OMP sends no aborted prompt_result here: the prompt already completed when it yielded.
-  ompTest("marks the turn interrupted when only background work is left", () =>
+  ompTest("ends the jobs a finished turn left behind and keeps the process", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
-      const turn = yield* thread.startTurn("Run it in the background");
-      yield* awaitText(harness, "Started the job");
+      const { fake, harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
+      const { turn } = yield* thread.turn("Run it in the background");
       yield* turn.interrupt();
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* awaitRoster(harness, []);
+      const command = harness.turnItems().findLast((item) => item.type === "command_execution");
+      assert.equal(command?.status, "cancelled");
+      assert.include(promptsOf(fake), "/jobs kill all");
+
+      yield* TestClock.adjust("1 minute");
+      const next = yield* thread.turn("Next");
+      assert.equal(harness.assistantText(next.turn), "Next reply");
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("stops a run omp started by itself", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread();
+      yield* thread.turn("First");
+      yield* fake.process().startRun;
+      yield* Queue.take(offers);
+      const wake = yield* thread.startTurn("Background activity", CONTINUATION);
+      yield* wake.interrupt();
+      assert.equal((yield* wake.awaitTerminal()).status, "interrupted");
+
+      yield* TestClock.adjust("1 minute");
+      assert.equal((yield* thread.turn("Next")).terminal.status, "completed");
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+});
+
+describe("OmpAdapter steers", () => {
+  const running: FakeOmpOptions = {
+    onPrompt: (_record, process) => process.say("Working"),
+    onSteer: () => Effect.void,
+  };
+
+  ompTest("reports each steer as read when omp records it, in the order sent", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread(running);
+      const turn = yield* thread.startTurn("Long task");
+      yield* awaitText(harness, "Working");
+      yield* fake.process().emit({
+        type: "message_end",
+        message: { role: "user", attribution: "agent", content: [] },
+      });
+      const first = yield* turn.steer("Go left");
+      const second = yield* turn.steer("Then right");
+      yield* harness.awaitEventOf(
+        "steer.updated",
+        (event) => event.messageId === second && event.status === "completed",
+      );
+      assert.isEmpty(harness.terminals());
+      assert.deepEqual(
+        steerStatuses(harness).filter(([, status]) => status === "completed"),
+        [
+          [first, "completed"],
+          [second, "completed"],
+        ],
+      );
+      assert.isTrue(
+        harness
+          .eventsOf("steer.updated")
+          .every((event) => event.status === "pending" || event.atPromptStart === true),
+      );
+
+      // Read before Stop, so it must not come back as unsent.
+      yield* turn.interrupt();
+      yield* turn.awaitTerminal();
+      assert.notInclude(
+        steerStatuses(harness).map(([, status]) => status),
+        "cancelled",
+      );
+    }),
+  );
+
+  ompTest("cancels a steer omp never read", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openThread({ ...running, leavesSteersUnread: true });
+      const turn = yield* thread.startTurn("Long task");
+      yield* awaitText(harness, "Working");
+      const steer = yield* turn.steer("Go left");
+      yield* turn.interrupt();
+      yield* turn.awaitTerminal();
+      assert.deepEqual(steerStatuses(harness), [
+        [steer, "pending"],
+        [steer, "cancelled"],
+      ]);
     }),
   );
 });
