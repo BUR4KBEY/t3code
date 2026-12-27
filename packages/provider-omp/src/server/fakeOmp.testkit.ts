@@ -16,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { OmpAdapterDriver } from "./adapter.ts";
 import { OMP_USAGE_STATUS_KEY } from "./integration.ts";
+import { APPROVE_PLAN, OMP_PLAN_COMMAND, OMP_PLAN_STATUS_KEY, REFINE_PLAN } from "./plan.ts";
 
 type OmpRecord = Record<string, unknown>;
 
@@ -64,6 +65,15 @@ export const omp = {
     options: ["Approve", "Approve bash for this session", "Deny"],
     approval: true,
     toolCallId,
+  }),
+  planApproval: (id: string): OmpRecord => ({
+    type: "extension_ui_request",
+    id,
+    method: "select",
+    title: 'Approve plan "demo" and start implementation?\n\n# Demo\nwith a s3cret',
+    options: [APPROVE_PLAN, REFINE_PLAN],
+    approval: true,
+    planFilePath: `/fake/${id}-plan.md`,
   }),
   toolStart: (toolCallId: string, toolName: string, args: OmpRecord): OmpRecord => ({
     type: "tool_execution_start",
@@ -130,6 +140,10 @@ export interface FakeOmpOptions {
   readonly onUiResponse?: Script;
   /** Replaces the response to a command. `undefined` keeps the default. */
   readonly respond?: (record: OmpRecord) => OmpRecord | undefined;
+  /** Why omp does not turn plan mode on. */
+  readonly planRefusal?: () => string | undefined;
+  /** What T3's extension reports about a plan file. */
+  readonly planText?: OmpRecord;
   /** The process starts but never writes `ready`. Resolves once it was spawned. */
   readonly hangReady?: Deferred.Deferred<void>;
 }
@@ -197,6 +211,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         thinkingLevel: option("--thinking") ?? "off",
         running: false,
         settled: true,
+        planning: false,
         /** Accepted prompts without a `prompt_result` yet, oldest first. */
         openPrompts: [] as Array<unknown>,
         stdin: "",
@@ -287,6 +302,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
                   : { model: { provider: s.model.slice(0, slash), id: s.model.slice(slash + 1) } }),
                 thinkingLevel: s.thinkingLevel,
                 isStreaming: s.running,
+                planModeEnabled: s.planning,
                 isCompacting: false,
                 isSettled: s.settled,
                 hasPendingAsyncWork: !s.running && !s.settled,
@@ -347,12 +363,14 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
               : { ...base, data: { entries: entries.slice(index + 1), leafId } };
           }
           case "new_session":
+            s.planning = false;
             s.session = createEmptySession();
             return { ...base, data: { cancelled: false } };
           case "switch_session": {
             const target = findSession(record.sessionPath ?? record.sessionId);
             if (target === undefined && record.sessionId !== undefined)
               return fail(`Session "${String(record.sessionId)}" not found`);
+            s.planning = false;
             if (target !== undefined && isHeldElsewhere(target)) {
               s.session = createSession(target.entries, target.entries.at(-1)?.id ?? null);
               return { ...base, data: { cancelled: false } };
@@ -382,7 +400,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "abort_and_restore_queue":
             return { ...base, data: { steering: [], followUp: [] } };
           case "prompt":
-            if (String(record.message).startsWith("/jobs kill "))
+            if (/^\/(?:jobs kill |plan (?:on|off)$|t3-plan )/.test(String(record.message)))
               return { ...base, data: { agentInvoked: false } };
             return s.running && record.streamingBehavior === undefined
               ? fail("Agent is already processing. Specify streamingBehavior.")
@@ -408,6 +426,23 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         const isSteer = wasRunning && (record.type === "steer" || record.type === "prompt");
         if (String(record.message).startsWith("/jobs kill "))
           yield* emit({ type: "command_output", text: "Cancelled 1 background job." });
+        const plan = /^\/plan (.+)$/.exec(String(record.message))?.[1];
+        if (plan !== undefined) {
+          const refusal = plan === "off" ? undefined : options.planRefusal?.();
+          s.planning = plan !== "off" && refusal === undefined;
+          if (plan === "on" || plan === "off")
+            yield* emit({ type: "command_output", text: refusal ?? `Plan mode ${plan}.` });
+        }
+        if (String(record.message).startsWith(`/${OMP_PLAN_COMMAND} `)) {
+          const { id } = decodeJsonLine(String(record.message).slice(OMP_PLAN_COMMAND.length + 2));
+          yield* emit({
+            type: "extension_ui_request",
+            id: "plan-text",
+            method: "setStatus",
+            statusKey: OMP_PLAN_STATUS_KEY,
+            statusText: encodeJsonLine({ id, ...(options.planText ?? { text: `# Plan ${id}` }) }),
+          });
+        }
         yield* emit(response);
         if (isAbort && !s.settled) yield* settlePrompts({ status: "aborted" });
         if (response.success !== true || response.data !== undefined) return;
@@ -445,7 +480,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
       });
 
       processes.push(process);
-      if (options.hangReady === undefined)
+      if (options.hangReady === undefined) {
         yield* emit({
           type: "ready",
           protocolVersion: 1,
@@ -453,7 +488,8 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           maxFrameBytes: 1_048_576,
           maxReassembledFrameBytes: 67_108_864,
         });
-      else yield* Deferred.succeed(options.hangReady, undefined);
+        yield* emit({ type: "available_commands_update", commands: [{ name: OMP_PLAN_COMMAND }] });
+      } else yield* Deferred.succeed(options.hangReady, undefined);
 
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(FAKE_PID),

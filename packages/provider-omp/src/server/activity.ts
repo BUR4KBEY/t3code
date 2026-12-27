@@ -4,6 +4,7 @@ import {
   type OrchestrationV2AgentDevenv,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderTurn,
@@ -273,6 +274,8 @@ export interface OmpActivity {
   >;
   /** The root agent's last model error, unless it has since recovered. */
   readonly failure: () => ModelError | undefined;
+  /** Shows a plan the agent proposes, in place of the one before it. */
+  readonly showPlan: (nativeId: string, markdown: string) => Effect.Effect<void>;
   /** The node of a call the root agent has open. */
   readonly toolNode: (toolCallId: string | undefined) => NodeId | undefined;
   /** The root turn's row order, shared with rows the caller emits itself. */
@@ -301,6 +304,10 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   >;
   /** The pages this session already shows, shared by its turns. */
   readonly shownPages: Set<string>;
+  /** The plan the user has not decided on yet, shared by the session's turns. */
+  readonly proposal: {
+    plan?: Extract<OrchestrationV2PlanArtifact, { kind: "proposed_plan" }> | undefined;
+  };
   /** Saves the app panel of a tool that just ran, if it has one. */
   readonly captureApp: (
     call: Pick<OmpMcpCall, "server" | "tool">,
@@ -316,6 +323,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     input,
     mcpSessions,
     panelScope,
+    proposal,
     providerTurn,
     shownPages,
   } = options;
@@ -702,6 +710,41 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       },
     });
     yield* emitItem({ ...base, type: "todo_list", planId: todo.planId, steps });
+  });
+
+  const showPlan: OmpActivity["showPlan"] = Effect.fnUntraced(function* (nativeId, markdown) {
+    const startedAt = yield* DateTime.now;
+    const planId = yield* ids.allocate
+      .plan({ threadId: root.threadId, runId: input.runId, driver })
+      .pipe(Effect.orDie);
+    const key = `${root.key}:plan:${nativeId}`;
+    const base = {
+      ...itemBase(
+        root,
+        { key, ordinal: laneOrdinal(root, key), startedAt },
+        "completed",
+        startedAt,
+      ),
+      status: "completed" as const,
+    };
+    if (proposal.plan)
+      yield* emit({
+        type: "plan.updated",
+        driver,
+        plan: { ...proposal.plan, status: "superseded" },
+      });
+    proposal.plan = {
+      id: planId,
+      threadId: root.threadId,
+      runId: root.runId,
+      nodeId: base.nodeId,
+      status: "active",
+      kind: "proposed_plan",
+      markdown,
+    };
+    yield* emitNode(root, base, "plan");
+    yield* emit({ type: "plan.updated", driver, plan: proposal.plan });
+    yield* emitItem({ ...base, type: "proposed_plan", planId, markdown, streaming: false });
   });
 
   /** Claims the page a call published. False when the thread already shows it. */
@@ -1732,6 +1775,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       ...(model === undefined ? {} : { model }),
     }),
     failure: () => root.failure,
+    showPlan,
     toolNode: (toolCallId) => root.tools.get(toolCallId ?? "")?.nodeId,
     ordinal: (nativeItemId) => laneOrdinal(root, nativeItemId),
     pendingBackgroundTasks: () => [

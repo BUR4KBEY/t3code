@@ -87,6 +87,7 @@ import {
 import { captureOmpMcpApp, makeOmpMcpApps, type OmpToolPolicy } from "./mcpApps.ts";
 import { makeOmpMcpSignIn } from "./mcpSignIn.ts";
 import { makeOmpFrameLog } from "./nativeLogging.ts";
+import { decodeOmpPlan, OMP_PLAN_COMMAND, OMP_PLAN_STATUS_KEY, readPlanPrompt } from "./plan.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { type OmpCommands, parseOmpCommands } from "./status.ts";
 
@@ -123,10 +124,18 @@ interface ActiveTurn {
   >;
   /** `id` is null while a run of omp's own goes on, which the command would abort. */
   compaction: { readonly body: Frame; id: string | null; started: boolean } | null;
+  /** While omp has not answered T3's `/plan on`. `begin` then sends what the turn is for. */
+  entering: {
+    readonly id: string;
+    readonly begin: (busy: boolean) => Effect.Effect<void, OmpRpcError>;
+    output?: string;
+  } | null;
   head: string | null;
   /** The turn's run does not begin with a prompt: omp started it, or it continues the last one. */
   adopted: boolean;
   running: boolean;
+  /** Plan mode still has to come back, so omp being outside it does not mean the user left it. */
+  planPending: boolean;
   stopping: boolean;
   interrupted: boolean;
   failure?: OrchestrationV2ProviderFailure;
@@ -137,6 +146,12 @@ const KILL_JOBS = "/jobs kill all";
 
 /** omp aborts a running turn for these, and answers them before the compaction ends. */
 const COMPACT_COMMAND = /^\s*\/(?:compact|handoff)(?:\s|$)/u;
+
+const PLAN_COMMAND = /^\s*\/plan(?:\s|$)/u;
+const PLAN_OFF_COMMAND = /^\s*\/plan\s+off\s*$/iu;
+// Clients cut a notice after one line.
+const PLAN_MODE_ON = "Plan mode is on, so omp changes no files.";
+const PLAN_MODE_EXIT = "Send /plan off to leave it.";
 
 /** omp cannot open the session on the model it was asked, or saved, to use. */
 const isModelUnusable = (cause: { readonly _tag: string }) =>
@@ -233,8 +248,6 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
   const openSession = Effect.fn("Omp.openSession")(
     function* (input: Adapter.ProviderAdapterOpenSessionInput) {
       const { threadId, providerSessionId, runtimePolicy } = input;
-      if (runtimePolicy.interactionMode === "plan")
-        return yield* protocolError("omp does not support T3 Plan mode");
       const scope = yield* Effect.scope;
       const cwd = runtimePolicy.cwd ?? host.paths.cwd;
       const environment = {
@@ -321,6 +334,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       /** Jobs the user stopped, which no later run is about. */
       const stoppedJobs = new Set<string>();
       const shownPages = new Set<string>();
+      const proposal: Parameters<typeof makeOmpActivity>[0]["proposal"] = {};
+      /** T3 turned plan mode on, for the thread's own mode. omp leaves it with the transcript. */
+      let plansForT3 = false;
+      /** A rewind can have dropped the row that says so, while plan mode itself stays on. */
+      let planRowDropped = false;
+      /** T3's extension, which hides secrets in a plan, is there. */
+      let readsPlans = false;
       /** omp's approval rules by server and tool, once it reported them. */
       let policies: ReadonlyMap<string, OmpToolPolicy> = new Map();
       /** The app notes in the conversation, by key. */
@@ -360,6 +380,27 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         turn: () => active?.input ?? null,
         ordinal: (id) => active!.activity.ordinal(id),
         toolNode: (id) => active?.activity.toolNode(id),
+        readPlan: (id, file) =>
+          readsPlans
+            ? connection
+                .send({
+                  type: "prompt",
+                  id: `plan-text-${++sequence}`,
+                  streamingBehavior: "steer",
+                  message: readPlanPrompt(id, file),
+                })
+                .pipe(Effect.as(true))
+            : Effect.succeed(false),
+        showPlan: (id, markdown) => active?.activity.showPlan(id, markdown) ?? Effect.void,
+        planApproved: Effect.suspend(() => {
+          const { plan } = proposal;
+          proposal.plan = undefined;
+          return (
+            plan
+              ? emit({ type: "plan.updated", driver, plan: { ...plan, status: "completed" } })
+              : Effect.void
+          ).pipe(Effect.andThen(setUserPlans(false)));
+        }),
       }).pipe(Effect.provideService(IdAllocator.IdAllocatorV2, ids));
       const mcpServers = yield* makeOmpMcpSignIn(connection);
       /** Settings lists what did not start, once a turn has made the thread one it can sign in from. */
@@ -444,6 +485,32 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           providerThread: loaded,
           ...(sessionScoped ? { sessionScoped } : {}),
         });
+      });
+      /** Whether the user turned plan mode on. Saved with the thread, since omp forgets it. */
+      const userPlans = () => loaded?.nativeMetadata?.ompPlanMode === "user";
+      const setUserPlans = Effect.fn("Omp.setUserPlans")(function* (on: boolean) {
+        if (!loaded || on === userPlans()) return;
+        const { ompPlanMode: _previous, ...rest } = loaded.nativeMetadata ?? {};
+        yield* updateThread({
+          ...loaded,
+          nativeMetadata: on ? { ...rest, ompPlanMode: "user" } : rest,
+        });
+      });
+      /** Follows a `/plan` of the user's, or the end of plan mode, from omp's state. */
+      const followPlanMode = Effect.fn("Omp.followPlanMode")(function* (
+        { activity }: ActiveTurn,
+        live: unknown,
+      ) {
+        const on = field(live, "planModeEnabled") === true;
+        if (!on) plansForT3 = false;
+        const byUser = on && !plansForT3;
+        if (byUser && (planRowDropped || !userPlans()))
+          yield* activity.handle({
+            type: "notice",
+            message: `${PLAN_MODE_ON} ${PLAN_MODE_EXIT}`,
+          });
+        planRowDropped = false;
+        yield* setUserPlans(byUser);
       });
       const updateTurn = ({ input: { threadId }, turn }: ActiveTurn) =>
         emit({ type: "provider_turn.updated", driver, threadId, providerTurn: turn });
@@ -556,6 +623,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         // omp ends the jobs of a session it leaves, without a frame for each.
         if (record["type"] !== "navigate_tree") {
           wake = null;
+          plansForT3 = false;
+          proposal.plan = undefined;
           yield* endBackground("cancelled");
           yield* publishRoster();
           // `--add-dir` reaches only the session omp started with.
@@ -731,11 +800,14 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           yield* activity.stopBackground(broken ? "interrupted" : "cancelled");
         lingering.add(current);
         yield* releaseIfDone(current);
-        const thread = loaded ?? turnInput.providerThread;
         const live = broken
           ? undefined
           : yield* state().pipe(Effect.orElseSucceed(() => undefined));
-        if (live) yield* followSelection(turnInput.threadId, live);
+        if (live) {
+          yield* followSelection(turnInput.threadId, live);
+          if (!current.planPending) yield* followPlanMode(current, live);
+        }
+        const thread = loaded ?? turnInput.providerThread;
         limitResetsAt = num(field(live, "usageLimit"), "resetsAtSec") ?? limitResetsAt;
         const file = str(live, "sessionFile") ?? thread.nativeThreadRef?.nativeId;
         const nativeThreadRef = file ? nativeRef(file) : thread.nativeThreadRef;
@@ -948,6 +1020,46 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         return true;
       });
 
+      /** Takes omp's answer to T3's `/plan on`. False when the frame is not about that. */
+      const handleEntering = Effect.fnUntraced(function* (current: ActiveTurn, event: Frame) {
+        const { entering } = current;
+        if (!entering) return false;
+        if (event["type"] === "command_output") {
+          entering.output = str(event, "text") ?? "";
+          return true;
+        }
+        if (event["type"] !== "response" || event["id"] !== entering.id) return false;
+        current.entering = null;
+        current.pending.delete(entering.id);
+        const live = yield* state();
+        const restores = userPlans();
+        if (field(live, "planModeEnabled") !== true) {
+          const reason = (entering.output || str(event, "error"))?.trim();
+          current.planPending = true;
+          current.failure = makeProviderFailure({
+            message: [
+              `omp did not turn plan mode on, so nothing was sent.${reason ? ` omp said: ${reason}` : ""}`,
+              ...(restores ? ["Send /plan off to go on without plan mode."] : []),
+            ].join(" "),
+          });
+        } else {
+          plansForT3 = !restores;
+          planRowDropped = false;
+          yield* current.activity.handle({
+            type: "notice",
+            message: restores
+              ? `omp opened this session outside plan mode, so T3 Code turned it on again. ${PLAN_MODE_EXIT}`
+              : PLAN_MODE_ON,
+          });
+          if (!current.interrupted) {
+            yield* entering.begin(field(live, "isStreaming") === true);
+            return true;
+          }
+        }
+        if (current.pending.size === 0 && !current.running) yield* finish(current);
+        return true;
+      });
+
       // One serial consumer keeps every output row ahead of the terminal that closes it.
       const handle = Effect.fnUntraced(function* (frame: Frame) {
         const nested =
@@ -978,6 +1090,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             yield* publishRoster();
           }
         } else if (type === "available_commands_update") {
+          const listed = event["commands"];
+          readsPlans =
+            Array.isArray(listed) && listed.some((c) => str(c, "name") === OMP_PLAN_COMMAND);
           const commands = parseOmpCommands(event);
           skills = new Set(commands.skills.map((s) => s.name));
           if (options.onCommands) yield* options.onCommands(cwd, commands);
@@ -997,7 +1112,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           event["statusKey"] === OMP_USAGE_STATUS_KEY
         )
           return yield* recordUsage(event);
-        else if (type === "loop_updated") {
+        else if (event["method"] === "setStatus" && event["statusKey"] === OMP_PLAN_STATUS_KEY) {
+          const plan = Option.getOrUndefined(decodeOmpPlan(event["statusText"]));
+          return plan && (yield* dialogs.plan(plan));
+        } else if (type === "loop_updated") {
           loop = event["loop"];
           return;
         } else if (type === "goal_updated") {
@@ -1024,9 +1142,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return;
         }
         if (type === "extension_ui_request") return yield* dialogs.handle(event);
+        if (yield* handleEntering(current, event)) return;
         if (type === "agent_start" && !current.running) {
           // omp goes on with a goal or a loop before it reports the result of the prompt it finished.
-          const waiting = [...current.pending.values()];
+          // While T3 waits for plan mode, omp has not got this turn's prompt yet.
+          const waiting = current.entering ? [] : [...current.pending.values()];
           if (waiting.length > 0 && waiting.every(({ read, untilYield }) => read && !untilYield)) {
             yield* finish(current);
             return yield* startWake(event);
@@ -1042,6 +1162,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (type === "command_output" && compaction.started) return;
         }
         yield* current.activity.handle(event);
+        // Saved at once, because omp can die before the turn ends.
+        if (
+          (type === "agent_start" || type === "command_output") &&
+          PLAN_COMMAND.test(current.input.message.text)
+        )
+          yield* state().pipe(
+            Effect.flatMap((live) => followPlanMode(current, live)),
+            Effect.ignore,
+          );
         if (yield* handleCompaction(current, event)) {
           if (current.pending.size > 0) return;
         } else if (recordsUserPrompt(event)) {
@@ -1273,6 +1402,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
           let busy = false;
+          let enters = false;
+          let planPending = false;
           if (!continuation) {
             yield* applySelection(turnInput.modelSelection).pipe(
               // T3 shows a setup error's own text, and only a general one for any other cause.
@@ -1289,11 +1420,30 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             );
             yield* applyTitle(turnInput.appThread.title);
             busy = field(applied, "isStreaming") === true;
+            const plans = turnInput.runtimePolicy.interactionMode === "plan";
+            let planning = field(applied, "planModeEnabled") === true;
+            // Only a plan mode of T3's own ends with the thread's: the user leaves his himself.
+            if (planning && !plans && plansForT3) {
+              yield* silently("/plan off");
+              if (field(yield* state(), "planModeEnabled") === true)
+                return yield* protocolError("omp did not leave plan mode");
+              plansForT3 = false;
+              planning = false;
+            }
+            if (!planning && (plans || userPlans())) {
+              // omp refuses plan mode while it has a goal, and these must still reach that goal.
+              const startsNothing =
+                goalCommand !== null && goalCommand.type !== "set" && goalCommand.type !== "resume";
+              enters = !startsNothing && !PLAN_OFF_COMMAND.test(turnInput.message.text);
+              planPending = startsNothing;
+            }
             if (goalCommand) {
               // omp forgets a finished goal, which T3 shows until the next command.
               goal = goalOf(applied);
               const { first, message } = ompGoalPrompt(goalCommand, goal);
-              if (first) yield* connection.request({ type: "goal", op: first });
+              // omp takes no goal in plan mode, so the paused one must not make room for it.
+              if (first && !planning && !enters)
+                yield* connection.request({ type: "goal", op: first });
               body = { message };
             }
             const running = activeModel(applied);
@@ -1334,6 +1484,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             agentDevenv,
             mcpSessions: sessions,
             shownPages,
+            proposal,
             panelScope: scope,
             captureApp: (call) =>
               mcpApps && mcpSession
@@ -1362,20 +1513,36 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               body && COMPACT_COMMAND.test(turnInput.message.text)
                 ? { body, id: null, started: false }
                 : null,
+            entering: null,
             head,
             adopted: held !== null || resume,
             running: false,
+            planPending,
             stopping: false,
             interrupted: false,
           };
-          if (current.compaction) {
-            if (!busy) current.compaction.id = yield* sendPrompt(current, current.compaction.body);
-          } else if (body) yield* sendPrompt(current, body, prompt?.notes);
-          else if (resume && !busy) {
-            const id = `resume-${++sequence}`;
-            yield* connection.send({ type: "resume", id });
-            current.pending.set(id, { steer: null, read: true, untilYield: true });
-          }
+          const begin = Effect.fnUntraced(function* (busy: boolean) {
+            if (current.compaction) {
+              if (!busy)
+                current.compaction.id = yield* sendPrompt(current, current.compaction.body);
+            } else if (body) yield* sendPrompt(current, body, prompt?.notes);
+            else if (resume && !busy) {
+              const id = `resume-${++sequence}`;
+              yield* connection.send({ type: "resume", id });
+              current.pending.set(id, { steer: null, read: true, untilYield: true });
+            }
+          });
+          if (enters) {
+            const id = `plan-${++sequence}`;
+            yield* connection.send({
+              type: "prompt",
+              id,
+              streamingBehavior: "steer",
+              message: "/plan on",
+            });
+            current.pending.set(id, { steer: null, read: true });
+            current.entering = { id, begin };
+          } else yield* begin(busy);
           if (!continuation) {
             session = { ...session, model: turnInput.modelSelection.model };
             ended = [];
@@ -1646,6 +1813,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               thread.appThreadId ?? threadId,
             );
             loaded = snapshot.providerThread;
+            planRowDropped = true;
             return snapshot;
           },
           (effect, rollback) =>
@@ -1688,6 +1856,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             loaded = {
               ...(yield* freshThread(fork.targetThreadId, copy)),
               goal,
+              ...(source.nativeMetadata?.ompPlanMode
+                ? { nativeMetadata: { ompPlanMode: source.nativeMetadata.ompPlanMode } }
+                : {}),
               ownerNodeId: fork.ownerNodeId ?? null,
               forkedFrom: {
                 providerThreadId: source.id,

@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import type { OmpActivity } from "./activity.ts";
 import { parseOmpAskForm } from "./askForm.ts";
 import { OMP_PROVIDER } from "./capabilities.ts";
+import { APPROVE_PLAN, type OmpPlan, planProblem, REFINE_PLAN } from "./plan.ts";
 import { field, num, type OmpConnection, OmpRpcError, str } from "./rpc.ts";
 
 type Response = Record<string, unknown>;
@@ -90,10 +91,8 @@ function approvalDialog(
   labels: ReadonlyArray<string>,
   runtimeMode: string,
 ): Dialog | undefined {
-  const accept = labels.find((label) =>
-    ["Approve", "Approve Once", "Approve and execute"].includes(label),
-  );
-  const decline = labels.find((label) => label === "Deny" || label === "Refine plan");
+  const accept = labels.find((label) => ["Approve", "Approve Once", APPROVE_PLAN].includes(label));
+  const decline = labels.find((label) => label === "Deny" || label === REFINE_PLAN);
   if (accept === undefined || decline === undefined) return undefined;
   const session = labels.find((label) => /^Approve .+ for this session$/.test(label));
   const options: ProviderApprovalOption[] = [
@@ -288,10 +287,16 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
   /** The active turn's shared item counter (`makeOmpActivity`'s `ordinal`). */
   readonly ordinal: (nativeItemId: string) => number;
   readonly toolNode: OmpActivity["toolNode"];
+  /** Asks for the plan an approval is about, which then goes to `plan`. False if nobody can tell. */
+  readonly readPlan: (nativeId: string, file: string) => Effect.Effect<boolean, OmpRpcError>;
+  readonly showPlan: (nativeId: string, markdown: string) => Effect.Effect<void>;
+  readonly planApproved: Effect.Effect<void>;
 }) {
   const { connection, emit } = options;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const pending = new Map<RuntimeRequestId, PendingDialog>();
+  /** Plan approvals, by native id, whose plan is still being read. */
+  const waiting = new Map<string, Response>();
 
   const reply = (nativeId: string, response: Response) =>
     connection.send({ type: "extension_ui_response", id: nativeId, ...response });
@@ -369,6 +374,23 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
         level,
       },
     });
+  });
+
+  const plan = Effect.fn("OmpDialogs.plan")(function* ({ id, text = "", problem }: OmpPlan) {
+    const event = waiting.get(id);
+    if (event === undefined) return;
+    waiting.delete(id);
+    const why = problem && planProblem(problem, str(event, "planFilePath") ?? "");
+    if (why === undefined) yield* options.showPlan(id, text);
+    if (options.turn()?.runtimePolicy.interactionMode === "plan") {
+      // An agent or a schedule asked for a plan. Whoever reads it answers with the next message.
+      if (why !== undefined) yield* notify(id, why, "warning");
+      return yield* reply(id, { value: REFINE_PLAN });
+    }
+    // omp's title goes on with the first lines of the plan, without hiding secrets in them.
+    const question = str(event, "title")?.split("\n", 1)[0] ?? "";
+    const title = why === undefined ? question : [why, question, text].filter(Boolean).join("\n\n");
+    yield* open({ ...event, title }, id);
   });
 
   const open = Effect.fnUntraced(function* (event: Response, nativeId: string) {
@@ -476,6 +498,7 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
     if (nativeId === undefined) return;
     if (method === "cancel") {
       const target = str(event, "targetId");
+      if (target !== undefined && waiting.delete(target)) return;
       const found = [...pending].find(([, dialog]) => dialog.nativeId === target);
       if (found === undefined) return;
       const [requestId, dialog] = found;
@@ -494,6 +517,13 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
         str(event, "message") ?? "",
         level === "warning" || level === "error" ? level : "info",
       );
+      return;
+    }
+    const planFile = str(event, "planFilePath");
+    if (planFile !== undefined && options.turn() !== null) {
+      waiting.set(nativeId, event);
+      if (!(yield* options.readPlan(nativeId, planFile)))
+        yield* plan({ id: nativeId, problem: "unreadable" });
       return;
     }
     if (DIALOG_METHODS.has(method)) yield* open(event, nativeId);
@@ -515,6 +545,7 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
         Effect.tapError(() => settle(dialog, "cancelled")),
       );
       yield* settle(dialog, response === undefined ? "cancelled" : "resolved");
+      if (response?.["value"] === APPROVE_PLAN) yield* options.planApproved;
     },
     (effect, input): Effect.Effect<void, ProviderAdapterError> =>
       effect.pipe(
@@ -531,17 +562,25 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
 
   const cancel = Effect.suspend(() => {
     const open = [...pending.values()];
+    const unread = [...waiting.keys()];
     pending.clear();
-    return Effect.forEach(
-      open,
-      (dialog) =>
-        reply(dialog.nativeId, CANCELLED).pipe(
-          Effect.ignore,
-          Effect.andThen(settle(dialog, "cancelled")),
+    waiting.clear();
+    return Effect.forEach(unread, (nativeId) => reply(nativeId, CANCELLED).pipe(Effect.ignore), {
+      discard: true,
+    }).pipe(
+      Effect.andThen(
+        Effect.forEach(
+          open,
+          (dialog) =>
+            reply(dialog.nativeId, CANCELLED).pipe(
+              Effect.ignore,
+              Effect.andThen(settle(dialog, "cancelled")),
+            ),
+          { discard: true },
         ),
-      { discard: true },
+      ),
     );
   });
 
-  return { handle, respond, cancel };
+  return { handle, plan, respond, cancel };
 });

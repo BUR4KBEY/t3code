@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
 
 import { decodeOmpUsageReport, prepareOmpIntegration } from "./integration.ts";
+import { decodeOmpPlan, OMP_PLAN_COMMAND, readPlanPrompt } from "./plan.ts";
 
 const mcpSession: McpProviderSessionConfig = {
   environmentId: EnvironmentId.make("environment-omp"),
@@ -97,6 +98,7 @@ describe("prepareOmpIntegration", () => {
         on: (event: string, handler: (event: unknown, ctx: unknown) => void) =>
           handlers.set(event, handler),
         events: { on: () => {} },
+        registerCommand: () => {},
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session }) }) } },
       });
       const reply = (model: object, agent: object = { kind: "main", id: "Main" }) =>
@@ -160,6 +162,7 @@ describe("prepareOmpIntegration", () => {
         on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
           handlers.set(event, handler),
         events: { on: () => {} },
+        registerCommand: () => {},
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session: { obfuscator } }) }) } },
       });
       const ctx = {
@@ -170,6 +173,70 @@ describe("prepareOmpIntegration", () => {
       handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
       handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
       assert.deepEqual(statuses, ['{"A1:L":"zebra"}']);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("hides secrets in a plan, and sends no more than the start of a large one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped();
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir,
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
+      });
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+      let run = (_args: string, _ctx: unknown) => Promise.resolve();
+      const obfuscator = { obfuscate: (text: string) => text.replaceAll("s3cret", "$$$$A1:L$$$$") };
+      let session: object | undefined = { obfuscator };
+      extension.default({
+        on: () => {},
+        events: { on: () => {} },
+        registerCommand: (_name: string, command: { handler: typeof run }) => {
+          run = command.handler;
+        },
+        pi: { AgentRegistry: { global: () => ({ get: () => session && { session } }) } },
+      });
+      const file = `${cacheDir}/demo-plan.md`;
+      const read = Effect.fnUntraced(function* () {
+        const statuses: Array<string> = [];
+        yield* Effect.promise(() =>
+          run(readPlanPrompt("ui", file).slice(OMP_PLAN_COMMAND.length + 2), {
+            agent: { id: "Main" },
+            ui: { setStatus: (_key: string, text: string) => statuses.push(text) },
+          }),
+        );
+        return Option.getOrThrow(decodeOmpPlan(statuses[0]));
+      });
+      assert.deepEqual(yield* read(), { id: "ui", problem: "unreadable" });
+      yield* fs.writeFileString(file, "# Demo\nUse s3cret");
+      assert.deepEqual(yield* read(), { id: "ui", text: "# Demo\nUse $$A1:L$$" });
+      yield* fs.writeFileString(file, `# Demo\nUse s3cret\n${"x".repeat(300_000)}`);
+      const large = yield* read();
+      assert.strictEqual(large.problem, "large");
+      assert.isBelow(large.text!.length, 2_100);
+      assert.notInclude(large.text, "s3cret");
+      yield* fs.writeFileString(file, "Use s3cret");
+      session = { obfuscator: undefined };
+      assert.deepEqual(yield* read(), { id: "ui", text: "Use s3cret" });
+      // A later omp can move or change its filter. Then the text must not leave the plan file.
+      for (const changed of [
+        undefined,
+        {},
+        { obfuscator: null },
+        { obfuscator: {} },
+        { obfuscator: { obfuscate: () => undefined } },
+        { obfuscator: { obfuscate: () => Promise.resolve("Use s3cret") } },
+      ]) {
+        session = changed;
+        assert.deepEqual(yield* read(), { id: "ui", problem: "unreadable" });
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

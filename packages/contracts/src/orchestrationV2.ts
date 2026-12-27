@@ -1448,6 +1448,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** `null`: the agent runs outside devenv. Absent: not read yet. */
   agentDevenv: Schema.optional(Schema.NullOr(OrchestrationV2AgentDevenv)),
+  /** The user turned omp's plan mode on. omp itself forgets that when it reopens the session. */
+  ompPlanMode: Schema.optional(Schema.Literal("user")),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** Digests of the T3 instructions already in this native conversation's history. */
