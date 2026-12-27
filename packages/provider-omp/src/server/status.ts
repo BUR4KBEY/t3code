@@ -344,13 +344,15 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     const { operation, detail } = discovery.failure;
     if (operation === "launch") return yield* failed(detail, true, version);
     yield* Effect.logWarning("oh-my-pi discovery failed.", { operation });
-    return yield* buildSnapshot(settings, {
+    const snapshot = yield* buildSnapshot(settings, {
       installed: true,
       version,
       status: "ready",
       auth: { status: "unknown" },
       message: "oh-my-pi is installed, but T3 Code could not read its models and commands.",
     });
+    // Without this, the registry would take "OMP default" as the whole list and drop the rest.
+    return { ...snapshot, modelsIncomplete: true };
   }
   const authenticated = discovery.success.models.length > 0;
   return yield* buildSnapshot(

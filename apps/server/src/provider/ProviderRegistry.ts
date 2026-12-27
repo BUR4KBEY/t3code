@@ -307,9 +307,12 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   const isCodex = provider.driver === ProviderDriverKind.make("codex");
   const isOpenCode = provider.driver === ProviderDriverKind.make("opencode");
   if (!isAntigravity && !isCodex && !isOpenCode) {
-    // Any other driver must report ready only after a completed model listing, or opt out above:
-    // a ready list is authoritative, and warning/error probes keep the old models.
-    return !(provider.installed && provider.status === "ready");
+    // Any other driver must set modelsIncomplete when it reports ready without a completed model
+    // listing, or opt out above: any other ready list is authoritative, and warning/error probes
+    // keep the old models.
+    return (
+      !(provider.installed && provider.status === "ready") || provider.modelsIncomplete === true
+    );
   }
 
   if (
