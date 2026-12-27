@@ -1,5 +1,30 @@
 import { assert, it } from "@effect/vitest";
-import { makeOmpDecoder } from "./rpc.ts";
+import * as Effect from "effect/Effect";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { makeFakeOmp } from "./fakeOmp.testkit.ts";
+import { makeOmpConnection, makeOmpDecoder } from "./rpc.ts";
+
+it.effect("asks for delta message updates and still connects to an omp that refuses", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakeOmp({
+      respond: ({ id, type }) =>
+        type === "set_event_filter"
+          ? { id, type: "response", command: type, success: false, error: "Unknown command" }
+          : undefined,
+    });
+    const connection = yield* makeOmpConnection({
+      command: "omp",
+      args: [],
+      env: {},
+      cwd: "/",
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+    assert.containSubset(fake.requestsOf("set_event_filter"), [
+      { events: null, messageUpdates: "delta" },
+    ]);
+    assert.containSubset(yield* connection.request({ type: "get_state" }), { isStreaming: false });
+  }).pipe(Effect.scoped),
+);
 
 it("reassembles split UTF-8 and preserves frame order across stdout reads", () => {
   const decode = makeOmpDecoder();

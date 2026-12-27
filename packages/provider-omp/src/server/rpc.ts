@@ -252,6 +252,15 @@ export const makeOmpConnection = Effect.fn("OmpRpc.connect")(function* (options:
   const versions = hello["supportedProtocolVersions"];
   if (Array.isArray(versions) && versions.includes(2))
     yield* request({ type: "negotiate_protocol", protocolVersion: 2 });
+  // By default every message_update repeats the whole message so far. Delta frames keep every field
+  // T3 reads, so an older omp that refuses or ignores the option only costs more bytes.
+  const filter = yield* request({
+    type: "set_event_filter",
+    events: null,
+    messageUpdates: "delta",
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (str(filter, "messageUpdates") !== "delta")
+    yield* Effect.logDebug("omp does not support delta message updates.");
   opening = false;
   return {
     send,
