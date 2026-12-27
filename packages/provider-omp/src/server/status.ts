@@ -61,7 +61,7 @@ interface OmpModels {
   readonly defaultCapabilities: ModelCapabilities;
 }
 
-interface OmpCommands {
+export interface OmpCommands {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
 }
