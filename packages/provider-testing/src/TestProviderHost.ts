@@ -66,6 +66,14 @@ export const layer = (
           return Effect.succeed(options.runBackgroundWork ?? true);
         }),
         resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
+        snapshotMcpApp: Effect.fn("ProviderHost.snapshotMcpApp")(function ({
+          threadId,
+          server,
+          tool,
+          resourceUri,
+        }) {
+          return Effect.succeed({ attachmentId: `${threadId}-html`, server, tool, resourceUri });
+        }),
         credentials: Effect.fn("ProviderHost.credentials")(function (namespace, bindingId) {
           return Effect.sync(() => {
             const key = `${namespace}:${bindingId}`;

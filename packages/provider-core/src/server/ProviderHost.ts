@@ -2,14 +2,22 @@ import type { BackgroundScope } from "@t3tools/contracts/background";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
+import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
+
+/**
+ * Marks a request to the host's MCP gateway as made for an app panel. The gateway serves it on the
+ * MCP session the agent uses, so the panel sees the state the agent's calls left behind.
+ */
+export const MCP_APP_REQUEST_HEADER = "t3-mcp-app";
 
 export interface ProviderHostPaths {
   readonly cwd: string;
@@ -55,6 +63,14 @@ export class ProviderHost extends Context.Service<
       attachmentPath: string,
     ) => Effect.Effect<boolean>;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
+    /** Saves the app document in a `ui://` read as the thread's attachment; undefined if it holds none. */
+    readonly snapshotMcpApp?: (input: {
+      readonly threadId: ThreadId;
+      readonly server: string;
+      readonly tool: string;
+      readonly resourceUri: string;
+      readonly contents: ReadonlyArray<unknown>;
+    }) => Effect.Effect<McpAppReference | undefined, PlatformError.PlatformError>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its
      * T3CODE_THREAD_ID show under its thread. Call the returned function when it stops.
