@@ -719,13 +719,17 @@ describe("OmpAdapter commands", () => {
       let live = "acme/one";
       let level = "low";
       let fast = false;
+      let slow = false;
       const { fake, harness, thread } = yield* openThread({
         // A fallback also changes omp's model without a request from T3.
         respond: (record) => {
           if (record.type === "prompt" && String(record.message).startsWith("/model "))
             live = String(record.message).slice(7);
           else if (record.type === "prompt" && record.message === "/fast on") fast = true;
-          else if (record.type === "set_model")
+          else if (record.type === "prompt" && record.message === "/slow on") {
+            fast = false;
+            slow = true;
+          } else if (record.type === "set_model")
             live = `${String(record.provider)}/${String(record.modelId)}`;
           if (record.type === "get_state") {
             const [provider, id] = live.split("/");
@@ -736,6 +740,8 @@ describe("OmpAdapter commands", () => {
               thinkingLevels: ["low", "high"],
               fastModeEnabled: fast,
               fastModeSupported: true,
+              // Only the second model has Slow.
+              ...(id === "two" ? { slowModeScope: "session", slowModeEnabled: slow } : {}),
               sessionFile,
             };
             return { id: record.id, type: "response", command: "get_state", success: true, data };
@@ -778,16 +784,16 @@ describe("OmpAdapter commands", () => {
       );
       const followed = { ...picked, model: "acme/two" };
       yield* thread.turn("/fast on", { modelSelection: followed });
-      assert.deepEqual(harness.eventsOf("thread_model_selection.updated").at(-1)?.changes, [
-        { id: "fastMode", to: true },
-      ]);
-      yield* thread.turn("Go", {
-        modelSelection: {
-          ...followed,
-          options: [...picked.options, { id: "fastMode", value: true }],
-        },
+      const changes = () => harness.eventsOf("thread_model_selection.updated").at(-1)?.changes;
+      assert.deepEqual(changes(), [{ id: "serviceTier", to: "fast" }]);
+      const withSpeed = (value: string) => ({
+        ...followed,
+        options: [...picked.options, { id: "serviceTier", value }],
       });
-      assert.isEmpty(fake.requestsOf("set_fast_mode"));
+      yield* thread.turn("/slow on", { modelSelection: withSpeed("fast") });
+      assert.deepEqual(changes(), [{ id: "serviceTier", from: "fast", to: "slow" }]);
+      yield* thread.turn("Go", { modelSelection: withSpeed("slow") });
+      assert.isEmpty(fake.requestsOf("set_fast_mode", "set_slow_mode"));
       assert.lengthOf(fake.requestsOf("set_model"), 1);
     }),
   );
