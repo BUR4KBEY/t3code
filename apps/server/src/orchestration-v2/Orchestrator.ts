@@ -88,7 +88,6 @@ import {
 import {
   type ServerSettings as ServerSettingsValue,
   resolveProviderInstanceEnabled,
-  resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
 import {
   type ThreadPullRequestLink,
@@ -239,6 +238,10 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import {
+  currentProviderInstanceId,
+  isInstanceEnabledForProject,
+} from "../provider/supersededInstance.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -1352,11 +1355,12 @@ function instanceDisabledForProject(
   projectId: ProjectId,
   providerInstanceId: ProviderInstanceId,
 ): boolean {
+  const instanceId = currentProviderInstanceId(settings, providerInstanceId);
   const projectOverride =
-    settings.projectSettingsOverrides[projectId]?.providerInstances?.[providerInstanceId]?.enabled;
+    settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled;
   if (projectOverride !== undefined) return !projectOverride;
-  const machineInstance = Object.hasOwn(settings.providerInstances, providerInstanceId)
-    ? settings.providerInstances[providerInstanceId]
+  const machineInstance = Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId]
     : undefined;
   return machineInstance !== undefined && !resolveProviderInstanceEnabled(machineInstance);
 }
@@ -9382,11 +9386,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Covers senders that repeat a saved selection, such as schedules and other agents.
-    const selectedAdapter = yield* Effect.option(providerAdapters.get(modelSelection.instanceId));
-    const supersededBy = Option.getOrUndefined(selectedAdapter)?.supersededBy;
-    if (supersededBy !== undefined) {
-      modelSelection = { ...modelSelection, instanceId: supersededBy };
-    }
+    const instanceId = currentProviderInstanceId(
+      yield* serverSettings.getSettings.pipe(Effect.orDie),
+      modelSelection.instanceId,
+    );
+    if (instanceId !== modelSelection.instanceId)
+      modelSelection = { ...modelSelection, instanceId };
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -14194,7 +14199,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (runs.length === 0) answerModel = command.modelSelection;
         const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
         if (
-          !resolveProjectProviderInstanceEnabled(
+          !isInstanceEnabledForProject(
             settings,
             thread.projectId,
             answerModel?.instanceId ?? thread.providerInstanceId,

@@ -47,7 +47,6 @@ import {
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -86,6 +85,10 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
+import {
+  currentProviderInstanceId,
+  isInstanceEnabledForProject,
+} from "../provider/supersededInstance.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -801,11 +804,11 @@ const make = Effect.gen(function* () {
             : serverSettings.getSettings.pipe(
                 Effect.orDie,
                 Effect.flatMap((current) =>
-                  resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
+                  isInstanceEnabledForProject(current, input.projectId, input.instanceId)
                     ? Effect.void
                     : new ThreadManagementProviderInstanceDisabledError({
                         projectId: input.projectId,
-                        instanceId: input.instanceId,
+                        instanceId: currentProviderInstanceId(current, input.instanceId),
                       }),
                 ),
               ),
@@ -817,7 +820,7 @@ const make = Effect.gen(function* () {
       serverSettings.getSettings.pipe(
         Effect.orDie,
         Effect.map((current) =>
-          resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId),
+          isInstanceEnabledForProject(current, input.projectId, input.instanceId),
         ),
       );
 
