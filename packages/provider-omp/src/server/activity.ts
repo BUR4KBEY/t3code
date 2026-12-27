@@ -272,6 +272,8 @@ export interface OmpActivity {
   >;
   /** The root agent's last model error, unless it has since recovered. */
   readonly failure: () => ModelError | undefined;
+  /** The node of a call the root agent has open. */
+  readonly toolNode: (toolCallId: string | undefined) => NodeId | undefined;
   /** The root turn's row order, shared with rows the caller emits itself. */
   readonly ordinal: (nativeItemId: string) => number;
   readonly pendingBackgroundTasks: () => ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
@@ -1719,6 +1721,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       ...(model === undefined ? {} : { model }),
     }),
     failure: () => root.failure,
+    toolNode: (toolCallId) => root.tools.get(toolCallId ?? "")?.nodeId,
     ordinal: (nativeItemId) => laneOrdinal(root, nativeItemId),
     pendingBackgroundTasks: () => [
       ...[...root.jobs.values()].map((tool) => {

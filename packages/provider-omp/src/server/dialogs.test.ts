@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import { NodeId, ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type {
   ProviderAdapterEvent,
@@ -33,6 +33,7 @@ const setup = Effect.fnUntraced(function* (activeTurn: ProviderAdapterTurnInput 
     emit: (event) => Effect.sync(() => void events.push(event)),
     turn: () => activeTurn,
     ordinal: () => 101,
+    toolNode: (id) => (id === "call" ? NodeId.make("call-node") : undefined),
   });
   const requests = () =>
     events.flatMap((event) =>
@@ -42,6 +43,8 @@ const setup = Effect.fnUntraced(function* (activeTurn: ProviderAdapterTurnInput 
     ...dialogs,
     sent,
     requests,
+    parents: () =>
+      events.flatMap((event) => (event.type === "node.updated" ? [event.node.parentNodeId] : [])),
     items: () =>
       events.flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : [])),
     show: (request: Record<string, unknown>) =>
@@ -74,6 +77,21 @@ describe("makeOmpDialogs", () => {
         assert.deepEqual(dialogs.sent, [{ type: "extension_ui_response", id: "ui", value }]);
         assert.strictEqual(dialogs.requests().at(-1)?.status, "resolved");
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("ties an approval to the call that asks, or to the one it runs in", () =>
+    Effect.gen(function* () {
+      const dialogs = yield* setup();
+      yield* dialogs.show(bashApproval);
+      yield* dialogs.show({
+        ...bashApproval,
+        id: "ui-2",
+        toolCallId: "inner",
+        parentToolCallId: "call",
+      });
+      yield* dialogs.show({ ...bashApproval, id: "ui-3", toolCallId: "unknown" });
+      assert.deepEqual(dialogs.parents().map(String), ["call-node", "call-node", "root"]);
     }).pipe(Effect.provide(layer)),
   );
 

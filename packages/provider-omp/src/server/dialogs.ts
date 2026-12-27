@@ -23,6 +23,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import type { OmpActivity } from "./activity.ts";
 import { parseOmpAskForm } from "./askForm.ts";
 import { OMP_PROVIDER } from "./capabilities.ts";
 import { field, num, type OmpConnection, OmpRpcError, str } from "./rpc.ts";
@@ -286,6 +287,7 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
   readonly turn: () => ProviderAdapterTurnInput | null;
   /** The active turn's shared item counter (`makeOmpActivity`'s `ordinal`). */
   readonly ordinal: (nativeItemId: string) => number;
+  readonly toolNode: OmpActivity["toolNode"];
 }) {
   const { connection, emit } = options;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -421,7 +423,11 @@ export const makeOmpDialogs = Effect.fn("makeOmpDialogs")(function* (options: {
       id: nodeId,
       threadId: turn.threadId,
       runId: turn.runId,
-      parentNodeId: turn.rootNodeId,
+      // A call made inside another one has no row of its own.
+      parentNodeId:
+        options.toolNode(str(event, "toolCallId")) ??
+        options.toolNode(str(event, "parentToolCallId")) ??
+        turn.rootNodeId,
       rootNodeId: turn.rootNodeId,
       kind: dialog.item.type,
       status: "waiting",
