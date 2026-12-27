@@ -184,8 +184,13 @@ export const ProviderAdapterEvent = Schema.Union([
     instanceId: ProviderInstanceId,
     /** Applies only where the thread still holds `from`, so newer user picks win. */
     modelChange: Schema.optional(Schema.Struct({ from: Schema.String, to: Schema.String })),
+    /** Without `from`, a change applies only while the thread states no value for the option. */
     changes: Schema.Array(
-      Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
+      Schema.Struct({
+        id: Schema.String,
+        from: Schema.optional(Schema.Union([Schema.String, Schema.Boolean])),
+        to: Schema.Union([Schema.String, Schema.Boolean]),
+      }),
     ),
   }),
   Schema.Struct({

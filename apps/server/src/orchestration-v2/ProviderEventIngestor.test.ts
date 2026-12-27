@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -138,6 +139,66 @@ describe("ProviderEventIngestor plan updates", () => {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor selection updates", () => {
+  it.effect("follows the agent's change until the user picks something newer", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      type Update = Extract<
+        ProviderAdapterEvent,
+        { readonly type: "thread_model_selection.updated" }
+      >;
+      const report = Effect.fn(function* (change: Pick<Update, "modelChange" | "changes">) {
+        const events = yield* ingestor.normalize({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-plan"),
+          providerInstanceId: instanceId,
+          threadId,
+          event: {
+            type: "thread_model_selection.updated",
+            driver: ProviderDriverKind.make("acp"),
+            threadId,
+            instanceId,
+            ...change,
+          },
+        });
+        yield* eventSink.write({ events });
+        const [event] = events;
+        return event?.type === "thread.model-selection-updated"
+          ? event.payload.modelSelection
+          : undefined;
+      });
+      const on = { id: "fastMode", to: true };
+      const high = { id: "thinking", to: "high" };
+
+      assert.deepEqual(yield* report({ changes: [on] }), {
+        instanceId,
+        model: "test",
+        options: [{ id: "fastMode", value: true }],
+      });
+      // The thread states a value now, so an unset one is out of date.
+      assert.isUndefined(yield* report({ changes: [{ id: "fastMode", to: false }] }));
+      assert.isUndefined(
+        yield* report({ modelChange: { from: "older", to: "agent" }, changes: [high] }),
+      );
+      assert.deepEqual(
+        yield* report({
+          modelChange: { from: "test", to: "agent" },
+          changes: [{ id: "fastMode", from: true, to: false }, high],
+        }),
+        {
+          instanceId,
+          model: "agent",
+          options: [
+            { id: "fastMode", value: false },
+            { id: "thinking", value: "high" },
+          ],
+        },
+      );
     }).pipe(Effect.provide(layer)),
   );
 });

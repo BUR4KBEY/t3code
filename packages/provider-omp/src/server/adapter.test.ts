@@ -652,17 +652,26 @@ describe("OmpAdapter commands", () => {
     Effect.gen(function* () {
       let live = "acme/one";
       let level = "low";
+      let fast = false;
       const { fake, harness, thread } = yield* openThread({
         // A fallback also changes omp's model without a request from T3.
         respond: (record) => {
           if (record.type === "prompt" && String(record.message).startsWith("/model "))
             live = String(record.message).slice(7);
+          else if (record.type === "prompt" && record.message === "/fast on") fast = true;
           else if (record.type === "set_model")
             live = `${String(record.provider)}/${String(record.modelId)}`;
           if (record.type === "get_state") {
             const [provider, id] = live.split("/");
             const sessionFile = "/fake/.omp/agent/sessions/workspace/session-2.jsonl";
-            const data = { model: { provider, id }, configuredThinkingLevel: level, sessionFile };
+            const data = {
+              model: { provider, id },
+              configuredThinkingLevel: level,
+              thinkingLevels: ["low", "high"],
+              fastModeEnabled: fast,
+              fastModeSupported: true,
+              sessionFile,
+            };
             return { id: record.id, type: "response", command: "get_state", success: true, data };
           }
           if (record.type === "set_thinking_level") level = String(record.level);
@@ -701,7 +710,18 @@ describe("OmpAdapter commands", () => {
           .map(({ modelChange, changes }) => ({ modelChange, changes })),
         [{ modelChange: { from: "acme/one", to: "acme/two" }, changes: [] }],
       );
-      yield* thread.turn("Go", { modelSelection: { ...picked, model: "acme/two" } });
+      const followed = { ...picked, model: "acme/two" };
+      yield* thread.turn("/fast on", { modelSelection: followed });
+      assert.deepEqual(harness.eventsOf("thread_model_selection.updated").at(-1)?.changes, [
+        { id: "fastMode", to: true },
+      ]);
+      yield* thread.turn("Go", {
+        modelSelection: {
+          ...followed,
+          options: [...picked.options, { id: "fastMode", value: true }],
+        },
+      });
+      assert.isEmpty(fake.requestsOf("set_fast_mode"));
       assert.lengthOf(fake.requestsOf("set_model"), 1);
     }),
   );

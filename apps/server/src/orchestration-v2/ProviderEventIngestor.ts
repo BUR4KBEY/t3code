@@ -766,7 +766,7 @@ export const layer: Layer.Layer<
               if (thread === null || current?.instanceId !== instanceId) return [];
               const model = modelChange?.from === current.model ? modelChange.to : current.model;
               let changed = model !== current.model;
-              const options = current.options?.map((option) => {
+              const stated = current.options?.map((option) => {
                 const change = changes.find(
                   (candidate) => candidate.id === option.id && candidate.from === option.value,
                 );
@@ -774,7 +774,15 @@ export const layer: Layer.Layer<
                 changed = true;
                 return { ...option, value: change.to };
               });
-              if (!changed) return [];
+              // The option was unset for the agent's model, so it says nothing about a newer pick.
+              const repicked = modelChange !== undefined && modelChange.from !== current.model;
+              const added = changes.flatMap(({ id, from, to }) =>
+                from === undefined && !repicked && !stated?.some((option) => option.id === id)
+                  ? [{ id, value: to }]
+                  : [],
+              );
+              if (!changed && added.length === 0) return [];
+              const options = added.length === 0 ? stated : [...(stated ?? []), ...added];
               const now = yield* DateTime.now;
               return [
                 yield* makeDomainEvent(input, {

@@ -306,30 +306,36 @@ export function followedSelection(selection: ModelSelection, before: unknown, af
     to && (from?.provider !== to.provider || from.modelId !== to.modelId)
       ? `${to.provider}/${to.modelId}`
       : selection.model;
+  const changes: Array<{ id: string; from?: string | boolean; to: string | boolean }> = [];
+  const follow = (id: string, to: string | boolean) => {
+    const from = selection.options?.find((option) => option.id === id)?.value;
+    if (from !== to) changes.push({ id, ...(from === undefined ? {} : { from }), to });
+  };
   const level = str(after, "configuredThinkingLevel");
-  const stated = getModelSelectionStringOptionValue(selection, "thinking");
-  const changes =
+  const levels = field(after, "thinkingLevels");
+  if (
     level !== undefined &&
-    stated !== undefined &&
-    level !== stated &&
-    level !== str(before, "configuredThinkingLevel")
-      ? [{ id: "thinking", from: stated, to: level }]
-      : [];
+    level !== str(before, "configuredThinkingLevel") &&
+    Object.hasOwn(OMP_THINKING_LABELS, level) &&
+    Array.isArray(levels) &&
+    levels.includes(level)
+  )
+    follow("thinking", level);
+  const fast = field(after, "fastModeEnabled") === true;
+  if (
+    fast !== (field(before, "fastModeEnabled") === true) &&
+    (!fast || field(after, "fastModeSupported") !== false)
+  )
+    follow("fastMode", fast);
   if (model === selection.model && changes.length === 0) return undefined;
+  const kept = selection.options?.filter(({ id }) => !changes.some((change) => change.id === id));
   return {
     ...(model === selection.model ? {} : { modelChange: { from: selection.model, to: model } }),
     changes,
     selection: {
       ...selection,
       model,
-      ...(selection.options
-        ? {
-            options: selection.options.map((option) => ({
-              ...option,
-              value: changes.find(({ id }) => id === option.id)?.to ?? option.value,
-            })),
-          }
-        : {}),
+      options: [...(kept ?? []), ...changes.map(({ id, to }) => ({ id, value: to }))],
     } satisfies ModelSelection,
   };
 }
