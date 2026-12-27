@@ -31,6 +31,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -40,6 +41,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { OmpSettings } from "../settings.ts";
 import type { OmpAdapterDriverEnv } from "./adapter.ts";
+import { makeOmpAuth } from "./auth.ts";
 import { OMP_PROVIDER, OmpProviderCapabilities } from "./capabilities.ts";
 import {
   buildInitialOmpProviderSnapshot,
@@ -76,6 +78,7 @@ const withInstanceIdentity =
     driver: OMP_PROVIDER,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
+    setup: { canAuthenticate: true, canInstall: false },
     continuation: { groupKey: input.continuationGroupKey },
   });
 
@@ -86,7 +89,8 @@ export type OmpDriverEnv =
   | FileSystem.FileSystem
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
-  | Path.Path;
+  | Path.Path
+  | SecureRandom.SecureRandom;
 
 export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
   driverKind: OMP_PROVIDER,
@@ -168,8 +172,18 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
       environment: processEnv,
     });
 
+    const auth = yield* makeOmpAuth({
+      instanceId,
+      settings: effectiveConfig,
+      environment: processEnv,
+      cwd: probeCwd,
+      onChanged: Effect.suspend(() => snapshot.refresh).pipe(Effect.ignore),
+    });
+
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<OmpSettings>>({
+    const snapshot: ProviderInstance["snapshot"] = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<OmpSettings>
+    >({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -180,7 +194,9 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
         .makeDirectory(probeCwd, { recursive: true })
         .pipe(
           Effect.ignore,
-          Effect.andThen(checkOmpProviderStatus(effectiveConfig, processEnv, probeCwd)),
+          Effect.andThen(
+            checkOmpProviderStatus(effectiveConfig, processEnv, probeCwd, auth.setLogins),
+          ),
           Effect.map(stampIdentity),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
@@ -242,6 +258,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
             ),
       orchestrationAdapter,
       textGeneration,
+      auth: auth.controller,
       secrets,
     } satisfies ProviderInstance;
   }),

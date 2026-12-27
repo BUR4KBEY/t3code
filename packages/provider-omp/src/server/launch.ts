@@ -194,6 +194,41 @@ export const ompToollessArgs = Effect.fn("OmpLaunch.ompToollessArgs")(function* 
   ];
 });
 
+/**
+ * Arguments of a short-lived omp process that only manages accounts. omp quits at startup without a
+ * usable model, but takes one named in full without checking its sign-in, so this runs signed out.
+ * shortcut: fails if omp's `disabledProviders` has `openai`, or omp drops this model; pick another then.
+ */
+export const ompAccountArgs = Effect.fn("OmpLaunch.ompAccountArgs")(function* (
+  settings: Pick<OmpSettings, "launchArgs">,
+): Effect.fn.Return<ReadonlyArray<string>, OmpRpcError> {
+  const flags = yield* parseLaunchArgs(settings.launchArgs);
+  return [
+    "--mode",
+    "rpc",
+    "--allow-home",
+    ...flags.filter(([flag]) => ["--config", "--profile"].includes(flagName(flag!))).flat(),
+    "--model",
+    "openai/gpt-5",
+    "--no-session",
+    "--no-tools",
+  ];
+});
+
+/** What the user runs in a terminal for a sign-in omp only offers there. */
+export const ompLoginCommand = Effect.fn("OmpLaunch.ompLoginCommand")(function* (
+  settings: Pick<OmpSettings, "binaryPath" | "launchArgs">,
+  providerId: string,
+): Effect.fn.Return<string, OmpRpcError> {
+  const flags = yield* parseLaunchArgs(settings.launchArgs);
+  return [
+    settings.binaryPath || "omp",
+    ...flags.filter(([flag]) => flagName(flag!) === "--profile").flat(),
+    "login",
+    providerId,
+  ].join(" ");
+});
+
 export const OMP_THINKING_LABELS: Readonly<Record<string, string>> = {
   auto: "Auto",
   off: "Off",

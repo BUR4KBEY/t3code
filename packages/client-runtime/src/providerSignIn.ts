@@ -123,6 +123,31 @@ export const providerSignOutNote = (
     ? msg`This also signs out Copilot in the terminal and every other GitHub Copilot provider that uses this login on ${{ environment }}.`
     : null;
 
+/** T3 Code's own connections can be removed only while they are incomplete. */
+export const removeAccountLabel = (
+  auth: Pick<ProviderAuthState, "credentialOwner"> | null,
+): string =>
+  auth?.credentialOwner === "provider"
+    ? msg("Remove account")
+    : msg("Remove incomplete connection");
+
+/** Asks before one saved sign-in is removed. One that the provider keeps is gone from its CLI too. */
+export const removeAccountQuestion = (
+  provider: Pick<ServerProvider, "driver" | "displayName">,
+  auth: Pick<ProviderAuthState, "credentialOwner"> | null,
+  account: string,
+  environment: string,
+): { readonly title: string | Msg; readonly message: string | Msg } =>
+  auth?.credentialOwner === "provider"
+    ? {
+        title: msg`Remove ${{ account }}?`,
+        message: msg`${{ provider: providerNames(provider).program }} on ${{ environment }} forgets this account, also in the terminal. Running threads are not stopped.`,
+      }
+    : {
+        title: msg("Remove this incomplete connection?"),
+        message: msg`${{ connection: account }} is removed from ${{ environment }}. You can sign in with that account again.`,
+      };
+
 /**
  * Why an account the provider borrows from another program can't be signed out. T3 Code ignores
  * inherited GitHub tokens and an instance's own token can't sign in here, so a login that isn't

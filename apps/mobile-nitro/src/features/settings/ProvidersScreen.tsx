@@ -20,6 +20,8 @@ import {
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
+  removeAccountLabel,
+  removeAccountQuestion,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -389,11 +391,10 @@ export function ProviderAccount(props: {
   const { name, program } = providerNames(provider);
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
   const removeMethod = async (method: ProviderAuthMethod) => {
+    const question = removeAccountQuestion(provider, state, method.name, props.environmentLabel);
     const confirmed = await confirm({
-      title: m(msg("Remove this incomplete connection?")),
-      message: m(
-        msg`${{ connection: method.name }} is removed from ${{ environment: props.environmentLabel }}. You can sign in with that account again.`,
-      ),
+      title: m(question.title),
+      message: m(question.message),
       confirmText: m(msg("Remove")),
       destructive: true,
     });
@@ -458,7 +459,7 @@ export function ProviderAccount(props: {
   const removeItems: EllipsisMenuItem[] = removableMethods.map(({ id, name: title }) => ({
     id: `remove:${id}`,
     title,
-    group: m(msg("Remove incomplete connection")),
+    group: m(removeAccountLabel(state)),
     destructive: true,
     disabled,
   }));

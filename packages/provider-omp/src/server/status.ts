@@ -29,8 +29,9 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { OmpSettings } from "../settings.ts";
+import { type OmpLogins, readOmpLogins } from "./auth.ts";
 import { OMP_PROVIDER } from "./capabilities.ts";
-import { OMP_THINKING_LABELS, ompToollessArgs } from "./launch.ts";
+import { OMP_THINKING_LABELS, ompAccountArgs, ompToollessArgs } from "./launch.ts";
 import { field, makeOmpConnection, type OmpConnection, OmpRpcError, str } from "./rpc.ts";
 
 const OMP_PRESENTATION = {
@@ -195,8 +196,9 @@ const withDiscovery = <A>(
   environment: NodeJS.ProcessEnv,
   cwd: string,
   use: (connection: OmpConnection) => Effect.Effect<A, OmpRpcError, Scope.Scope>,
+  launchArgs = ompToollessArgs,
 ) =>
-  ompToollessArgs(settings).pipe(
+  launchArgs(settings).pipe(
     Effect.flatMap((args) =>
       makeOmpConnection({
         command: settings.binaryPath || "omp",
@@ -223,26 +225,38 @@ export const discoverOmpCommands = Effect.fn("OmpProviderStatus.discoverOmpComma
     ),
 );
 
+const readOmpInventory = Effect.fnUntraced(function* (connection: OmpConnection) {
+  // First: it waits for the catalog refresh, which can renew a sign-in that stopping omp would lose.
+  const inventory = yield* connection.request({ type: "get_available_models" });
+  const state = yield* connection.request({ type: "get_state" });
+  const models = parseOmpModels(inventory, state);
+  if (models === undefined) {
+    return yield* new OmpRpcError({
+      operation: "get_available_models",
+      detail: "omp sent an invalid model list",
+    });
+  }
+  const commands = yield* connection
+    .request({ type: "get_available_commands" })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const logins = yield* readOmpLogins(connection).pipe(Effect.orElseSucceed(() => undefined));
+  return { ...models, ...parseOmpCommands(commands), logins };
+});
+
 const discoverOmp = (settings: OmpSettings, environment: NodeJS.ProcessEnv, cwd: string) =>
-  withDiscovery(
-    settings,
-    environment,
-    cwd,
-    Effect.fnUntraced(function* (connection) {
-      // First: it waits for the catalog refresh, which can renew a sign-in that stopping omp would lose.
-      const inventory = yield* connection.request({ type: "get_available_models" });
-      const state = yield* connection.request({ type: "get_state" });
-      const models = parseOmpModels(inventory, state);
-      if (models === undefined) {
-        return yield* new OmpRpcError({
-          operation: "get_available_models",
-          detail: "omp sent an invalid model list",
-        });
-      }
-      const commands = yield* connection
-        .request({ type: "get_available_commands" })
-        .pipe(Effect.orElseSucceed(() => undefined));
-      return { ...models, ...parseOmpCommands(commands) };
+  withDiscovery(settings, environment, cwd, readOmpInventory).pipe(
+    Effect.catchTags({
+      // A signed-out omp quits like this, and so does one that crashed. Only one without models is
+      // signed out: this start names its own model, so its state is not the user's.
+      OmpRpcError: (error) =>
+        error.operation === "transport"
+          ? withDiscovery(settings, environment, cwd, readOmpInventory, ompAccountArgs).pipe(
+              Effect.filterOrFail(
+                ({ models }) => models.length === 0,
+                () => error,
+              ),
+            )
+          : Effect.fail(error),
     }),
   );
 
@@ -305,6 +319,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
   settings: OmpSettings,
   environment: NodeJS.ProcessEnv,
   cwd: string,
+  onLogins: (logins: OmpLogins) => Effect.Effect<void>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   if (!settings.enabled) return yield* buildInitialOmpProviderSnapshot(settings);
   const failed = (message: string, installed: boolean, version: string | null = null) =>
@@ -354,23 +369,26 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     // Without this, the registry would take "OMP default" as the whole list and drop the rest.
     return { ...snapshot, modelsIncomplete: true };
   }
+  if (discovery.success.logins !== undefined) yield* onLogins(discovery.success.logins);
   const authenticated = discovery.success.models.length > 0;
   return yield* buildSnapshot(
     settings,
     {
       installed: true,
       version,
-      status: authenticated ? "ready" : "warning",
+      status: authenticated ? "ready" : "error",
       auth: {
         status: authenticated ? "authenticated" : "unauthenticated",
         type: "omp",
         label: "oh-my-pi account",
+        // It would remove every account at once. Each one has its own removal.
+        canLogout: false,
       },
       ...(authenticated
         ? {}
         : {
             message:
-              "oh-my-pi has no usable models. Run `omp login` in a terminal, or set a provider's API key.",
+              "oh-my-pi is not signed in to a model provider. Sign in to one in this provider's settings, or set its API key.",
           }),
     },
     discovery.success,
