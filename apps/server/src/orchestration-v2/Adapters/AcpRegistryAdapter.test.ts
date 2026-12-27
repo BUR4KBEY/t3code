@@ -1068,133 +1068,6 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  describe("omp", () => {
-    const settings = { source: "local", commandPath: "/usr/bin/omp", commandArgs: ["acp"] };
-
-    it.effect.each([
-      { reply: "injected", steers: "natively" },
-      { reply: "promptRequired", steers: "natively" },
-      { reply: "none", steers: "by interrupt-restart" },
-    ] as const)("steers $steers when its steer reply is $reply", ({ reply, steers }) =>
-      Effect.gen(function* () {
-        const native = steers === "natively";
-        const finish = yield* Deferred.make<void>();
-        const reg = yield* openRegistryHarness({
-          settings,
-          runtime: {
-            initializeResult: defaultAcpInitializeResult({
-              agentInfo: { name: "omp", version: "19.8.4" },
-              ...(native ? { _meta: { steering: { supported: true } } } : {}),
-            }),
-            onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
-            onRequest: () => Effect.succeed({ outcome: reply, queue: "steering" }),
-          },
-        });
-        const { turns } = reg.harness.capabilities;
-        assert.equal(turns.supportsActiveSteering, native);
-        assert.isTrue(turns.supportsSteeringByInterruptRestart);
-        assert.isTrue(reg.harness.session.backgroundTasksEndWithProcess);
-        const turn = yield* reg.thread.startTurn("test prompt");
-        const steer = turn.steer("Also say PINEAPPLE");
-        if (reply === "injected") {
-          yield* steer;
-        } else {
-          // The orchestrator sends a declined steer as a follow-up and restarts an unsupported one.
-          assert.equal(
-            (yield* Effect.flip(steer))._tag,
-            native
-              ? "ProviderAdapterSteerDeclinedError"
-              : "ProviderAdapterSteerRunUnsupportedError",
-          );
-        }
-        assert.deepEqual(
-          reg.controller().requests(),
-          native
-            ? [
-                {
-                  method: "_session/steering",
-                  payload: {
-                    sessionId: ROOT,
-                    prompt: [{ type: "text", text: "Also say PINEAPPLE" }],
-                  },
-                },
-              ]
-            : [],
-        );
-        yield* Deferred.succeed(finish, undefined);
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
-        assert.equal(reg.controller().cancels(), 0);
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    // Extension notifications as omp 19.8.9 sent them.
-    it.effect("shows retries and compactions and resends T3's notes after a compaction", () =>
-      Effect.gen(function* () {
-        let promptOrdinal = 0;
-        const reg = yield* openRegistryHarness({
-          settings,
-          runtime: {
-            initializeResult: defaultAcpInitializeResult({
-              agentInfo: { name: "omp", version: "19.8.9" },
-            }),
-            onPrompt: Effect.fn("omp.onPrompt")(function* (_p, _o, ctrl) {
-              if (++promptOrdinal > 1) return END_TURN;
-              const ext = (method: string, params: Record<string, unknown>) =>
-                ctrl.emitExtNotification(method, { sessionId: ROOT, ...params });
-              yield* ext("_omp/retry/start", {
-                attempt: 1,
-                maxAttempts: 10,
-                delayMs: 389.4208263501238,
-                errorMessage: "503 Our servers are currently overloaded.",
-              });
-              yield* emit(ctrl, u.chunk("Recovered."));
-              // Trimming old tool output leaves the conversation in place, so it gets no row.
-              yield* ext("_omp/compaction/start", { reason: "idle", action: "shake" });
-              yield* ext("_omp/compaction/end", { action: "shake", aborted: false });
-              yield* ext("_omp/compaction/start", { reason: "threshold", action: "context-full" });
-              yield* ext("_omp/compaction/end", {
-                action: "context-full",
-                aborted: false,
-                tokensBefore: 72519,
-              });
-              return END_TURN;
-            }),
-          },
-        });
-        yield* reg.thread.turn("first");
-        const items = reg.harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
-        assert.deepEqual(
-          items.flatMap((item) =>
-            item.type === "error" ? [[item.status, item.failure.message, item.retry]] : [],
-          ),
-          ["running", "completed"].map((status) => [
-            status,
-            "503 Our servers are currently overloaded.",
-            { attempt: 1, maxAttempts: 10, retryDelayMs: 389 },
-          ]),
-        );
-        const compactions = items.filter((item) => item.type === "compaction");
-        assert.equal(new Set(compactions.map((item) => item.id)).size, 1);
-        assert.equal(compactions[0]?.status, "running");
-        assert.equal(compactions.at(-1)?.status, "completed");
-
-        yield* reg.thread.turn("second");
-        yield* reg.thread.turn("third");
-        assert.deepEqual(
-          reg
-            .controller()
-            .prompts()
-            .map(({ prompt }) =>
-              prompt.some(
-                (block) => block.type === "text" && block.text.includes("<t3_code_instructions>"),
-              ),
-            ),
-          [true, true, false],
-        );
-      }).pipe(Effect.provide(layerTest)),
-    );
-  });
-
   it.effect("configures HTTP, ACP, and stdio MCP transports plus thread env per agent", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
@@ -2628,7 +2501,7 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // regression: #20417 Droid cancel; #23505 OMP header/question swap; #43335 optional skip
+  // regression: #20417 Droid cancel; #43335 optional skip
   describe("registry elicitation forms", () => {
     type FormSchema = Extract<
       EffectAcpSchema.CreateElicitationRequest,
@@ -2651,40 +2524,6 @@ describe("AcpRegistryAdapter", () => {
     };
 
     it.effect.each([
-      {
-        scenario: "OMP custom answer and header/question mapping",
-        settings: { source: "local", commandPath: "omp", commandArgs: ["--acp"] },
-        schema: {
-          type: "object",
-          properties: {
-            q0: {
-              type: "string",
-              title: "Approve this exact code-only commit?",
-              description: "Safety-hook false positive",
-              oneOf: [
-                { const: "Approve", title: "Approve", description: "Commit the verified fix." },
-                { const: "Hold", title: "Hold" },
-              ],
-              default: "Approve",
-            },
-            q0__other: { type: "string", title: "Other (type your own)" },
-          },
-        },
-        questions: [
-          {
-            id: "q0",
-            header: "Safety-hook false positive",
-            question: "Approve this exact code-only commit?",
-            options: [
-              { ...qOpt("Approve", "Approve", "Commit the verified fix."), recommended: true },
-              qOpt("Hold"),
-            ],
-            required: false,
-          },
-        ],
-        answers: { q0: "Please wait" } as ProviderUserInputAnswers,
-        expected: { action: "accept", content: { q0__other: "Please wait" } },
-      },
       {
         scenario: "Droid paired choice with attachments in custom answer",
         settings: { agentId: "factory-droid" },

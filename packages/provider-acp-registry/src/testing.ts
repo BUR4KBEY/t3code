@@ -11,7 +11,6 @@ export {
   normalizeDevinToolCall,
 } from "./server/devinAcp.ts";
 export { extractCopilotSubagentUpdate, makeCopilotSubagentRouting } from "./server/copilotAcp.ts";
-export { makeOmpBridgeHost } from "./server/ompAcp.ts";
 export {
   acpRegistryProbeFailure,
   acpRegistryProbeResult,
@@ -20,7 +19,6 @@ export {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
-  rewriteSkillMentions,
   type AcpRegistryAvailableCommands,
   type AcpRegistryLiveConfiguration,
 } from "./server/probe.ts";

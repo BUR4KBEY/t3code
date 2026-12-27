@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stop SSE test runs a loopback HTTP server.
 import * as NodeHttp from "node:http";
-import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -49,7 +48,6 @@ import {
   extractCopilotSubagentUpdate,
   extractDevinSubagentUpdate,
   makeCopilotSubagentRouting,
-  makeOmpBridgeHost,
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
   registerMistralVibeAcpExtensions,
@@ -349,9 +347,6 @@ interface OpenAcpOptions {
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
-  readonly wrapRuntime?: (
-    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
-  ) => Effect.Effect<AcpSessionRuntime.AcpSessionRuntime["Service"], never, Scope.Scope>;
 }
 
 const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOptions = {}) {
@@ -397,8 +392,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
               closedRuntimes += 1;
             }).pipe(Effect.andThen(fake.controller.close())),
           );
-          const runtime = fake.attach(runtimeInput);
-          return options.wrapRuntime === undefined ? runtime : yield* options.wrapRuntime(runtime);
+          return fake.attach(runtimeInput);
         }),
     },
   });
@@ -943,6 +937,7 @@ describe("AcpAdapter", () => {
         );
         assert.isTrue(childItems.every((i) => i.threadId !== acp.threadId));
         assert.isEmpty(byNative("tool-call-idle-error-child"));
+
         assert.deepEqual(
           acp
             .eventsOf("provider_thread.updated")
@@ -2459,8 +2454,8 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // Real case: omp wrapped the documented terminal fallback in a shell function, so T3 could not
-  // tell the command was an html_render call, and the page T3 published never reached the chat.
+  // Real case: an agent wrapped the documented terminal fallback in a shell function, so T3 could
+  // not tell the command was an html_render call, and the published page never reached the chat.
   it.effect("shows a page published through a terminal call T3 cannot recognize", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -2508,424 +2503,6 @@ describe("AcpAdapter", () => {
       assert.isUndefined(yield* mcpSessions.takeHtmlRender(threadId, args));
     }).pipe(Effect.provide(layerTest)),
   );
-
-  describe("omp", () => {
-    const decodeLine = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-    // A loaded session keeps the agent id of the session omp created first, not the ACP one.
-    const main = { id: "acp:omp-fresh-session", parentId: null, kind: "main" };
-    const alpha = { id: "Alpha", parentId: "acp:omp-fresh-session", kind: "sub" };
-    const job = (id: string, type: string, label: string) => ({
-      id,
-      type,
-      label,
-      status: "running",
-      endTime: null as number | null,
-    });
-    const taskInput = {
-      context: "Brief.",
-      tasks: [
-        { name: "Alpha", agent: "task", task: "Read a.txt." },
-        { name: "Beta", agent: "task", task: "Read b.txt." },
-      ],
-    };
-    const taskProgress = {
-      details: {
-        async: { state: "running", jobId: "Alpha", type: "task" },
-        progress: [
-          { index: 0, id: "Alpha", status: "running" },
-          { index: 1, id: "Beta", status: "completed" },
-        ],
-        results: [{ index: 1, id: "Beta", exitCode: 0, output: "BETA" }],
-      },
-    };
-
-    const openOmpHarness = Effect.fn("openOmpHarness")(function* (bridged: boolean) {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const handled = yield* Queue.unbounded<string>();
-      const fromT3 = yield* Queue.unbounded<string>();
-      const awaitHandled = Effect.fn("omp.awaitHandled")(function* (type: string) {
-        while ((yield* Queue.take(handled)) !== type) {}
-      });
-      const host = makeOmpBridgeHost({
-        onHandled: (type) => Queue.offer(handled, type).pipe(Effect.asVoid),
-      });
-      let client: NodeNet.Socket | undefined;
-      const send = (message: unknown) =>
-        Effect.sync(() => {
-          client?.write(`${encodeJson(message)}\n`);
-        });
-      const promptHeld = yield* Deferred.make<void>();
-      const finalizeScheduled = yield* Deferred.make<Duration.Input>();
-      const acp = yield* openAcpHarness({
-        continuation: true,
-        testHooks: {
-          afterPromptSettledWithBackgroundWork: () => Deferred.succeed(promptHeld, undefined),
-          onDeferredFinalizeScheduled: (debounce) => Deferred.succeed(finalizeScheduled, debounce),
-        },
-        flavor: {
-          registerExtensions: host.registerExtensions,
-          extractSubagentUpdate: host.extractSubagentUpdate,
-          stopSubagent: host.stopSubagent,
-          runningSubagentSessions: host.runningSubagentSessions,
-          reportsBackgroundTasks: true,
-          deferFinalizeForBackgroundWorkAtRuntime: host.connected,
-          subagentsIdleOnTurnCompletion: (runtime) => !host.connected(runtime),
-        },
-        wrapRuntime: Effect.fn("omp.wrapRuntime")(function* (runtime) {
-          if (!bridged) return runtime;
-          const launch = yield* host.launch(fileSystem, path)({ command: "omp", args: ["acp"] });
-          assert.deepEqual(launch.spawn.args.slice(0, 2), ["acp", "--extension"]);
-          const extension = yield* fileSystem
-            .readFileString(launch.spawn.args.at(-1)!)
-            .pipe(Effect.orDie);
-          assert.include(extension, "t3Bridge");
-          // Stand in for the extension omp would load from that file.
-          client = NodeNet.createConnection(launch.spawn.env!.T3_OMP_BRIDGE_SOCKET!);
-          client.setEncoding("utf8");
-          client.on("data", (chunk: string) => {
-            for (const line of chunk.trim().split("\n")) {
-              const request = Object(decodeLine(line));
-              if (request.t === "fast") {
-                const reply = { t: "fast", id: request.id, supported: false, enabled: false };
-                client?.write(`${encodeJson(reply)}\n`);
-              } else Queue.offerUnsafe(fromT3, line);
-            }
-          });
-          yield* send({ t: "hello", version: 5 });
-          return launch.attach(runtime);
-        }),
-        runtime: {
-          initializeResult: defaultAcpInitializeResult(),
-          onPrompt: Effect.fn("omp.onPrompt")(function* (_p, _o, ctrl) {
-            if (bridged) yield* awaitHandled("hello");
-            yield* emit(
-              ctrl,
-              u.tc("task-1", "task", "other", "pending", { rawInput: taskInput, name: "task" }),
-              u.tcu("task-1", { status: "in_progress", rawOutput: taskProgress }),
-            );
-            if (!bridged) return END_TURN;
-            yield* send({
-              t: "usage",
-              agent: main,
-              usage: {
-                usedTokens: 12_000,
-                maxTokens: 200_000,
-                cost: { amount: 0.42, currency: "USD", subagentAmount: 0.12 },
-                lastModelRequest: {
-                  model: "claude-haiku-5-5",
-                  startedAt: 1234,
-                  promptCacheTtlMs: 300_000,
-                },
-              },
-            });
-            yield* awaitHandled("usage");
-            yield* send({
-              t: "usage",
-              agent: alpha,
-              usage: { usedTokens: 400, cost: { amount: 0.12, currency: "USD" } },
-            });
-            yield* awaitHandled("usage");
-            yield* ctrl.emitSessionUpdate({
-              sessionUpdate: "usage_update",
-              used: 12_345,
-              size: 200_000,
-              cost: { amount: 0.42, currency: "USD" },
-            });
-            const tool = { t: "tool", agent: alpha, id: "read-1", name: "read" };
-            yield* send({
-              ...tool,
-              phase: "start",
-              title: "Read a.txt",
-              args: { path: "a.txt" },
-            });
-            yield* send({ ...tool, phase: "end", output: "hi", isError: false });
-            yield* send({ t: "message", agent: alpha, id: "m1", text: "a says hi" });
-            yield* send({
-              t: "jobs",
-              agent: main,
-              running: [job("bg_1", "bash", "make"), job("Alpha", "task", "Alpha")],
-              recent: [],
-              // omp's main turn is still running.
-              idleSince: null,
-            });
-            yield* awaitHandled("jobs");
-            return END_TURN;
-          }),
-        },
-      });
-      const turn = yield* acp.thread.startTurn("Read both files.");
-      return { ...acp, turn, send, fromT3, promptHeld, finalizeScheduled, awaitHandled };
-    });
-    type OmpHarness = Effect.Success<ReturnType<typeof openOmpHarness>>;
-
-    const subagentsByNativeId = (omp: OmpHarness) =>
-      new Map(
-        omp
-          .eventsOf("subagent.updated")
-          .map((e) => [e.subagent.nativeTaskRef?.nativeId, e.subagent] as const),
-      );
-    const rootThreads = (omp: OmpHarness) =>
-      omp
-        .eventsOf("provider_thread.updated")
-        .flatMap(({ providerThread }) =>
-          providerThread.id === omp.turn.providerThread.id ? [providerThread] : [],
-        );
-    const endAlphaAndSettle = Effect.fn("omp.endAlphaAndSettle")(function* (omp: OmpHarness) {
-      yield* omp.send({ t: "end", agent: alpha, status: "cancelled", result: null });
-      yield* TestClock.adjust(yield* Deferred.await(omp.finalizeScheduled));
-      assert.equal((yield* omp.turn.awaitTerminal()).status, "completed");
-    });
-
-    it.effect("streams children over the bridge, holds the run, stops a child, and wakes omp", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(true);
-        // The prompt returned while Alpha still runs; only the bridge can finish it now.
-        yield* Deferred.await(omp.promptHeld);
-        yield* omp.harness.session.stopSubagent!({
-          providerThread: omp.thread.currentProviderThread(),
-          nativeTaskId: "task-1:0",
-        });
-        assert.deepEqual(decodeLine((yield* Queue.take(omp.fromT3)).trim()), {
-          t: "cancel",
-          agentId: "Alpha",
-        });
-        yield* endAlphaAndSettle(omp);
-        const reports = rootThreads(omp).flatMap((t) => (t.contextUsage ? [t.contextUsage] : []));
-        assert.equal(reports[0]?.usedTokens, 12_000);
-        const childId = subagentsByNativeId(omp).get("task-1:0")?.providerThreadId;
-        assert.isTrue(
-          omp
-            .eventsOf("provider_thread.updated")
-            .some(
-              ({ providerThread }) =>
-                providerThread.id === childId && providerThread.contextUsage?.cost?.amount === 0.12,
-            ),
-        );
-        assert.deepEqual(reports.at(-1), {
-          usedTokens: 12_345,
-          maxTokens: 200_000,
-          cost: { amount: 0.42, currency: "USD", subagentAmount: 0.12 },
-          lastModelRequest: {
-            model: "claude-haiku-5-5",
-            startedAt: 1234,
-            promptCacheTtlMs: 300_000,
-          },
-        });
-
-        // The job ends with no prompt open, so T3 prompts omp to read its result.
-        yield* omp.send({
-          t: "jobs",
-          agent: main,
-          running: [],
-          // Both ended after omp's turn did, so their results wait for a prompt.
-          recent: [
-            { ...job("bg_1", "bash", "make"), status: "completed", endTime: 2_000 },
-            // omp records an aborted task job as failed; the card's cancel must win.
-            { ...job("Alpha", "task", "Alpha"), status: "failed", endTime: 2_000 },
-          ],
-          idleSince: 1_000,
-        });
-        yield* omp.harness.awaitEventOf(
-          "provider_thread.updated",
-          ({ providerThread }) =>
-            providerThread.id === omp.turn.providerThread.id &&
-            providerThread.pendingBackgroundTasks?.length === 0,
-        );
-        yield* omp.awaitHandled("jobs");
-        assert.lengthOf(omp.offers, 1);
-        const wake = omp.offers[0]!;
-        assert.equal(wake.delivery, "message_text");
-        assert.include(wake.detail ?? "", "make");
-        // Alpha ends both as a card and as a job; the wake names it once.
-        assert.equal(
-          wake.notification?.summary,
-          'Subagent "Alpha" was stopped and command "make" finished',
-        );
-
-        const tasks = subagentsByNativeId(omp);
-        assert.deepEqual(
-          [...tasks].map(([id, task]) => [id, task.status, task.result]),
-          [
-            // A child that ends without a result keeps the text it streamed.
-            ["task-1:0", "cancelled", "a says hi"],
-            ["task-1:1", "completed", "BETA"],
-          ],
-        );
-        assert.isTrue(
-          omp
-            .eventsOf("subagent.updated")
-            .some(
-              ({ subagent }) =>
-                subagent.nativeTaskRef?.nativeId === "task-1:0" && subagent.stoppable === true,
-            ),
-        );
-        const alphaThread = tasks.get("task-1:0")?.childThreadId;
-        const childItems = omp.items().filter((item) => item.threadId === alphaThread);
-        const toolRows = childItems.filter((item) => item.type === "dynamic_tool");
-        assert.equal(toolRows.at(-1)?.status, "completed");
-        assert.notEqual(toolRows[0]?.title, "Tool");
-        assert.equal(
-          toolRows.at(-1)?.title,
-          toolRows[0]?.title,
-          "the finished row keeps its title",
-        );
-        assert.isTrue(
-          childItems.some((item) => item.type === "assistant_message" && item.text === "a says hi"),
-        );
-        assert.isFalse(
-          omp
-            .items()
-            .some((item) => item.threadId === omp.threadId && item.type === "dynamic_tool"),
-          "the task tool row is replaced by its cards",
-        );
-        assert.deepEqual(
-          rootThreads(omp).find((t) => (t.pendingBackgroundTasks?.length ?? 0) > 0)
-            ?.pendingBackgroundTasks,
-          [
-            { taskId: "bg_1", kind: "command", description: "make", awaited: true },
-            { taskId: "Alpha", kind: "subagent", description: "Alpha", awaited: true },
-          ],
-        );
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect("cancels omp's live children on a parent Stop and skips a wake omp already saw", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(true);
-        yield* Deferred.await(omp.promptHeld);
-        // ACP cancel alone leaves omp's async children running.
-        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        assert.deepEqual(decodeLine((yield* Queue.take(omp.fromT3)).trim()), {
-          t: "cancel",
-          agentId: "Alpha",
-        });
-        assert.equal((yield* omp.turn.awaitTerminal()).status, "interrupted");
-
-        // The job ended before omp's turn did, so that turn already drained its result.
-        yield* omp.send({
-          t: "jobs",
-          agent: main,
-          running: [],
-          recent: [{ ...job("bg_1", "bash", "make"), status: "completed", endTime: 500 }],
-          idleSince: 1_000,
-        });
-        yield* omp.awaitHandled("jobs");
-        assert.isEmpty(omp.offers);
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    // regression: Stop after the turn ended killed omp, and the main agent's bash job with it.
-    it.effect("cancels only subagents when Stop hits a settled turn", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(true);
-        yield* Deferred.await(omp.promptHeld);
-        yield* endAlphaAndSettle(omp);
-        const pendingWork = omp.harness.session.hasPendingBackgroundWork!;
-        const make = job("bg_1", "bash", "make");
-        const jobs = { t: "jobs", agent: main, recent: [], idleSince: 1_000 };
-        // omp woke Alpha again after its card ended, and Gamma is queued without a session.
-        yield* omp.send({
-          ...jobs,
-          running: [make, job("Alpha-2", "task", "Alpha"), job("Gamma", "task", "Gamma")],
-        });
-        yield* omp.awaitHandled("jobs");
-        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        assert.deepEqual(
-          [yield* Queue.take(omp.fromT3), yield* Queue.take(omp.fromT3)].map((line) =>
-            decodeLine(line.trim()),
-          ),
-          [
-            { t: "cancel", agentId: "Alpha" },
-            { t: "cancel", agentId: "Gamma" },
-          ],
-        );
-        assert.equal(omp.closedRuntimes(), 0);
-        yield* omp.harness.awaitEventOf(
-          "provider_thread.updated",
-          ({ providerThread }) =>
-            providerThread.id === omp.turn.providerThread.id &&
-            providerThread.pendingBackgroundTasks?.length === 0,
-        );
-
-        // bg_1 runs on: idle release must spare omp, but the thread must not go back to Working.
-        yield* omp.send({ ...jobs, running: [make] });
-        yield* omp.awaitHandled("jobs");
-        assert.isTrue(yield* pendingWork);
-        // A second Stop has no subagent left to cancel and still spares the job.
-        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        assert.equal(omp.closedRuntimes(), 0);
-        assert.equal(yield* Queue.size(omp.fromT3), 0);
-
-        yield* omp.send({
-          ...jobs,
-          running: [],
-          recent: [{ ...make, status: "completed", endTime: 2_000 }],
-        });
-        yield* omp.awaitHandled("jobs");
-        assert.isFalse(yield* pendingWork);
-        assert.isEmpty(omp.offers, "a stopped thread is not woken");
-        assert.deepEqual(rootThreads(omp).at(-1)?.pendingBackgroundTasks, []);
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect("retires a settled runtime if the bridge can no longer cancel its tasks", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(true);
-        yield* Deferred.await(omp.promptHeld);
-        yield* endAlphaAndSettle(omp);
-        yield* omp.send({ t: "hello", version: 4 });
-        yield* omp.awaitHandled("hello");
-        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        assert.equal(omp.closedRuntimes(), 1);
-        assert.isFalse(yield* omp.harness.session.hasPendingBackgroundWork!);
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect("cancels a child that outlived an interrupted turn and ends its card", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(true);
-        yield* Deferred.await(omp.promptHeld);
-        // An interrupt for a steering restart keeps the children.
-        yield* omp.turn.interrupt();
-        assert.equal((yield* omp.turn.awaitTerminal()).status, "interrupted");
-        assert.equal(yield* Queue.size(omp.fromT3), 0);
-        yield* omp.turn.interrupt({ requestRuntimeRestart: true });
-        assert.deepEqual(decodeLine((yield* Queue.take(omp.fromT3)).trim()), {
-          t: "cancel",
-          agentId: "Alpha",
-        });
-        yield* omp.harness.awaitEventOf(
-          "subagent.updated",
-          ({ subagent }) =>
-            subagent.nativeTaskRef?.nativeId === "task-1:0" && subagent.status === "interrupted",
-        );
-        assert.equal(omp.closedRuntimes(), 0);
-      }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect("falls back to ACP data when the bridge never connects", () =>
-      Effect.gen(function* () {
-        const omp = yield* openOmpHarness(false);
-        assert.equal((yield* omp.turn.awaitTerminal()).status, "completed");
-        assert.deepEqual(
-          [...subagentsByNativeId(omp)].map(([id, task]) => [id, task.status, task.stoppable]),
-          [
-            // Nothing can report Alpha again, so it settles instead of spinning.
-            ["task-1:0", "idle", false],
-            ["task-1:1", "completed", false],
-          ],
-        );
-        const stopped = yield* Effect.exit(
-          omp.harness.session.stopSubagent!({
-            providerThread: omp.thread.currentProviderThread(),
-            nativeTaskId: "task-1:0",
-          }),
-        );
-        assert.isTrue(Exit.isFailure(stopped), "Stop needs the bridge");
-      }).pipe(Effect.provide(layerTest)),
-    );
-  });
 
   it.effect("advertises ACP session notices and shows them as system notices", () =>
     Effect.gen(function* () {
@@ -4919,64 +4496,6 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([
-    { rewinds: true, name: "rewinds the open session when the agent can" },
-    { rewinds: false, name: "drops the native session when the agent cannot rewind" },
-  ])("on rollback $name", ({ rewinds }) =>
-    Effect.gen(function* () {
-      const rewound: Array<string> = [];
-      let nameTurn: AcpAdapterExtensionContext["nameActiveTurn"] = () => Effect.void;
-      let prompts = 0;
-      let newSessions = 0;
-      const acp = yield* openAcpHarness({
-        flavor: {
-          registerExtensions: (context) =>
-            Effect.sync(() => {
-              nameTurn = context.nameActiveTurn;
-            }),
-          rewindSession: ({ nativeTurnId }) =>
-            Effect.sync(() => {
-              rewound.push(nativeTurnId);
-              return rewinds;
-            }),
-        },
-        runtime: {
-          onNewSession: () =>
-            Effect.sync(() => {
-              newSessions += 1;
-              return acpStartResult("fresh-session");
-            }),
-          onPrompt: Effect.fn("rewind.onPrompt")(function* () {
-            prompts += 1;
-            yield* nameTurn(SESSION_ID, `entry-${prompts}`);
-            // A steer inside the turn does not rename it.
-            yield* nameTurn(SESSION_ID, `steer-${prompts}`);
-            return END_TURN;
-          }),
-        },
-      });
-      for (const text of ["one", "two", "three"]) yield* acp.thread.turn(text);
-      const turns = acp.harness.providerTurns();
-      const rolledBack = yield* acp.harness.session.rollbackThread({
-        providerThread: acp.thread.currentProviderThread(),
-        providerThreadTurns: turns,
-        target: {
-          type: "provider_turn",
-          checkpointId: CheckpointId.make("checkpoint-acp-rollback-rewind"),
-          appRunOrdinal: 1,
-          providerTurn: turns.find((turn) => turn.ordinal === 1)!,
-        },
-      });
-      // The first dropped turn's own prompt, not the last one's.
-      assert.deepEqual(rewound, ["entry-2"]);
-      assert.equal(newSessions, 0);
-      assert.equal(
-        rolledBack.providerThread.nativeThreadRef?.nativeId,
-        rewinds ? SESSION_ID : undefined,
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("keeps the running agent process on a conversation rollback in the same thread", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness();
@@ -5948,7 +5467,6 @@ describe("AcpAdapter", () => {
               turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
             },
             steering: {
-              supported: () => true,
               send: (_r, _s, text) =>
                 Effect.gen(function* () {
                   steeredTexts.push(text);
@@ -5961,9 +5479,9 @@ describe("AcpAdapter", () => {
                     });
                   if (outcome._tag === "waitId") {
                     yield* Deferred.succeed(outcome.sent, undefined);
-                    return { steerId: outcome.steerId };
+                    return outcome.steerId;
                   }
-                  return {};
+                  return undefined;
                 }),
               injectedSteerId: (n) =>
                 n.update.sessionUpdate === "session_info_update"

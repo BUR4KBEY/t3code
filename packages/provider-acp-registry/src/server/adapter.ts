@@ -4,18 +4,10 @@ import {
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
   devinAnswerablePermissionOptions,
+  rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
-import {
-  extractOmpElicitationForm,
-  makeOmpBridgeHost,
-  ompOutageRetryAt,
-  ompSteering,
-  ompUsageLimitResetAt,
-  registerOmpNotifications,
-  type OmpLaunch,
-} from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
@@ -30,8 +22,7 @@ import {
   ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
-import { type AcpRegistrySettings, runsOmp } from "../settings.ts";
+import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -52,11 +43,9 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   acpRegistryLiveCatalogKey,
-  acpRegistrySkillCommandPrefix,
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
-  rewriteSkillMentions,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -149,42 +138,23 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
-  // oxlint-disable-next-line effecttsgo/global-date -- promptFailure is a synchronous classifier.
-  const nowMs = Date.now();
-  const ompOutage = agentId === "omp" ? ompOutageRetryAt(cause.errorMessage, nowMs) : undefined;
-  if (ompOutage !== undefined) {
-    return makeProviderFailure({
-      cause,
-      message: cause.errorMessage,
-      code: PROVIDER_OUTAGE_CODE,
-      class: "usage_limit",
-      retryable: true,
-      resetAt: ompOutage,
-    });
-  }
-  const ompResetAt =
-    agentId === "omp" ? ompUsageLimitResetAt(cause.errorMessage, nowMs) : undefined;
+
   const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
   return makeProviderFailure({
     cause,
     message: cause.errorMessage,
     code: String(cause.code),
     class:
-      quotaExceeded ||
-      ompResetAt !== undefined ||
-      (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)
+      quotaExceeded || (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)
         ? "usage_limit"
         : "provider_error",
-    retryable: ompResetAt === undefined ? null : true,
-    resetAt:
-      quotaExceeded && hasQuotaReset(cause.data) ? cause.data.resetsAt : (ompResetAt ?? null),
+    resetAt: quotaExceeded && hasQuotaReset(cause.data) ? cause.data.resetsAt : null,
   });
 }
 
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterOptions,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
-  ompLaunch: OmpLaunch | undefined,
 ) {
   return (
     input: AcpAdapterRuntimeInput,
@@ -206,29 +176,26 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
-      const spawn =
-        processEnvironment === undefined
-          ? resolved.spawn
-          : {
-              ...resolved.spawn,
-              env: { ...resolved.spawn.env, ...processEnvironment },
-            };
-      const launch = ompLaunch === undefined ? undefined : yield* ompLaunch(spawn);
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
           clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
-          spawn: launch?.spawn ?? spawn,
+          spawn:
+            processEnvironment === undefined
+              ? resolved.spawn
+              : {
+                  ...resolved.spawn,
+                  env: { ...resolved.spawn.env, ...processEnvironment },
+                },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
           ),
         }),
       );
-      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
-      return launch?.attach(runtime) ?? runtime;
     });
 }
 
@@ -252,8 +219,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
-  const isOmp = runsOmp(options.settings);
-  const skillCommandPrefix = acpRegistrySkillCommandPrefix(options.settings);
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -302,8 +267,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     ? yield* makeKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
     : undefined;
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
-  const ompHost = isOmp ? makeOmpBridgeHost() : undefined;
-  const ompLaunch = ompHost?.launch(yield* FileSystem.FileSystem, yield* Path.Path);
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
@@ -324,14 +287,12 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
     promptFailure: (cause) =>
-      acpRegistryPromptFailure(isVibe ? "mistral-vibe" : isOmp ? "omp" : registryAgentId, cause),
+      acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
-      : isOmp
-        ? { extractElicitationForm: extractOmpElicitationForm }
-        : isOpenCode
-          ? { extractElicitationForm: extractOpenCodeElicitationForm }
-          : {}),
+      : isOpenCode
+        ? { extractElicitationForm: extractOpenCodeElicitationForm }
+        : {}),
     ...(watchKimiPromptOutcome === undefined
       ? {}
       : {
@@ -390,37 +351,17 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
           alwaysSetModel: true,
         }),
-    ...(ompHost === undefined
-      ? {}
-      : {
-          registerExtensions: (context) =>
-            ompHost
-              .registerExtensions(context)
-              .pipe(Effect.andThen(registerOmpNotifications(context))),
-          steering: ompSteering,
-          extractSubagentUpdate: ompHost.extractSubagentUpdate,
-          stopSubagent: ompHost.stopSubagent,
-          runningSubagentSessions: ompHost.runningSubagentSessions,
-          rewindSession: ompHost.rewindSession,
-          omitsToolRow: ompHost.omitsToolRow,
-          reportsBackgroundTasks: true,
-          // omp cancels every job when it exits, so idle release must wait for them.
-          backgroundTasksEndWithProcess: true,
-          // The bridge reports children and jobs after the prompt returns; ACP alone does not.
-          deferFinalizeForBackgroundWorkAtRuntime: ompHost.connected,
-          subagentsIdleOnTurnCompletion: (runtime) => !ompHost.connected(runtime),
-        }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog, ompLaunch),
+    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
     ...(runtimeCoordinator === undefined
       ? {}
       : {
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands, skillCommandPrefix),
+              normalizeAcpRegistryCommands(commands),
             ),
-          ...(isDevin || isOmp
+          ...(isDevin
             ? {
                 rewriteUserText: (text) =>
                   runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
@@ -428,10 +369,9 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                       Option.match({
                         onNone: () => text,
                         onSome: ({ skills }) =>
-                          rewriteSkillMentions(
+                          rewriteDevinSkillMentions(
                             text,
                             new Set(skills.map((skill) => skill.name)),
-                            skillCommandPrefix,
                           ),
                       }),
                     ),

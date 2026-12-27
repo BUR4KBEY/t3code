@@ -7,7 +7,7 @@ import {
 import type { CustomModelSetting } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
-import { AcpRegistrySettings, runsOmp } from "../settings.ts";
+import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -58,7 +58,6 @@ import type {
   AcpRegistryModelDiscovery,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
-import { makeOmpSecrets } from "@t3tools/provider-core/server/ompSecrets";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
@@ -337,7 +336,6 @@ function baseSnapshot(
     continuation: { groupKey: input.continuationKey },
     enabled: input.settings.enabled,
     installed: input.installed,
-    ...(input.installed && runsOmp(input.settings) ? { savedSecrets: true } : {}),
     version: input.version,
     status: input.settings.enabled ? input.status : "disabled",
     auth: { ...input.auth, canLogout: input.auth.canLogout ?? false },
@@ -1255,16 +1253,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
-    const ompSecrets =
-      effectiveConfig.source === "local" && runsOmp(effectiveConfig)
-        ? yield* makeOmpSecrets({
-            commandPath: effectiveConfig.commandPath,
-            commandArgs: effectiveConfig.commandArgs,
-            // Not the server's folder: a wrapper such as omp-devenv would start that project's shell.
-            cwd: processEnvironment.HOME ?? host.paths.cwd,
-            environment: processEnvironment,
-          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
-        : undefined;
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
@@ -1366,7 +1354,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         ),
       }),
-      ...(ompSecrets === undefined ? {} : { secrets: ompSecrets }),
       acpSessionManagement: {
         listSessions: (input) =>
           provideAcpManagementServices(
