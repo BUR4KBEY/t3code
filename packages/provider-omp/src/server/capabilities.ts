@@ -22,6 +22,7 @@ export const OmpProviderCapabilities = {
     exposesNativeThreadId: true,
   },
   turns: {
+    supportsNativeGoals: true,
     exposesNativeTurnId: false,
     emitsTurnStarted: true,
     emitsTurnCompleted: true,

@@ -2,12 +2,14 @@ import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
-import type {
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
+import {
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderGoal,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  parseGoalCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProviderAdapterDriver,
@@ -57,6 +59,13 @@ import type { OmpSettings } from "../settings.ts";
 import { makeOmpActivity, type OmpActivity } from "./activity.ts";
 import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from "./capabilities.ts";
 import { makeOmpDialogs } from "./dialogs.ts";
+import {
+  goalOf,
+  ompGoalPrompt,
+  readOmpGoal,
+  runningLoopNotice,
+  waitingLoopNotice,
+} from "./goals.ts";
 import { firstDiscarded, nativeRef, readBranch, readSessionId, readSnapshot } from "./history.ts";
 import {
   decodeOmpApprovals,
@@ -333,6 +342,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let fellBack = false;
       /** When the usage limit omp works past resets, until the thread hears how that ended. */
       let limitResetsAt: number | undefined;
+      let goal: OrchestrationV2ProviderGoal | null = null;
+      /** omp's loop: a prompt it sends again after every yield. */
+      let loop: unknown;
+      /** The last run of omp's own was announced as one of a loop. */
+      let announcedLoop = false;
       let sessionName: string | undefined;
       /** A session another process kept through the whole wait. The server retries the turn itself. */
       let heldFile: string | undefined;
@@ -415,6 +429,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           ...(usage && usage.file === thread.nativeThreadRef?.nativeId
             ? { contextUsage: usage.snapshot }
             : {}),
+          goal,
           pendingBackgroundTasks: roster(),
           // The server keeps the usage of the newer of two updates, and a report can follow the
           // turn's last one within a millisecond.
@@ -549,6 +564,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const live = yield* state();
         liveFile = str(live, "sessionFile");
         sessionName = str(live, "sessionName");
+        goal = goalOf(live);
       });
       /** Opens a session by its file, or by its id: that is what T3 stored while omp ran over ACP. */
       const switchTo = Effect.fn("Omp.switchTo")(function* (
@@ -597,7 +613,18 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           Effect.ensuring(setStartupPhase(undefined)),
         );
         if (isFile && liveFile !== session) return yield* inUse;
+        // omp also pauses a goal it finds at its start, but not one in a session it changes to.
+        if (goal?.status === "active") yield* pauseGoal;
       });
+      const pauseGoal = Effect.suspend(() =>
+        connection.request({ type: "goal", op: "pause" }),
+      ).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            goal = readOmpGoal(field(result, "goal"));
+          }),
+        ),
+      );
       /** omp saves a move only with its next entry. Clearing `dropped`'s label adds one. */
       const navigate = Effect.fn("Omp.navigate")(function* (entryId: string, dropped: string) {
         yield* transition({ type: "navigate_tree", entryId, summarize: false });
@@ -697,6 +724,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         yield* dialogs.cancel;
         for (const { steer, read } of current.pending.values())
           if (steer && !read) yield* setSteer(current, steer, "cancelled");
+        const loopNotice = current.interrupted ? undefined : waitingLoopNotice(loop);
+        if (loopNotice) yield* activity.handle({ type: "notice", message: loopNotice });
         yield* activity.finish(status === "interrupted" ? "cancelled" : status);
         if (broken || current.stopping)
           yield* activity.stopBackground(broken ? "interrupted" : "cancelled");
@@ -799,22 +828,39 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
 
       const abort = (timeoutMs = 5000) =>
         connection.request({ type: "abort_and_restore_queue" }, timeoutMs);
+      /**
+       * An abort only pauses a loop, which would then repeat the user's next message, and it leaves a
+       * goal active that was between two turns.
+       */
+      const endAutonomy = Effect.gen(function* () {
+        const live = yield* state();
+        if (field(live, "loop")) yield* silently("/loop off");
+        if (goalOf(live)?.status === "active") yield* pauseGoal;
+      }).pipe(Effect.ignore);
       const dropWake = Effect.suspend(() => {
         const edge = wake?.frames.findLast(
           (frame) => frame["type"] === "agent_start" || yields(frame),
         );
         wake = null;
         delivering = [];
-        return (edge?.["type"] === "agent_start" ? abort().pipe(Effect.ignore) : Effect.void).pipe(
-          Effect.andThen(publishRoster()),
-        );
+        return (
+          edge?.["type"] === "agent_start"
+            ? abort().pipe(Effect.andThen(endAutonomy), Effect.ignore)
+            : Effect.void
+        ).pipe(Effect.andThen(publishRoster()));
       });
       const startWake = Effect.fn("Omp.startWake")(function* (event: Frame) {
         // No thread could show this run.
         if (!loaded?.appThreadId) return yield* connection.send({ type: "abort" });
         const held = { frames: [event] };
         wake = held;
-        const notification = backgroundWorkNotification(ended);
+        const loopNotice = runningLoopNotice(loop);
+        announcedLoop = loopNotice !== undefined;
+        const summary =
+          loopNotice ?? (goal?.status === "active" ? "Continuing with the goal" : undefined);
+        const notification =
+          backgroundWorkNotification(ended) ??
+          (summary && { source: { kind: "background_task" }, outcome: "updated", summary });
         ended = [];
         const clear = () =>
           lock.withPermit(Effect.suspend(() => (wake === held ? dropWake : Effect.void)));
@@ -951,6 +997,23 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           event["statusKey"] === OMP_USAGE_STATUS_KEY
         )
           return yield* recordUsage(event);
+        else if (type === "loop_updated") {
+          loop = event["loop"];
+          return;
+        } else if (type === "goal_updated") {
+          const previous = goal;
+          goal = readOmpGoal(event["goal"]);
+          // What it used goes out with the usage report of the same reply.
+          if (
+            loaded &&
+            (active || (last && !wake)) &&
+            (goal?.status !== previous?.status ||
+              goal?.startedAt !== previous?.startedAt ||
+              goal?.tokenBudget !== previous?.tokenBudget)
+          )
+            yield* updateThread(loaded, !active);
+          return;
+        }
         // One message can report jobs of several turns, the active one included.
         if (type !== "message_update" && (yield* handleOwned(event)) && type !== "message_end")
           return;
@@ -961,6 +1024,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return;
         }
         if (type === "extension_ui_request") return yield* dialogs.handle(event);
+        if (type === "agent_start" && !current.running) {
+          // omp goes on with a goal or a loop before it reports the result of the prompt it finished.
+          const waiting = [...current.pending.values()];
+          if (waiting.length > 0 && waiting.every(({ read, untilYield }) => read && !untilYield)) {
+            yield* finish(current);
+            return yield* startWake(event);
+          }
+          // A run of omp's own already shows it as its first row.
+          const message = isContinuation(current.input) ? undefined : runningLoopNotice(loop);
+          if (message) yield* current.activity.handle({ type: "notice", message });
+        }
         const { compaction } = current;
         if (compaction?.id) {
           if (type === "manual_compaction_start") compaction.started = true;
@@ -1031,6 +1105,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const disconnect = Effect.fn("Omp.disconnect")(function* (cause: unknown) {
         const current = active;
         wake = null;
+        // The next process finds it paused.
+        if (goal?.status === "active") goal = { ...goal, status: "paused" };
         if (current) {
           current.failure = makeProviderFailure({
             message:
@@ -1095,6 +1171,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           providerSessionId,
           appThreadId: id,
           status: "idle",
+          goal,
           pendingBackgroundTasks: roster(),
           nativeThreadRef: nativeRef(liveFile),
           ...(head ? { nativeConversationHeadRef: nativeRef(head) } : {}),
@@ -1190,7 +1267,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             continuation || resume
               ? undefined
               : yield* payload(turnInput.message, turnInput.appContext);
-          const body = prompt?.body;
+          const goalCommand = prompt ? parseGoalCommand(turnInput.message) : null;
+          let body = prompt?.body;
           // A fork or a missed history read can leave a nonempty session without a saved head.
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
@@ -1211,6 +1289,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             );
             yield* applyTitle(turnInput.appThread.title);
             busy = field(applied, "isStreaming") === true;
+            if (goalCommand) {
+              // omp forgets a finished goal, which T3 shows until the next command.
+              goal = goalOf(applied);
+              const { first, message } = ompGoalPrompt(goalCommand, goal);
+              if (first) yield* connection.request({ type: "goal", op: first });
+              body = { message };
+            }
             const running = activeModel(applied);
             yield* integration.writeRuntime({
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -1323,8 +1408,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           }
           yield* Effect.gen(function* () {
             for (const frame of held?.frames ?? []) yield* handle(frame);
-            // Another turn already showed that run.
-            if (continuation && !held) yield* finish(current);
+            if (!continuation || held) return;
+            // Another turn already showed that run, and may have ended the loop.
+            if (announcedLoop && !loop)
+              yield* activity.handle({ type: "notice", message: "The loop has ended." });
+            yield* finish(current);
           }).pipe(Effect.catch(disconnect));
         },
         (effect, turnInput) =>
@@ -1474,6 +1562,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             Effect.mapError(asProtocolError),
           );
           ignoredOutputs += 1;
+          yield* endAutonomy;
           wake = null;
           yield* endBackground("cancelled");
           yield* publishRoster();
@@ -1598,6 +1687,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             }).pipe(Effect.onError(() => discardCopy(copy)));
             loaded = {
               ...(yield* freshThread(fork.targetThreadId, copy)),
+              goal,
               ownerNodeId: fork.ownerNodeId ?? null,
               forkedFrom: {
                 providerThreadId: source.id,
