@@ -82,6 +82,8 @@ const withInstanceIdentity =
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     setup: { canAuthenticate: true, canInstall: false },
     continuation: { groupKey: input.continuationGroupKey },
+    // Clients offer `@s:` secrets, and hold back a pasted key, only when this is set.
+    ...(snapshot.installed ? { savedSecrets: true } : {}),
   });
 
 export type OmpDriverEnv =
