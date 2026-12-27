@@ -76,6 +76,12 @@ const replacesHistory = (event: unknown) =>
 
 type Ended = Exclude<OmpItemStatus, "running">;
 
+/** A model error, in the fields `prompt_result` uses for one. */
+interface ModelError {
+  readonly message: string;
+  readonly httpStatus: number | undefined;
+}
+
 interface Segment {
   readonly kind: "text" | "thinking";
   readonly index: number;
@@ -120,7 +126,7 @@ interface Lane extends OmpLaneIdentity {
   messages: number;
   rows: number;
   lastMessage: string | null;
-  failure: string | undefined;
+  failure: ModelError | undefined;
   compaction?: { readonly key: string; readonly startedAt: DateTime.Utc } | undefined;
   retry?: Retry | undefined;
   todo?: { readonly planId: PlanId; readonly startedAt: DateTime.Utc };
@@ -235,7 +241,7 @@ export interface OmpActivity {
     "tokenUsage" | "turnTokenUsage" | "model"
   >;
   /** The root agent's last model error, unless it has since recovered. */
-  readonly failure: () => string | undefined;
+  readonly failure: () => ModelError | undefined;
   /** The root turn's row order, shared with rows the caller emits itself. */
   readonly ordinal: (nativeItemId: string) => number;
   readonly pendingBackgroundTasks: () => ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
@@ -1084,7 +1090,9 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       agent.status = status;
       agent.completedAt = yield* DateTime.now;
       agent.result =
-        (status === "failed" ? agent.lane.failure : undefined) ?? agent.lane.lastMessage ?? null;
+        (status === "failed" ? agent.lane.failure?.message : undefined) ??
+        agent.lane.lastMessage ??
+        null;
       runningSubagents.delete(agent.nodeId);
       yield* writeAgent(agent);
     },
@@ -1190,7 +1198,10 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     yield* closeMessage(lane);
     lane.failure =
       str(message, "stopReason") === "error"
-        ? (str(message, "errorMessage") ?? "oh-my-pi reported a model error.")
+        ? {
+            message: str(message, "errorMessage") ?? "oh-my-pi reported a model error.",
+            httpStatus: num(message, "errorStatus"),
+          }
         : undefined;
     yield* addUsage(lane, message);
   });
@@ -1270,7 +1281,10 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
           return yield* endRetry(lane, "completed");
         }
         const error = str(event, "finalError");
-        lane.failure = error ?? lane.failure ?? lane.retry?.failure.message;
+        const message = error ?? lane.failure?.message ?? lane.retry?.failure.message;
+        if (message !== undefined) {
+          lane.failure = { message, httpStatus: lane.failure?.httpStatus };
+        }
         if (lane.retry !== undefined && error !== undefined) {
           lane.retry = { ...lane.retry, failure: failureFor(error, false) };
         }

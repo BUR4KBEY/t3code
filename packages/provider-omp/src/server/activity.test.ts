@@ -356,7 +356,7 @@ live(
         delayMs: 5,
         errorMessage: "529",
       });
-      expect(activity.failure()).toBe("529 overloaded");
+      expect(activity.failure()?.message).toBe("529 overloaded");
       expect(rows()).toMatchObject([{ type: "error", status: "running" }]);
 
       yield* send(
