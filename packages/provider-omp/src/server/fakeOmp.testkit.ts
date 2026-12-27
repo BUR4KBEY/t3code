@@ -2,6 +2,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,6 +37,7 @@ interface FakeOmpEntry {
   readonly type: string;
   readonly id: string;
   readonly parentId: string | null;
+  readonly timestamp?: string;
   readonly message?: FakeOmpMessage;
 }
 
@@ -156,11 +158,12 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
       const id = `model-${++sequence}`;
       return createSession([{ type: "model_change", id, parentId: null }], id);
     };
-    const append = (session: FakeOmpSession, message: FakeOmpMessage) => {
+    const append = Effect.fnUntraced(function* (session: FakeOmpSession, message: FakeOmpMessage) {
       const id = `entry-${++sequence}`;
-      session.entries.push({ type: "message", id, parentId: session.leafId, message });
+      const timestamp = DateTime.formatIso(yield* DateTime.now);
+      session.entries.push({ type: "message", id, parentId: session.leafId, timestamp, message });
       session.leafId = id;
-    };
+    });
     const findSession = (ref: unknown) =>
       [...sessions.values()].find((session) => session.file === ref || session.id === ref);
     const pathTo = (session: FakeOmpSession, leafId: string | null) => {
@@ -216,7 +219,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         updates: ReadonlyArray<OmpRecord> = [],
       ) {
         const messageId = `msg-${++sequence}`;
-        append(s.session, body);
+        yield* append(s.session, body);
         yield* emit(
           { type: "message_start", message: body, messageId },
           ...updates.map((assistantMessageEvent) => ({

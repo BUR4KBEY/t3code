@@ -1351,6 +1351,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           function* ({ providerThread, target, providerThreadTurns }) {
             const thread = yield* register(providerThread.appThreadId ?? threadId, providerThread);
             const entryId = yield* firstDiscarded(
+              connection,
               thread,
               providerThreadTurns,
               target.type === "thread_start" ? 0 : target.providerTurn.ordinal,
@@ -1388,10 +1389,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             const target = turns.find((t) => t.id === fork.providerTurnId);
             if (fork.providerTurnId && !target)
               return yield* protocolError("Unknown omp fork point");
-            const boundary = target && (yield* firstDiscarded(source, turns, target.ordinal));
             const copy = yield* copySession(file);
             yield* Effect.gen(function* () {
               yield* switchTo(copy, fork.modelSelection ?? input.modelSelection);
+              const boundary =
+                target && (yield* firstDiscarded(connection, source, turns, target.ordinal));
               const head = source.nativeConversationHeadRef?.nativeId;
               if (boundary) yield* rewindBefore(boundary);
               else if (head) {

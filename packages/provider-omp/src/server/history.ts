@@ -118,23 +118,33 @@ export const readSnapshot = Effect.fn("Omp.readSnapshot")(function* (
   };
 });
 
-/** The first message of the turns after `keep`. A running turn has not learned its own yet. */
+/**
+ * The first message of the turns after `keep`, on the branch omp has open. A running turn has not
+ * learned its own yet.
+ */
 export const firstDiscarded = Effect.fn("Omp.firstDiscarded")(function* (
+  connection: OmpConnection,
   thread: OrchestrationV2ProviderThread,
   turns: readonly OrchestrationV2ProviderTurn[],
   keep: number,
 ) {
-  const boundary = turns
-    .filter(
-      (turn) => turn.ordinal > keep && turn.nativeTurnRef !== null && turn.status !== "running",
-    )
-    .sort((a, b) => a.ordinal - b.ordinal)[0];
+  const known = turns
+    .filter((turn) => turn.nativeTurnRef !== null && turn.status !== "running")
+    .sort((a, b) => a.ordinal - b.ordinal);
+  const index = known.findIndex((turn) => turn.ordinal > keep);
+  const boundary = known[index];
   if (!boundary) return undefined;
-  if (
-    boundary.nativeTurnRef?.strength !== "strong" ||
-    !boundary.nativeTurnRef.nativeId ||
-    boundary.nativeThreadRef?.nativeId !== thread.nativeThreadRef?.nativeId
-  )
+  if (boundary.nativeThreadRef?.nativeId !== thread.nativeThreadRef?.nativeId)
     return yield* invalidHistory();
-  return boundary.nativeTurnRef.nativeId;
+  if (boundary.nativeTurnRef?.strength === "strong" && boundary.nativeTurnRef.nativeId)
+    return boundary.nativeTurnRef.nativeId;
+  // omp died in that turn, so nobody read where it began: with the first message after the turn
+  // before it, or none if omp saved nothing more. Both clocks are this machine's.
+  const last = known[index - 1]?.completedAt;
+  const from = last ? DateTime.add(last, { milliseconds: 1 }) : boundary.startedAt;
+  if (!from) return yield* invalidHistory();
+  const { messages } = yield* readBranch(connection);
+  return messages.find(
+    ({ timestamp }) => timestamp && Date.parse(timestamp) >= DateTime.toEpochMillis(from),
+  )?.id;
 });
