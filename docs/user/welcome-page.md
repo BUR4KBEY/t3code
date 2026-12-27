@@ -33,7 +33,7 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Con
 
 ## Projects and conversation import
 
-T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
+T3 Code scans directories used by Claude Code, Codex, Pi, and oh-my-pi (turn on Pi or oh-my-pi under **Add more agents** to include their sessions).
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
 - Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
