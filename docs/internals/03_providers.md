@@ -120,9 +120,23 @@ Traps that have broken multiple adapters:
 
 Use `--mode rpc-ui` for threads: `rpc` alone has no tool UI for `ask`. A prompt acknowledgement
 does not mean completion, except for a local command that explicitly reports `agentInvoked: false`.
-Match `prompt_result` by id, including steers. A yield can leave background work that starts another
-agent run without a new prompt. Wait for `session_settled` in that case, but ignore a late settlement
-from a previous turn while a prompt ticket is outstanding.
+Match `prompt_result` by id, including steers.
+
+A turn ends when omp yields: every prompt has its `prompt_result` and no run is live. Do not wait for
+`session_settled`, which background jobs hold back, and do not let a late one from an earlier turn end
+a newer turn. Jobs and subagents that run on keep reporting to the turn that started them.
+
+omp also starts runs without a prompt, for example when a job or a named service ends or another omp
+instance writes to it. Each becomes a T3 turn through `ProviderContinuationRequests`: its frames wait
+until that turn starts, and no prompt is sent. A user turn that starts first takes the run over, so
+prompts always carry a `streamingBehavior`; omp refuses a plain one while it runs.
+
+- **A steer is read when omp records it as a user message**, long before its `prompt_result`. Frames
+  name no prompt there, and the text can be rewritten, so match in send order.
+- **An abort leaves background jobs running**, and RPC has no command to end them. Stop also sends
+  `/jobs kill all`, because T3's Stop ends the thread's background work.
+- **`switch_session` reports success for a missing file** and opens an empty session. Check the file
+  first. omp writes it with the first reply, so an earlier thread has a valid path and no file.
 
 Keep existing ACP Registry instances separate. Their saved session references and driver identity
 are not interchangeable with an `omp` RPC session, even though both read the same usage files.
