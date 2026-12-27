@@ -1,4 +1,5 @@
 import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type {
   OrchestrationV2ProviderFailure,
@@ -52,13 +53,13 @@ import type { OmpSettings } from "../settings.ts";
 import { makeOmpActivity, type OmpActivity } from "./activity.ts";
 import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from "./capabilities.ts";
 import { makeOmpDialogs } from "./dialogs.ts";
-import { firstDiscarded, nativeRef, readBranch, readSnapshot } from "./history.ts";
+import { firstDiscarded, nativeRef, readBranch, readSessionId, readSnapshot } from "./history.ts";
 import {
   decodeOmpUsageReport,
   OMP_USAGE_STATUS_KEY,
   prepareOmpIntegration,
 } from "./integration.ts";
-import { applyOmpModel, ompLaunchArgs } from "./launch.ts";
+import { activeModel, applyOmpModel, ompForkArgs, ompLaunchArgs, selectedModel } from "./launch.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { parseOmpCommands } from "./status.ts";
 
@@ -90,6 +91,11 @@ interface ActiveTurn {
 
 /** The one command that ends omp's background jobs. An abort leaves them running. */
 const KILL_JOBS = "/jobs kill all";
+
+/** omp cannot open the session on the model it was asked, or saved, to use. */
+const isModelUnusable = (cause: { readonly _tag: string }) =>
+  cause._tag === "OmpRpcError" &&
+  /^(?:Could not restore model|Model not found:|No API key for)/u.test(str(cause, "detail") ?? "");
 
 /** The agent finished its turn. omp also ends a run it goes on with itself, such as a retry. */
 const yields = (event: Frame) =>
@@ -272,7 +278,14 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         turn: () => active?.input ?? null,
         ordinal: (id) => active!.activity.ordinal(id),
       }).pipe(Effect.provideService(IdAllocator.IdAllocatorV2, ids));
-      yield* Effect.addFinalizer(() => dialogs.cancel);
+      // omp killed inside a tool call saves a turn that model providers can refuse on resume, so
+      // let it record the abort first.
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => (active || wake ? abort(2000) : Effect.void)).pipe(
+          Effect.ignore,
+          Effect.andThen(dialogs.cancel),
+        ),
+      );
       const updateSession = Effect.fn("Omp.updateSession")(function* (
         status: OrchestrationV2ProviderSession["status"],
         lastError: string | null = null,
@@ -403,13 +416,56 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           // `--add-dir` reaches only the session omp started with.
           yield* setFolders(folders, []);
         }
-        return yield* state();
+        const live = yield* state();
+        liveFile = str(live, "sessionFile");
       });
-      const switchTo = Effect.fn("Omp.switchTo")(function* (file: string) {
-        const result = yield* transition({ type: "switch_session", sessionPath: file });
-        if (str(result, "sessionFile") !== file)
-          return yield* protocolError("omp opened a different session");
-        return result;
+      const switchTo = Effect.fn("Omp.switchTo")(function* (file: string, picked: ModelSelection) {
+        const inUse = new Adapter.ProviderAdapterThreadInUseError({
+          driver,
+          providerThreadId: ids.derive.providerThread({ driver, nativeThreadId: file }),
+          detail:
+            "This conversation is open in another omp process, such as a terminal. Close it there, then send your message again.",
+          cause: protocolError("Another process holds the omp session"),
+        });
+        const id = yield* readSessionId(file).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+        const isHeld = connection.request({ type: "get_session_lease", sessionIds: [id] }).pipe(
+          Effect.map((lease) => {
+            const held = field(lease, "held");
+            return Array.isArray(held) && held.includes(id);
+          }),
+          Effect.orElseSucceed(() => false),
+        );
+        // omp goes on in a full copy of a session another process holds. A process that just ended
+        // takes a moment to let go of it.
+        for (let tries = 0; id !== undefined && (yield* isHeld); tries += 1) {
+          if (tries === 20) return yield* inUse;
+          yield* Effect.sleep("100 millis");
+        }
+        const open = (model?: { readonly provider: string; readonly modelId: string }) =>
+          transition({ type: "switch_session", sessionPath: file, ...model });
+        // omp refuses a session whose saved model is gone. The next turn sets its model anyway.
+        yield* open().pipe(
+          Effect.catchIf(isModelUnusable, () => open(selectedModel(picked, baseline))),
+          Effect.catchIf(isModelUnusable, () => open(activeModel(baseline))),
+        );
+        if (liveFile !== file) return yield* inUse;
+      });
+      /** omp saves a move only with its next entry. Clearing `dropped`'s label adds one. */
+      const navigate = Effect.fn("Omp.navigate")(function* (entryId: string, dropped: string) {
+        yield* transition({ type: "navigate_tree", entryId, summarize: false });
+        yield* connection.request({ type: "set_label", entryId: dropped });
+      });
+      const rewindBefore = Effect.fn("Omp.rewindBefore")(function* (entryId: string) {
+        const { messages } = yield* readBranch(connection);
+        const index = messages.findIndex((message) => message.id === entryId);
+        // omp drops a user message it is sent to, but keeps any other. A turn it started
+        // itself begins with one of those, so go to the message before it.
+        const target = messages[index]?.role === "user" ? messages[index] : messages[index - 1];
+        if (!target || (target.id !== entryId && target.role === "user"))
+          return yield* protocolError("The point to go back to is not on this omp branch");
+        yield* navigate(target.id, entryId);
       });
       const freshThread = Effect.fn("Omp.freshThread")(function* (
         appThreadId: ThreadId,
@@ -559,7 +615,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         }
       });
 
-      const abort = () => connection.request({ type: "abort_and_restore_queue" }, 5000);
+      const abort = (timeoutMs = 5000) =>
+        connection.request({ type: "abort_and_restore_queue" }, timeoutMs);
       const dropWake = Effect.suspend(() => {
         const edge = wake?.frames.findLast(
           (frame) => frame["type"] === "agent_start" || yields(frame),
@@ -718,13 +775,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const register = Effect.fn("Omp.register")(function* (
         id: ThreadId,
         existing?: Thread,
-        { forceNew = false, mustExist = input.requireExistingSession === true } = {},
+        {
+          forceNew = false,
+          mustExist = input.requireExistingSession === true,
+          picked = input.modelSelection,
+        } = {},
       ) {
         if (active) return yield* protocolError("Cannot change an active omp session");
         const requested =
           existing?.nativeThreadRef?.nativeId ?? (loaded ? undefined : input.initialNativeThreadId);
         if (forceNew || (!requested && loaded && loaded.appThreadId !== id)) {
-          liveFile = str(yield* transition({ type: "new_session" }), "sessionFile");
+          yield* transition({ type: "new_session" });
         } else if (requested && requested !== liveFile) {
           // omp opens a missing file as a new, empty session without saying so.
           if (
@@ -732,7 +793,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             !(yield* fs.exists(requested).pipe(Effect.orElseSucceed(() => false)))
           )
             return yield* protocolError(`The omp session file is gone: ${requested}`);
-          liveFile = str(yield* switchTo(requested), "sessionFile");
+          yield* switchTo(requested, picked);
         }
         if (!liveFile) return yield* protocolError("omp returned no session file");
         const thread = existing ?? (yield* freshThread(id, liveFile));
@@ -753,6 +814,27 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         };
         return loaded;
       });
+      /** Copies a session with a process of its own, since the source's process may hold it. */
+      const copySession = Effect.fn("Omp.copySession")(function* (file: string) {
+        const copier = yield* makeOmpConnection({
+          command: config.binaryPath || "omp",
+          args: yield* ompForkArgs(config, file),
+          env: integration.env,
+          cwd,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const copy = str(yield* copier.request({ type: "get_state" }), "sessionFile");
+        if (!copy || copy === file) return yield* protocolError("omp did not create a fork");
+        return copy;
+      }, Effect.scoped);
+      const discardCopy = Effect.fn("Omp.discardCopy")(
+        function* (copy: string) {
+          if (liveFile === copy) yield* transition({ type: "new_session" }).pipe(Effect.ignore);
+          yield* fs.remove(copy, { force: true });
+          // omp keeps a session's artifacts in the folder beside its file.
+          yield* fs.remove(copy.replace(/\.jsonl$/u, ""), { recursive: true, force: true });
+        },
+        Effect.ignore({ log: true }),
+      );
       const payload = Effect.fn("Omp.payload")(function* ({
         text,
         attachments,
@@ -925,19 +1007,21 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               cause._tag === "OmpRpcError" ? asProtocolError(cause) : cause,
             ),
           ),
-        resumeThread: ({ providerThread, threadId: id, importedNativeSession }) =>
+        resumeThread: ({ providerThread, threadId: id, importedNativeSession, modelSelection }) =>
           register(id ?? providerThread.appThreadId ?? threadId, providerThread, {
             mustExist: importedNativeSession || input.requireExistingSession,
+            picked: modelSelection,
           }).pipe(
             lock.withPermit,
-            Effect.mapError(
-              (cause) =>
-                new Adapter.ProviderAdapterResumeThreadError({
-                  driver,
-                  providerSessionId,
-                  providerThreadId: providerThread.id,
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterThreadInUseError"
+                ? cause
+                : new Adapter.ProviderAdapterResumeThreadError({
+                    driver,
+                    providerSessionId,
+                    providerThreadId: providerThread.id,
+                    cause,
+                  }),
             ),
           ),
         startTurn,
@@ -1044,17 +1128,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               providerThreadTurns,
               target.type === "thread_start" ? 0 : target.providerTurn.ordinal,
             );
-            if (entryId) {
-              const { messages } = yield* readBranch(connection);
-              const index = messages.findIndex((message) => message.id === entryId);
-              // omp drops a user message it is sent to, but keeps any other. A turn it started
-              // itself begins with one of those, so go to the message before it.
-              const target =
-                messages[index]?.role === "user" ? messages[index] : messages[index - 1];
-              if (!target || (target.id !== entryId && target.role === "user"))
-                return yield* protocolError("omp rollback point is not on this branch");
-              yield* transition({ type: "navigate_tree", entryId: target.id, summarize: false });
-            }
+            if (entryId) yield* rewindBefore(entryId);
             const snapshot = yield* readSnapshot(
               connection,
               { ...thread, contextUsage: null, updatedAt: yield* DateTime.now },
@@ -1079,30 +1153,28 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         ),
         forkThread: Effect.fn("Omp.forkThread")(
           function* (fork) {
-            const source = yield* register(
-              fork.sourceProviderThread.appThreadId ?? threadId,
-              fork.sourceProviderThread,
-            );
-            let entryId: string | undefined;
-            if (fork.providerTurnId) {
-              const turns = fork.sourceProviderTurns ?? [];
-              const target = turns.find((t) => t.id === fork.providerTurnId);
-              if (!target) return yield* protocolError("Unknown omp fork point");
-              const boundary = yield* firstDiscarded(source, turns, target.ordinal);
-              if (boundary) {
-                const { messages } = yield* readBranch(connection);
-                const index = messages.findIndex((m) => m.id === boundary);
-                if (index < 1) return yield* protocolError("omp fork point is not on this branch");
-                entryId = messages[index - 1]!.id;
+            if (active) return yield* protocolError("Cannot change an active omp session");
+            const source = fork.sourceProviderThread;
+            const file = source.nativeThreadRef?.nativeId;
+            if (!file) return yield* protocolError("The thread to fork has no omp session");
+            const turns = fork.sourceProviderTurns ?? [];
+            const target = turns.find((t) => t.id === fork.providerTurnId);
+            if (fork.providerTurnId && !target)
+              return yield* protocolError("Unknown omp fork point");
+            const boundary = target && (yield* firstDiscarded(source, turns, target.ordinal));
+            const copy = yield* copySession(file);
+            yield* Effect.gen(function* () {
+              yield* switchTo(copy, fork.modelSelection ?? input.modelSelection);
+              const head = source.nativeConversationHeadRef?.nativeId;
+              if (boundary) yield* rewindBefore(boundary);
+              else if (head) {
+                // The source may be in a turn, which the copy then holds a part of.
+                const [unfinished] = (yield* readBranch(connection, head)).messages;
+                if (unfinished) yield* navigate(head, unfinished.id);
               }
-            }
-            const result = yield* transition({ type: "fork", ...(entryId ? { entryId } : {}) });
-            const file = str(result, "sessionFile");
-            if (!file || file === liveFile)
-              return yield* protocolError("omp did not create a fork");
-            liveFile = file;
+            }).pipe(Effect.onError(() => discardCopy(copy)));
             loaded = {
-              ...(yield* freshThread(fork.targetThreadId, file)),
+              ...(yield* freshThread(fork.targetThreadId, copy)),
               ownerNodeId: fork.ownerNodeId ?? null,
               forkedFrom: {
                 providerThreadId: source.id,

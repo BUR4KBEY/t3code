@@ -7,7 +7,10 @@ import type {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { contentText } from "./activityItems.ts";
 import { OMP_PROVIDER as driver } from "./capabilities.ts";
 import { field, str, type OmpConnection, OmpRpcError } from "./rpc.ts";
@@ -16,6 +19,27 @@ export const nativeRef = (nativeId: string) => ({ driver, nativeId, strength: "s
 
 const invalidHistory = () =>
   new OmpRpcError({ operation: "get_entries", detail: "Could not verify the active omp branch" });
+
+const HEADER_BYTES = 64 * 1024;
+const decodeHeader = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.Literal("session"), id: Schema.String })),
+);
+
+/** The id in a session file's header, which can differ from the one in its name. */
+export const readSessionId = Effect.fn("Omp.readSessionId")(
+  function* (file: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const head = yield* fs
+      .stream(file, { bytesToRead: HEADER_BYTES })
+      .pipe(Stream.decodeText, Stream.mkString);
+    for (const line of head.split("\n", 3)) {
+      const header = decodeHeader(line);
+      if (Option.isSome(header)) return header.value.id;
+    }
+    return undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 /** get_entries is append order, including discarded branches. Follow parents from the active leaf. */
 export const readBranch = Effect.fn("Omp.readBranch")(function* (
@@ -94,14 +118,16 @@ export const readSnapshot = Effect.fn("Omp.readSnapshot")(function* (
   };
 });
 
-/** navigate_tree on a user message discards that input; fork instead includes the named message. */
+/** The first message of the turns after `keep`. A running turn has not learned its own yet. */
 export const firstDiscarded = Effect.fn("Omp.firstDiscarded")(function* (
   thread: OrchestrationV2ProviderThread,
   turns: readonly OrchestrationV2ProviderTurn[],
   keep: number,
 ) {
   const boundary = turns
-    .filter((turn) => turn.ordinal > keep && turn.nativeTurnRef !== null)
+    .filter(
+      (turn) => turn.ordinal > keep && turn.nativeTurnRef !== null && turn.status !== "running",
+    )
     .sort((a, b) => a.ordinal - b.ordinal)[0];
   if (!boundary) return undefined;
   if (

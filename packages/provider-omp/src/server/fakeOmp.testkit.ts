@@ -134,6 +134,8 @@ export interface FakeOmpOptions {
 export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
   Effect.sync(() => {
     const sessions = new Map<string, FakeOmpSession>();
+    /** What each live process has open. omp lets one process at a time write a session. */
+    const open = new Set<{ session: FakeOmpSession }>();
     const requests: Array<OmpRecord> = [];
     const processes: Array<FakeOmpProcess> = [];
     let sequence = 0;
@@ -186,6 +188,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           forkedFrom === undefined
             ? (findSession(option("--resume") ?? option("--session")) ?? createEmptySession())
             : createSession(pathTo(forkedFrom, forkedFrom.leafId), forkedFrom.leafId),
+        name: undefined as string | undefined,
         model: option("--model"),
         thinkingLevel: option("--thinking") ?? "off",
         running: false,
@@ -194,6 +197,9 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         openPrompts: [] as Array<unknown>,
         stdin: "",
       };
+      open.add(s);
+      const isHeldElsewhere = (session: FakeOmpSession) =>
+        [...open].some((other) => other !== s && other.session === session);
       const decoder = new TextDecoder();
 
       const emit = Effect.fn("FakeOmp.emit")(function* (...records: ReadonlyArray<OmpRecord>) {
@@ -201,6 +207,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           yield* Queue.offer(stdout, new TextEncoder().encode(`${encodeJsonLine(record)}\n`));
       });
       const exit = Effect.fn("FakeOmp.exit")(function* (code: number) {
+        open.delete(s);
         yield* Deferred.succeed(exitCode, ChildProcessSpawner.ExitCode(code));
         yield* Queue.end(stdout);
       });
@@ -255,6 +262,10 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         return emit(omp.agentStart);
       });
       const process: FakeOmpProcess = { args, emit, say, startRun, endRun, crash: exit(1) };
+      yield* Effect.addFinalizer(() => {
+        processes.splice(processes.indexOf(process), 1);
+        return exit(0);
+      });
 
       const respond = (record: OmpRecord): OmpRecord => {
         const base = { id: record.id, type: "response", command: record.type, success: true };
@@ -277,6 +288,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
                 hasPendingAsyncWork: !s.running && !s.settled,
                 sessionFile: s.session.file,
                 sessionId: s.session.id,
+                ...(s.name === undefined ? {} : { sessionName: s.name }),
                 messageCount: s.session.entries.filter(({ type }) => type === "message").length,
                 queuedMessageCount: 0,
                 queuedMessages: { steering: [], followUp: [] },
@@ -286,6 +298,24 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "set_model":
             s.model = `${String(record.provider)}/${String(record.modelId)}`;
             return { ...base, data: { provider: record.provider, id: record.modelId } };
+          case "set_session_name":
+            s.name = String(record.name);
+            return base;
+          case "set_label": {
+            const id = `label-${++sequence}`;
+            s.session.entries.push({ type: "label", id, parentId: s.session.leafId });
+            s.session.leafId = id;
+            return base;
+          }
+          case "get_session_lease": {
+            const held = [...open].map(({ session }) => session.id);
+            const ids = Array.isArray(record.sessionIds) ? record.sessionIds : [];
+            return { ...base, data: { held: ids.filter((id) => held.includes(id)), unknown: [] } };
+          }
+          case "resume":
+            return s.session.entries.some(({ type }) => type === "message")
+              ? base
+              : fail("Nothing to resume");
           case "set_thinking_level":
             s.thinkingLevel = String(record.level);
             return base;
@@ -317,6 +347,12 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
             return { ...base, data: { cancelled: false } };
           case "switch_session": {
             const target = findSession(record.sessionPath);
+            if (target !== undefined && isHeldElsewhere(target)) {
+              s.session = createSession(target.entries, target.entries.at(-1)?.id ?? null);
+              return { ...base, data: { cancelled: false } };
+            }
+            // The file does not name the head: omp takes its last entry.
+            if (target !== undefined) target.leafId = target.entries.at(-1)?.id ?? null;
             // omp starts an empty session at a path it does not find, and reports success.
             s.session = target ?? { ...createEmptySession(), file: String(record.sessionPath) };
             return { ...base, data: { cancelled: false } };
@@ -369,6 +405,11 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         yield* emit(response);
         if (isAbort && !s.settled) yield* settlePrompts({ status: "aborted" });
         if (response.success !== true || response.data !== undefined) return;
+        if (record.type === "resume") {
+          yield* startRun;
+          yield* say("Continued");
+          return yield* endRun();
+        }
         if (record.type !== "prompt" && record.type !== "steer") return;
 
         if (record.type === "prompt") s.openPrompts.push(record.id);
@@ -433,8 +474,9 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
       requestsOf: (...types: ReadonlyArray<string>) =>
         requests.filter((record) => types.includes(String(record.type))),
       hasSession: (file: string) => sessions.has(file),
+      sessionId: (file: string) => sessions.get(file)?.id,
       deleteSession: (file: string) => void sessions.delete(file),
-      /** The newest spawned process. */
+      /** The newest process whose session is open. */
       process: () => processes.at(-1)!,
       /** User message texts on each session's active branch, one list per session that has any. */
       userTexts: () =>
@@ -451,6 +493,7 @@ export interface FakeOmp {
   readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly requestsOf: (...types: readonly string[]) => OmpRecord[];
   readonly hasSession: (file: string) => boolean;
+  readonly sessionId: (file: string) => string | undefined;
   readonly deleteSession: (file: string) => void;
   readonly process: () => FakeOmpProcess;
   readonly userTexts: () => string[][];
@@ -479,5 +522,17 @@ export const makeFakeOmpAdapter = (
       ...fs,
       exists: (file) =>
         file.startsWith("/fake/") ? Effect.succeed(fake.hasSession(file)) : fs.exists(file),
+      stream: (file, options) =>
+        file.startsWith("/fake/")
+          ? Stream.make(
+              new TextEncoder().encode(
+                `${encodeJsonLine({ type: "session", id: fake.sessionId(file) })}\n`,
+              ),
+            )
+          : fs.stream(file, options),
+      remove: (file, options) =>
+        file.startsWith("/fake/")
+          ? Effect.sync(() => fake.deleteSession(file))
+          : fs.remove(file, options),
     })),
   );

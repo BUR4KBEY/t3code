@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CheckpointId } from "@t3tools/contracts/baseSchemas";
+import { CheckpointId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
@@ -454,6 +455,20 @@ describe("OmpAdapter stop", () => {
     }),
   );
 
+  ompTest("lets omp record the abort when its session closes mid-turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp({ onPrompt: (_record, process) => process.say("Working") });
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.startTurn("Long task");
+        yield* awaitText(harness, "Working");
+      }).pipe(Effect.scoped);
+      assert.lengthOf(fake.requestsOf("abort_and_restore_queue"), 1);
+    }),
+  );
+
   ompTest("ends the jobs a finished turn left behind and keeps the process", () =>
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
@@ -600,6 +615,110 @@ describe("OmpAdapter sessions", () => {
         "Four",
       ]);
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("keeps a rollback when omp dies before the next prompt", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp();
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      const saved = yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.turn("Kept");
+        const providerTurn = harness.providerTurns()[0]!;
+        yield* thread.turn("Dropped");
+        const snapshot = yield* thread.rollback({
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:1"),
+          appRunOrdinal: 1,
+          providerTurn,
+        });
+        yield* fake.process().crash;
+        return snapshot.providerThread;
+      }).pipe(Effect.scoped);
+
+      const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+      const thread = yield* harness.ensureThread({ existingProviderThread: saved });
+      yield* thread.resume();
+      yield* thread.turn("Next", { runOrdinal: 2 });
+      assert.deepEqual(fake.userTexts(), [["Kept", "Next"]]);
+    }),
+  );
+
+  ompTest("forks a session its own process still writes, and refuses to open it twice", () =>
+    Effect.gen(function* () {
+      const { adapter, fake, harness, thread } = yield* openThread({
+        onPrompt: (record, process) =>
+          record.message === "Long task"
+            ? process.say("Working")
+            : process
+                .say(`Reply to: ${String(record.message)}`)
+                .pipe(Effect.andThen(process.endRun())),
+      });
+      yield* thread.turn("First");
+      const kept = harness.providerTurns()[0]!;
+      yield* thread.startTurn("Long task");
+      yield* awaitText(harness, "Working");
+      const source = thread.currentProviderThread();
+
+      const other = yield* AdapterHarness.open(adapter, {
+        model: "default",
+        providerSessionId: ProviderSessionId.make("omp-other"),
+      });
+      const resumed = yield* other.session
+        .resumeThread({ providerThread: source })
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* Fiber.join(resumed))._tag, "ProviderAdapterThreadInUseError");
+      assert.isEmpty(fake.requestsOf("switch_session"));
+
+      const targetThreadId = ThreadId.make("fork-target");
+      const forked = yield* other.session.forkThread({
+        sourceProviderThread: source,
+        sourceProviderTurns: harness.providerTurns(),
+        providerTurnId: kept.id,
+        targetThreadId,
+      });
+      const fork = yield* other.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: forked,
+      });
+      yield* fork.turn("In the fork");
+      assert.deepEqual(fake.userTexts(), [
+        ["First", "Long task"],
+        ["First", "In the fork"],
+      ]);
+    }),
+  );
+
+  ompTest("opens a session whose saved model is gone on the thread's model", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp({
+        respond: (record) =>
+          record.type === "switch_session" && record.modelId !== "two"
+            ? {
+                id: record.id,
+                type: "response",
+                command: "switch_session",
+                success: false,
+                error: "Could not restore model acme/gone",
+              }
+            : undefined,
+      });
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      const saved = yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.turn("Before");
+        return thread.currentProviderThread();
+      }).pipe(Effect.scoped);
+      const harness = yield* AdapterHarness.open(adapter, { model: "acme/two" });
+      yield* harness.session.resumeThread({ providerThread: saved });
+      assert.deepInclude(fake.requestsOf("switch_session").at(-1), {
+        provider: "acme",
+        modelId: "two",
+      });
     }),
   );
 

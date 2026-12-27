@@ -206,6 +206,31 @@ export const ompToollessArgs = Effect.fn("OmpLaunch.ompToollessArgs")(function* 
 });
 
 /**
+ * Arguments of a short-lived omp process that copies a saved session into a new one. Only this start
+ * option copies a session another process holds, and it works in the folder omp runs in.
+ */
+export const ompForkArgs = Effect.fn("OmpLaunch.ompForkArgs")(function* (
+  settings: Pick<OmpSettings, "launchArgs">,
+  sessionFile: string,
+): Effect.fn.Return<ReadonlyArray<string>, OmpRpcError> {
+  const flags = yield* parseLaunchArgs(settings.launchArgs);
+  return [
+    "--mode",
+    "rpc",
+    "--allow-home",
+    ...flags
+      .filter(([flag]) => {
+        const name = flagName(flag!);
+        return TOOLLESS_FLAGS[name] || name === "--session-dir";
+      })
+      .flat(),
+    "--no-tools",
+    "--fork",
+    sessionFile,
+  ];
+});
+
+/**
  * Arguments of a short-lived omp process that only manages accounts. omp quits at startup without a
  * usable model, but takes one named in full without checking its sign-in, so this runs signed out.
  * shortcut: fails if omp's `disabledProviders` has `openai`, or omp drops this model; pick another then.
@@ -252,7 +277,7 @@ export const OMP_THINKING_LABELS: Readonly<Record<string, string>> = {
   persistent: "Persistent",
 };
 
-function activeModel(state: unknown) {
+export function activeModel(state: unknown) {
   const model = field(state, "model");
   const provider = str(model, "provider");
   const modelId = str(model, "id");
@@ -267,26 +292,29 @@ function parseModelSlug(slug: string) {
     : { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
 }
 
+export const selectedModel = (selection: ModelSelection, baseline: unknown) =>
+  selection.model === "default" ? activeModel(baseline) : parseModelSlug(selection.model);
+
 /**
- * Puts the session on the selected model, thinking level and speed. `baseline` is `get_state` from
- * the start of the session: "default" and an unset thinking level go back to it. Compares with the
- * live state, since `/model`, `/effort` and `/fast` change it too and `set_model` resets the
- * provider's session even for the same model.
+ * Puts the session on the selected model, thinking level and speed, and returns omp's state after
+ * it. `baseline` is `get_state` from the start of the session: "default" and an unset thinking level
+ * go back to it. Compares with the live state, since `/model`, `/effort` and `/fast` change it too
+ * and `set_model` resets the provider's session even for the same model.
  */
 export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
   connection: Pick<OmpConnection, "request">,
   selection: ModelSelection,
   baseline: unknown,
-): Effect.fn.Return<void, OmpRpcError> {
-  const isDefault = selection.model === "default";
-  const target = isDefault ? activeModel(baseline) : parseModelSlug(selection.model);
-  if (target === undefined && !isDefault) {
+): Effect.fn.Return<unknown, OmpRpcError> {
+  const target = selectedModel(selection, baseline);
+  if (target === undefined && selection.model !== "default") {
     return yield* new OmpRpcError({
       operation: "set_model",
       detail: `Model '${selection.model}' must use the provider/model format.`,
     });
   }
   let state = yield* connection.request({ type: "get_state" });
+  let changed = false;
   const active = activeModel(state);
   if (
     target !== undefined &&
@@ -306,6 +334,7 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
     level !== str(state, "configuredThinkingLevel")
   ) {
     yield* connection.request({ type: "set_thinking_level", level });
+    changed = true;
   }
 
   // Clients leave the option out when it is off, so unset must turn the paid tier off.
@@ -315,5 +344,7 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
     !(fast && field(state, "fastModeSupported") === false)
   ) {
     yield* connection.request({ type: "set_fast_mode", enabled: fast });
+    changed = true;
   }
+  return changed ? yield* connection.request({ type: "get_state" }) : state;
 });
