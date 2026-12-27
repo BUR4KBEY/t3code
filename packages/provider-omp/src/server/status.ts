@@ -18,6 +18,7 @@ import {
   type ServerProviderDraft,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +33,14 @@ import type { OmpSettings } from "../settings.ts";
 import { type OmpLogins, readOmpLogins } from "./auth.ts";
 import { OMP_PROVIDER } from "./capabilities.ts";
 import { OMP_THINKING_LABELS, ompAccountArgs, ompToollessArgs } from "./launch.ts";
-import { field, makeOmpConnection, type OmpConnection, OmpRpcError, str } from "./rpc.ts";
+import {
+  field,
+  makeOmpConnection,
+  type OmpConnection,
+  ompExitReason,
+  OmpRpcError,
+  str,
+} from "./rpc.ts";
 
 const OMP_PRESENTATION = {
   displayName: "oh-my-pi",
@@ -346,10 +354,15 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
   if (Option.isNone(versionResult.success)) {
     return yield* failed("oh-my-pi is installed but `omp --version` timed out.", true);
   }
-  const version = parseCliVersionResult(versionResult.success.value);
+  const versionRun = versionResult.success.value;
+  const version = parseCliVersionResult(versionRun);
   if (version === null) {
+    const reason =
+      versionRun.code === 0
+        ? ""
+        : ` ${ompExitReason(versionRun.code, versionRun.stderr, yield* HostProcess.HomeDirectory)}`;
     return yield* failed(
-      "oh-my-pi is installed but `omp --version` did not report a version.",
+      `oh-my-pi is installed but \`omp --version\` did not report a version.${reason}`,
       true,
     );
   }
@@ -364,7 +377,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
       version,
       status: "ready",
       auth: { status: "unknown" },
-      message: "oh-my-pi is installed, but T3 Code could not read its models and commands.",
+      message: `oh-my-pi is installed, but T3 Code could not read its models and commands. ${detail}`,
     });
     // Without this, the registry would take "OMP default" as the whole list and drop the rest.
     return { ...snapshot, modelsIncomplete: true };

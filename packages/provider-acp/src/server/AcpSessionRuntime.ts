@@ -19,6 +19,7 @@ import * as EffectAcpClient from "effect-acp/client";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
+import { appendStderrTail, sanitizeStderrExcerpt } from "@t3tools/provider-core/server/stderr";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   trackAgentProcess,
@@ -29,7 +30,6 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
   extractModelConfigId,
@@ -413,7 +413,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           Effect.ignore,
           Effect.andThen(Ref.get(stderrTailRef)),
           Effect.map((tail) => {
-            const stderr = sanitizeAcpStderrExcerpt(tail, homeDirectory);
+            const stderr = sanitizeStderrExcerpt(tail, homeDirectory);
             return stderr.length === 0
               ? error
               : new EffectAcpErrors.AcpProcessExitedError({
@@ -573,7 +573,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
-      Ref.update(stderrTailRef, (current) => appendAcpStderrTail(current, chunk)).pipe(
+      Ref.update(stderrTailRef, (current) => appendStderrTail(current, chunk)).pipe(
         Effect.andThen(
           options.onStderr ? options.onStderr(chunk.slice(-maxStderrChunkLength)) : Effect.void,
         ),

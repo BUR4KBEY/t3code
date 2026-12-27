@@ -245,7 +245,8 @@ describe("omp discovery", () => {
         installed: true,
         status: "ready",
         modelsIncomplete: true,
-        message: "oh-my-pi is installed, but T3 Code could not read its models and commands.",
+        message:
+          "oh-my-pi is installed, but T3 Code could not read its models and commands. catalog is locked",
       });
     }),
   );

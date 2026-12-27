@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { sanitizeStderrExcerpt } from "./stderr.ts";
 
-describe("AcpStderr", () => {
+describe("sanitizeStderrExcerpt", () => {
   it("redacts home paths, pairing URLs, and tokens from stderr excerpts", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = sanitizeStderrExcerpt(
       [
         "Invalid project config at /Users/ada/.cursor/cli.json",
         "Authorization: Bearer secret-token-value",
@@ -28,7 +28,7 @@ describe("AcpStderr", () => {
   });
 
   it("redacts hyphenated OpenAI project keys and header credentials", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = sanitizeStderrExcerpt(
       [
         "openai=sk-proj-abcdefghijklmnopqrstuvwxyz012345",
         "svc=sk-svcacct-abcdefghijklmnopqrstuvwxyz012345",
@@ -52,7 +52,7 @@ describe("AcpStderr", () => {
   });
 
   it("redacts the whole key when its body contains underscores", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = sanitizeStderrExcerpt(
       [
         "anthropic=sk-ant-api03-AbCdEf_GhIjKlMnOpQr-StUvWx_yz0123456789-AA",
         "openai=sk-proj-AbCdEfGhIj_KlMnOpQrStUv-WxYz_0123456789",
