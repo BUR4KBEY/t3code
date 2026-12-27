@@ -76,6 +76,7 @@ const setup = Effect.gen(function* () {
   const activity = yield* makeOmpActivity({
     mcpSessions,
     shownPages: new Set(),
+    proposal: {},
     captureApp: ({ server, tool }) =>
       Deferred.await(appServer).pipe(
         Effect.as(

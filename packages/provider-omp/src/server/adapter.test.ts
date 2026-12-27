@@ -698,6 +698,39 @@ describe("OmpAdapter goals and loops", () => {
     }),
   );
 
+  const PLAN = { runtimePolicy: { interactionMode: "plan" as const } };
+
+  ompTest("sends the message a run of omp's own overtook while plan mode was starting", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread();
+      yield* fake.process().startRun;
+      yield* Queue.take(offers);
+      const { turn, terminal } = yield* thread.turn("Plan it", PLAN);
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(promptsOf(fake), ["/plan on", "Plan it"]);
+      assert.equal(harness.assistantText(turn), "Reply to: Plan it");
+    }),
+  );
+
+  ompTest("keeps a paused goal that plan mode cannot replace, and lets it be cleared", () =>
+    Effect.gen(function* () {
+      const live = { goal: goalAt("paused"), loop: null };
+      const { fake, thread } = yield* openThread({
+        respond: autonomous(live),
+        planRefusal: () => "Exit goal mode first.",
+      });
+      const { terminal } = yield* thread.turn("/goal Something else", PLAN);
+      assert.include(terminal.failure?.message, "Exit goal mode first.");
+      assert.isEmpty(fake.requestsOf("goal"));
+      assert.deepInclude(thread.currentProviderThread().goal, {
+        objective: "Ship it",
+        status: "paused",
+      });
+      yield* thread.turn("/goal clear", PLAN);
+      assert.deepEqual(promptsOf(fake), ["/plan on", "/goal drop"]);
+    }),
+  );
+
   ompTest("sends goal commands omp accepts in the state its goal is in", () =>
     Effect.gen(function* () {
       const live: Parameters<typeof autonomous>[0] = { goal: null, loop: null };
@@ -1139,6 +1172,142 @@ describe("OmpAdapter sessions", () => {
         "Four",
       ]);
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  /** omp proposes a plan, and says what it was told about it. */
+  const proposePlan: FakeOmpOptions = {
+    onPrompt: (record, process) =>
+      /^(?:\/plan )?Plan/.test(String(record.message))
+        ? process.emit(omp.planApproval("one"))
+        : process.say("Built").pipe(Effect.andThen(process.endRun())),
+    onUiResponse: (record, process) =>
+      process.say(`Answer: ${String(record.value)}`).pipe(Effect.andThen(process.endRun())),
+  };
+  const awaitApprovalRow = (harness: AdapterHarness.AdapterHarness) =>
+    harness.awaitMatchingEvent(
+      (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+    );
+  const PLAN = { runtimePolicy: { interactionMode: "plan" as const } };
+  const plansOf = (harness: AdapterHarness.AdapterHarness) => {
+    const plans = harness.eventsOf("plan.updated").map(({ plan }) => [plan.id, plan.status]);
+    return [...new Map(plans.map(([id, status]) => [id, status])).values()];
+  };
+  const noticesOf = (harness: AdapterHarness.AdapterHarness) =>
+    harness.turnItems().flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+
+  ompTest("shows a typed plan whole and leaves the decision to the user", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openThread(proposePlan);
+      const turn = yield* thread.startTurn("/plan Plan it");
+      const request = yield* turn.awaitRequest();
+      yield* awaitApprovalRow(harness);
+      const items = harness.turnItems();
+      const card = items.find((item) => item.type === "proposed_plan");
+      assert.equal(card?.markdown, "# Plan one");
+      const approval = items.find((item) => item.type === "approval_request");
+      assert.equal(approval?.prompt, 'Approve plan "demo" and start implementation?');
+      assert.isAbove(approval!.ordinal, card!.ordinal);
+      assert.equal(thread.currentProviderThread().nativeMetadata?.ompPlanMode, "user");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      yield* turn.awaitTerminal();
+      assert.equal(harness.assistantText(turn), "Answer: Approve and execute");
+      assert.deepEqual(plansOf(harness), ["completed"]);
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("says why it cannot show a plan, without the secrets in omp's own text", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openThread({
+        ...proposePlan,
+        planText: { problem: "large", text: "# Demo\nwith a $$A1:L$$" },
+      });
+      yield* thread.startTurn("/plan Plan it");
+      yield* awaitApprovalRow(harness);
+      const items = harness.turnItems();
+      assert.isUndefined(items.find((item) => item.type === "proposed_plan"));
+      const prompt = items.find((item) => item.type === "approval_request")?.prompt;
+      assert.include(prompt, "larger than 256 KB: /fake/one-plan.md");
+      assert.include(prompt, "with a $$A1:L$$");
+      assert.notInclude(prompt, "s3cret");
+    }),
+  );
+
+  ompTest("ends a requested plan's turn at the plan, and builds on the next message", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread(proposePlan);
+      const first = yield* thread.turn("Plan it", PLAN);
+      assert.equal(harness.assistantText(first.turn), "Answer: Refine plan");
+      assert.isEmpty(harness.eventsOf("runtime_request.updated"));
+      yield* thread.turn("Plan it again", PLAN);
+      assert.deepEqual(plansOf(harness), ["superseded", "active"]);
+      yield* thread.turn("Build it");
+      assert.deepEqual(
+        promptsOf(fake).filter((message) => !String(message).startsWith("/t3-plan ")),
+        ["/plan on", "Plan it", "Plan it again", "/plan off", "Build it"],
+      );
+      assert.lengthOf(noticesOf(harness), 1);
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("puts the user's plan mode back after omp reopens, and never builds without it", () =>
+    Effect.gen(function* () {
+      let refusal: string | undefined;
+      const fake = yield* makeFakeOmp({ planRefusal: () => refusal });
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      const saved = yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.turn("Before");
+        yield* thread.turn("/plan on");
+        yield* thread.turn("Still planning");
+        return thread.currentProviderThread();
+      }).pipe(Effect.scoped);
+      const sent = promptsOf(fake).length;
+
+      const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+      const thread = yield* harness.ensureThread({ existingProviderThread: saved });
+      yield* thread.resume();
+      refusal = "Exit goal mode first.";
+      const refused = yield* thread.turn("Next");
+      assert.equal(refused.terminal.status, "failed");
+      assert.include(refused.terminal.failure?.message, "Exit goal mode first.");
+      refusal = undefined;
+      yield* thread.turn("Next");
+      yield* thread.turn("And more");
+      yield* thread.turn("/plan off");
+      yield* thread.turn("Build");
+      assert.deepEqual(promptsOf(fake).slice(sent), [
+        "/plan on",
+        "/plan on",
+        "Next",
+        "And more",
+        "/plan off",
+        "Build",
+      ]);
+      assert.lengthOf(noticesOf(harness), 1);
+      assert.isUndefined(thread.currentProviderThread().nativeMetadata?.ompPlanMode);
+    }),
+  );
+
+  ompTest("leaves the card and no open request when a planning turn is stopped or omp dies", () =>
+    Effect.gen(function* () {
+      for (const end of ["stop", "crash"] as const) {
+        const { fake, harness, thread } = yield* openThread(proposePlan);
+        const turn = yield* thread.startTurn("/plan Plan it");
+        yield* turn.awaitRequest();
+        yield* end === "stop" ? turn.interrupt() : fake.process().crash;
+        const { status } = yield* turn.awaitTerminal();
+        assert.equal(status, end === "stop" ? "interrupted" : "failed");
+        assert.equal(
+          harness.eventsOf("runtime_request.updated").at(-1)?.runtimeRequest.status,
+          "cancelled",
+        );
+        assert.deepEqual(plansOf(harness), ["active"]);
+        assert.equal(thread.currentProviderThread().nativeMetadata?.ompPlanMode, "user");
+      }
     }),
   );
 

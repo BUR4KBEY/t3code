@@ -34,6 +34,9 @@ const setup = Effect.fnUntraced(function* (activeTurn: ProviderAdapterTurnInput 
     turn: () => activeTurn,
     ordinal: () => 101,
     toolNode: (id) => (id === "call" ? NodeId.make("call-node") : undefined),
+    readPlan: () => Effect.succeed(true),
+    showPlan: () => Effect.void,
+    planApproved: Effect.void,
   });
   const requests = () =>
     events.flatMap((event) =>

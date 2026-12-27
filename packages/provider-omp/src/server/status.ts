@@ -33,6 +33,7 @@ import type { OmpSettings } from "../settings.ts";
 import { type OmpLogins, readOmpLogins } from "./auth.ts";
 import { OMP_PROVIDER } from "./capabilities.ts";
 import { OMP_THINKING_LABELS, ompAccountArgs, ompToollessArgs } from "./launch.ts";
+import { OMP_PLAN_COMMAND } from "./plan.ts";
 import {
   field,
   makeOmpConnection,
@@ -205,7 +206,7 @@ export function parseOmpCommands(data: unknown): OmpCommands {
   const skills: Array<ServerProviderSkill> = [];
   for (const command of list(field(data, "commands"))) {
     const name = nonEmptyTrimmed(str(command, "name"));
-    if (name === undefined) continue;
+    if (name === undefined || name === OMP_PLAN_COMMAND) continue;
     const description = nonEmptyTrimmed(str(command, "description"));
     const skill = name.startsWith(SKILL_COMMAND_PREFIX)
       ? name.slice(SKILL_COMMAND_PREFIX.length)
