@@ -2205,6 +2205,8 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  /** The agent does nothing until this is answered, so a restart must ask again. Unset once the user dismisses it. */
+  untilAnswered: Schema.optionalKey(Schema.Boolean),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
@@ -4526,6 +4528,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    untilAnswered: Schema.optionalKey(Schema.Boolean),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */

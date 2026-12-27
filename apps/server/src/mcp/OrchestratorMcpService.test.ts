@@ -54,6 +54,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -2009,6 +2010,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         yield* TestClock.adjust(Duration.millis(1));
         assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
         assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
+
+        // An agent that stands still meanwhile asks without a limit, past the longest one there is.
+        const held = yield* service
+          .requestSecret(scope, {
+            label: "Token",
+            reason: "Connect the account.",
+            timeoutMs: 1_000,
+          })
+          .pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromWeb(
+                new Request("http://localhost/mcp", { headers: { "t3-secret-wait": "unlimited" } }),
+              ),
+            ),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        yield* TestClock.adjust(Duration.hours(2));
+        assert.isUndefined(held.pollUnsafe());
+        assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled", "pending"]);
+        yield* Fiber.interrupt(held);
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({

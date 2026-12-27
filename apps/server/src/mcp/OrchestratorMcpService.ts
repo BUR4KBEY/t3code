@@ -121,6 +121,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import { MCP_SECRET_WAIT_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -3217,6 +3219,9 @@ const make = Effect.gen(function* () {
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
         return { status: "saved" as const, file };
       }
+      const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+      const untilAnswered =
+        Option.isSome(request) && request.value.headers[MCP_SECRET_WAIT_HEADER] === "unlimited";
       const runId = run.id;
       const nodeId = run.rootNodeId;
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
@@ -3242,6 +3247,7 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(untilAnswered ? { untilAnswered } : {}),
             secretStatus,
           })
           .pipe(
@@ -3308,15 +3314,18 @@ const make = Effect.gen(function* () {
               }
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
-          }).pipe(
-            Effect.timeoutOption(
-              Duration.millis(
-                Math.min(
-                  input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
-                  MAX_SECRET_REQUEST_TIMEOUT_MS,
+          }).pipe((answer) =>
+            untilAnswered
+              ? Effect.asSome(answer)
+              : Effect.timeoutOption(
+                  answer,
+                  Duration.millis(
+                    Math.min(
+                      input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+                      MAX_SECRET_REQUEST_TIMEOUT_MS,
+                    ),
+                  ),
                 ),
-              ),
-            ),
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );

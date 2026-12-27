@@ -257,6 +257,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       turnItemId,
       label: "Booking details",
       reason: "To check the passenger in.",
+      untilAnswered: true,
       secretStatus: "pending" as const,
     });
   const readCard = (id: TurnItemId) =>
@@ -492,7 +493,10 @@ it.effect(
         runId: interrupted.runId,
         reason: "user_stop",
       });
-      assert.equal((yield* interrupted.readCard(interruptCard))?.secretStatus, "cancelled");
+      const dismissed = yield* interrupted.readCard(interruptCard);
+      assert.equal(dismissed?.secretStatus, "cancelled");
+      // A restart asks again for a card that still has it, which the user no longer wants.
+      assert.isUndefined(dismissed?.untilAnswered);
       assert.isNull(
         (yield* orchestrator.getThreadShell(interrupted.threadId))?.pendingRuntimeRequest,
       );

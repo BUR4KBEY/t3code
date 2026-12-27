@@ -8007,6 +8007,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const emitEvent = emit(input.events, input.command);
       for (const item of pending.turnItems) {
         if (item.type !== "secret_request" || item.secretStatus !== "pending") continue;
+        const { untilAnswered: _dismissed, ...card } = item;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: input.command.threadId,
@@ -8015,7 +8016,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.run.providerInstanceId,
           occurredAt: input.now,
           payload: {
-            ...item,
+            ...card,
             status: "cancelled",
             secretStatus: "cancelled",
             completedAt: input.now,
@@ -13562,6 +13563,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...((command.untilAnswered ?? existing?.untilAnswered) ? { untilAnswered: true } : {}),
             secretStatus: command.secretStatus,
           };
       if (
