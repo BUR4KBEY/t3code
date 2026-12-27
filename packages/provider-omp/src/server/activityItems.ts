@@ -4,8 +4,16 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { isT3McpServerName } from "@t3tools/shared/t3McpToolPresentation";
 import { commandDescription } from "@t3tools/shared/toolActivity";
+import {
+  compactDynamicToolOutput,
+  compactT3McpToolOutput,
+  mcpToolResultOutput,
+  toolOutputImages,
+} from "@t3tools/shared/toolOutput";
 
 import { field, num, str } from "./rpc.ts";
 
@@ -37,6 +45,18 @@ export interface OmpToolCall {
   readonly live: string;
 }
 
+/** The name T3's own MCP server has in the config omp gets. */
+export const T3_SERVER = "t3-code";
+
+/** One MCP call that ended, from omp's own details on it. */
+export interface OmpMcpCall {
+  readonly server: string;
+  readonly tool: string;
+  readonly input: unknown;
+  readonly output: unknown;
+  readonly failed: boolean;
+}
+
 const URL_PATH = /^[a-z][a-z\d+.-]*:\/\//iu;
 
 export const contentText = (content: unknown): string =>
@@ -52,6 +72,79 @@ export const contentText = (content: unknown): string =>
 export const isOmpProcessTool = (name: string) => name === "bash" || name === "eval";
 
 const nonBlank = (text: string | undefined) => (text?.trim() ? text : undefined);
+
+/**
+ * `details` is what omp says about the call. Only its `serverName` decides whose tool ran: a tool's
+ * registered name joins server and tool with one `_`, so another server can spell a T3 name.
+ */
+export function ompMcpCall(
+  details: unknown,
+  args: unknown,
+  failed: boolean,
+): OmpMcpCall | undefined {
+  const server = nonBlank(str(details, "serverName"));
+  const tool = nonBlank(str(details, "mcpToolName"));
+  // Progress of a call that still runs.
+  if (server === undefined || tool === undefined || field(details, "progress") !== undefined) {
+    return undefined;
+  }
+  // `tool_call` runs any other T3 tool by name.
+  const proxied = server === T3_SERVER && tool === "tool_call" ? str(args, "name") : undefined;
+  const result = {
+    content: field(details, "rawContent"),
+    structuredContent: field(details, "structuredContent"),
+  };
+  const output = failed ? { ...result, isError: true } : mcpToolResultOutput(result);
+  return {
+    server,
+    tool: proxied ?? tool,
+    input: (proxied === undefined ? args : field(args, "arguments")) ?? {},
+    // Only T3 writes app references, so one in a server's own result is not one.
+    output:
+      server !== T3_SERVER && compactDynamicToolOutput(output)?.[MCP_APP_OUTPUT_KEY] !== undefined
+        ? { result: output }
+        : output,
+    failed,
+  };
+}
+
+/** The MCP calls a shell command made that have ended, from `details.toolCommands`. */
+export const ompShellCalls = (details: unknown): ReadonlyArray<OmpMcpCall> => {
+  const commands = field(details, "toolCommands");
+  return (Array.isArray(commands) ? commands : []).flatMap((command) =>
+    str(command, "mode") === "execute"
+      ? (ompMcpCall(
+          field(command, "inner"),
+          field(command, "args"),
+          num(command, "exitCode") !== 0,
+        ) ?? [])
+      : [],
+  );
+};
+
+/** Whether clients read something from the result of a T3 call, such as the page it published. */
+export const hasT3Result = ({ failed, output, server, tool }: OmpMcpCall) =>
+  server === T3_SERVER &&
+  !failed &&
+  (compactT3McpToolOutput(`${server}.${tool}`, output) !== undefined ||
+    toolOutputImages(output).length > 0);
+
+export function ompMcpItem(
+  base: OmpItemBase,
+  { input, output, server, tool }: OmpMcpCall,
+): OrchestrationV2TurnItem {
+  const toolName = `${server}.${tool}`;
+  return {
+    ...base,
+    title: null,
+    ...mcpToolPresentation({ serverName: server, toolName: tool }),
+    type: "dynamic_tool",
+    // Clients accept several spellings of T3's server, which omp's own config can use as a name.
+    toolName: server !== T3_SERVER && isT3McpServerName(server) ? `mcp:${toolName}` : toolName,
+    input,
+    ...(output === undefined ? {} : { output }),
+  };
+}
 
 const fileOperation = (file: unknown): "create" | "delete" | "edit" | "move" => {
   if (nonBlank(str(file, "sourcePath")) ?? nonBlank(str(file, "move"))) return "move";
@@ -173,6 +266,8 @@ export function ompToolItem(
       ...(results.length === 0 ? {} : { results }),
     };
   }
+  const mcpCall = ompMcpCall(details, args, base.status !== "completed");
+  if (mcpCall !== undefined) return ompMcpItem(base, mcpCall);
   const change =
     name === "edit" || name === "write" ? fileChange(base, call, result, text) : undefined;
   if (change !== undefined) return change;

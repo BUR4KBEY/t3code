@@ -39,6 +39,12 @@ const APPROVAL_MODES: Record<RuntimeMode, string> = {
 
 /** The status line entry that carries usage reports from T3's extension. */
 export const OMP_USAGE_STATUS_KEY = "t3-usage";
+/** The one that carries T3 tool calls made inside another tool. */
+export const OMP_CALL_STATUS_KEY = "t3-call";
+
+export const decodeOmpNestedCall = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 /**
  * One agent's context, spend and prompt cache, in omp's own numbers. `usage.lastModelRequest` is
@@ -162,6 +168,29 @@ function watchUsage(pi) {
 }
 `;
 
+/**
+ * omp's frames do not describe a call made inside an eval cell, or by a shell job after its command
+ * returned. The adapter drops the calls of a running command, which that command's frames list.
+ */
+const CALLS_SOURCE = `
+function watchCalls(pi) {
+  pi.on("tool_result", ({ toolCallId, parentToolCallId, input, details, isError }, { agent }) => {
+    const { serverName, mcpToolName, structuredContent } = details ?? {};
+    if (!main || !parentToolCallId || isError || serverName !== "t3-code" || !structuredContent) return;
+    const small = JSON.stringify(input).length < 16384;
+    const text = JSON.stringify({
+      agent: agent.kind === "sub" ? agent.id : undefined,
+      toolCallId,
+      parentToolCallId,
+      input: small ? input : { name: input.name },
+      details: { serverName, mcpToolName, structuredContent },
+    });
+    // Clients read nothing from a longer result.
+    if (text.length < 262144) main.ui.setStatus(${JSON.stringify(OMP_CALL_STATUS_KEY)}, text);
+  });
+}
+`;
+
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
@@ -195,9 +224,10 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
-  watchUsage(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
+  watchUsage(pi);
+  watchCalls(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
 
