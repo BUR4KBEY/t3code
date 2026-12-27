@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { MCP_APP_REQUEST_HEADER } from "@t3tools/provider-core/server/ProviderHost";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
@@ -41,7 +42,7 @@ import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
-import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
+import { connectStdio, makeSharedStdioRoute, makeStdioRoute } from "./StdioMcp.ts";
 import { spawnNative } from "../process/launchedChild.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
@@ -232,6 +233,13 @@ const sessions = new Map<string, McpThreadInvocationScope>([
   ["session-b", scopeOf(threadB, "credential-b")],
   // Still resolves, but thread A has since been given credential-a.
   ["session-a-old", scopeOf(threadA, "credential-a-old")],
+  [
+    "session-child",
+    {
+      ...scopeOf(threadB, "credential-child"),
+      thread: { ...scopeOf(threadB, "credential-child").thread, subagent: true },
+    },
+  ],
 ]);
 
 const registry = Layer.succeed(
@@ -804,6 +812,206 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("gives an app panel the session its thread's agent uses, and no one else", () =>
+  Effect.gen(function* () {
+    const { route, services, gateway, upstream, servers, logs } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, { servers });
+    const files = servers.find((server) => server.name === "files")!;
+    if (files.transport.type !== "stdio") throw new Error("files is a command");
+    const script = `
+      let calls = 0;
+      const cancelled = [], heard = Promise.withResolvers();
+      require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+        const {method,id,params}=JSON.parse(line);
+        const answer=(result)=>console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+        const counted=()=>answer({content:[{type:"text",text:JSON.stringify({calls:++calls,cancelled})}]});
+        if(method==="notifications/cancelled"){ cancelled.push(params.requestId); heard.resolve(); }
+        if(id===undefined || params.name==="stall")return;
+        if(method==="initialize")answer({protocolVersion:"2025-06-18",capabilities:{tools:{}}});
+        else if(params.name==="cancelled")heard.promise.then(counted);
+        else counted();
+      });`;
+    let clients = 0;
+    const shared = yield* makeSharedStdioRoute(
+      { name: "files", transport: files.transport },
+      Effect.suspend(() => {
+        const id = `stdio-session-${++clients}`;
+        return makeStdioRoute(
+          {
+            name: "files",
+            transport: files.transport as typeof files.transport & { type: "stdio" },
+          },
+          (push) =>
+            connectStdio(
+              spawnNative(process.execPath, ["-e", script], {
+                detached: true,
+                stdio: ["pipe", "pipe", "ignore"],
+              }),
+              push,
+            ),
+          undefined,
+          () => id,
+          Effect.void,
+        );
+      }),
+    );
+    (yield* gateway.stdio(threadA, "credential-a"))!.set("~files", shared);
+    yield* Effect.addFinalizer(() => Effect.sync(shared.close));
+
+    const appCall = (name: string) =>
+      JSON.stringify({ jsonrpc: "2.0", id: `app-${name}`, method: "tools/call", params: { name } });
+    const app = (
+      path: string,
+      body = appCall("echo"),
+      {
+        bearer = "session-a",
+        signal,
+        through = handler,
+      }: {
+        readonly bearer?: string;
+        readonly signal?: AbortSignal;
+        readonly through?: typeof handler;
+      } = {},
+    ) =>
+      call(through, path, {
+        bearer,
+        body,
+        headers: { [MCP_APP_REQUEST_HEADER]: "1" },
+        ...(signal === undefined ? {} : { signal }),
+      });
+    const text = (response: Response) => Effect.promise(() => response.text());
+    const agent = (path: string, session: string, id: number, name = "echo") =>
+      call(handler, path, {
+        bearer: "session-a",
+        body: rpc("tools/call", id, { name }),
+        headers: { "mcp-session-id": session, "mcp-protocol-version": "2025-06-18" },
+      });
+
+    for (const path of ["/mcp/up/logs", "/mcp/up/~files"]) {
+      const opened = yield* call(handler, path, { bearer: "session-a" });
+      const session = opened.headers.get("mcp-session-id")!;
+      // Until the agent uses the server's tools there is no session to continue.
+      assert.strictEqual((yield* app(path)).status, 404);
+      yield* agent(path, session, 1);
+      // A later client that only probes the server is not the one the agent works in.
+      if (path === "/mcp/up/~files") yield* call(handler, path, { bearer: "session-a" });
+
+      const hung = yield* Effect.abortSignal.pipe(
+        Effect.flatMap((signal) => app(path, appCall("stall"), { signal })),
+        Effect.scoped,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const [fromAgent, fromApp] = yield* Effect.all([agent(path, session, 2), app(path)], {
+        concurrency: "unbounded",
+      });
+      assert.include(yield* text(fromAgent), '"id":2');
+      const answer = yield* text(fromApp);
+      assert.include(answer, '"id":"app-echo"');
+      assert.isNull(fromApp.headers.get("mcp-session-id"));
+      assert.notInclude(answer, session);
+      if (path === "/mcp/up/logs") yield* Effect.promise(() => upstream.stallArrived);
+      yield* Fiber.interrupt(hung);
+      const after = yield* text(yield* agent(path, session, 3, "cancelled"));
+      if (path === "/mcp/up/logs") {
+        yield* Effect.promise(() => upstream.heldClosed);
+        assert.deepStrictEqual(
+          new Set(upstream.hits.slice(1).map(({ headers }) => headers["mcp-session-id"])),
+          new Set([session]),
+        );
+        assert.notInclude(JSON.stringify(upstream.hits), MCP_APP_REQUEST_HEADER);
+      } else {
+        // One process answered all of them, and heard that the panel gave up.
+        assert.include(after, String.raw`\"calls\":4,\"cancelled\":[\"app-stall\"]`);
+      }
+
+      const reached = upstream.hits.length;
+      const refused = Effect.fnUntraced(function* (
+        status: number,
+        ...input: [body?: string, options?: Parameters<typeof app>[2]]
+      ) {
+        assert.strictEqual((yield* app(path, ...input)).status, status);
+      });
+      yield* refused(400, rpc("resources/list"));
+      yield* refused(400, JSON.stringify({ jsonrpc: "2.0", id: "x", method: "initialize" }));
+      yield* refused(401, undefined, { bearer: "revoked-or-expired" });
+      yield* refused(404, undefined, { bearer: "session-a-old" });
+      yield* refused(404, undefined, { bearer: "session-b" });
+      yield* refused(404, undefined, { bearer: "session-child" });
+      // Not even with a route of its own to the same server.
+      yield* gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: threadB,
+        credentialId: "credential-child",
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer session-child",
+        tools: agentTools(servers, []),
+      });
+      yield* refused(404, undefined, { bearer: "session-child" });
+      const name = path === "/mcp/up/logs" ? "logs" : "files";
+      for (const changed of [
+        servers.filter((server) => server.name !== name),
+        servers.map((server) =>
+          server.name !== name
+            ? server
+            : name === "logs"
+              ? {
+                  ...logs,
+                  transport: { type: "http" as const, url: `${upstream.base}/other`, headers: [] },
+                }
+              : {
+                  ...files,
+                  transport: { type: "stdio" as const, command: "other", args: [], env: [] },
+                },
+        ),
+      ]) {
+        const { handler: through } = yield* handlerFor(services, { servers: changed });
+        yield* refused(404, undefined, { through });
+      }
+      assert.strictEqual(upstream.hits.length, reached);
+    }
+
+    yield* gateway.revokeCredential("credential-a");
+    for (const path of ["/mcp/up/logs", "/mcp/up/~files"]) {
+      assert.strictEqual((yield* app(path)).status, 404);
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.live("addresses an app panel's request like the agent's where a server has no sessions", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, { servers });
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1" },
+    };
+    yield* call(handler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/list", 1, { _meta: { ...meta, progressToken: "agent" } }),
+      headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" },
+    });
+    yield* call(handler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "app",
+        method: "tools/call",
+        params: { name: "écho" },
+      }),
+      headers: { [MCP_APP_REQUEST_HEADER]: "1" },
+    });
+    const hit = upstream.hits.at(-1)!;
+    assert.deepStrictEqual(JSON.parse(hit.body).params, { name: "écho", _meta: meta });
+    assert.isUndefined(hit.headers["mcp-session-id"]);
+    assert.strictEqual(hit.headers["mcp-protocol-version"], "2026-07-28");
+    assert.strictEqual(hit.headers["mcp-method"], "tools/call");
+    assert.strictEqual(hit.headers["mcp-name"], "=?base64?w6ljaG8=?=");
   }).pipe(Effect.scoped),
 );
 
