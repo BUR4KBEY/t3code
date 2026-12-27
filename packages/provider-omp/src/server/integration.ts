@@ -42,6 +42,18 @@ export const OMP_USAGE_STATUS_KEY = "t3-usage";
 /** The one that carries T3 tool calls made inside another tool. */
 export const OMP_CALL_STATUS_KEY = "t3-call";
 
+/** The one that carries omp's approval rules for the tools of the user's MCP servers. */
+export const OMP_APPROVALS_STATUS_KEY = "t3-approvals";
+
+/** Entries of server, tool and rule, as one list of all tools omp has. */
+export const decodeOmpApprovals = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Tuple([Schema.String, Schema.String, Schema.Literals(["allow", "prompt", "deny"])]),
+    ),
+  ),
+);
+
 export const decodeOmpNestedCall = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
@@ -191,6 +203,49 @@ function watchCalls(pi) {
 }
 `;
 
+/**
+ * An app panel's calls do not go through omp, so T3 needs its rules for them. omp keys a rule by the
+ * tool's registered name, or for `deny` and `prompt` by the older name without digits.
+ */
+const APPROVALS_SOURCE = `
+// Static, a build of omp without this module would refuse the whole extension.
+const registry = await import("@oh-my-pi/pi-coding-agent/config/registry").catch(() => undefined);
+
+function watchApprovals(pi) {
+  const setting = registry?.lookup("tools.approval");
+  if (!setting) return;
+  const letters = (name) => name.replace(/[^a-z]+/g, "");
+  let published;
+  const publish = () => {
+    if (!main) return;
+    const rules = Object.entries(setting.get(pi.pi.settings) ?? {}).map(([name, rule]) => [
+      name,
+      String(rule).trim().toLowerCase(),
+    ]);
+    const find = (matches, values) =>
+      values.find((value) => rules.some(([name, rule]) => rule === value && matches(name)));
+    const tools = pi.getAllTools().flatMap(({ name, mcpServerName, mcpToolName }) => {
+      if (!mcpServerName || !mcpToolName || mcpServerName === "t3-code") return [];
+      const rule =
+        find((key) => key === name, ["deny", "prompt", "allow"]) ??
+        find((key) => letters(key) === letters(name), ["deny", "prompt"]) ??
+        "allow";
+      return [[mcpServerName, mcpToolName, rule]];
+    });
+    const text = JSON.stringify(tools);
+    if (text === published) return;
+    published = text;
+    main.ui.setStatus(${JSON.stringify(OMP_APPROVALS_STATUS_KEY)}, text);
+  };
+  // Not at the start: T3 drops what an extension reports before the connection is open. A panel
+  // exists only after a call.
+  pi.on("tool_result", ({ details }) => {
+    if (details?.serverName && details.serverName !== "t3-code") publish();
+  });
+  setting.listen(pi.pi.settings, () => published !== undefined && publish());
+}
+`;
+
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
@@ -224,10 +279,11 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);
-  watchCalls(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
+  watchCalls(pi);
+  watchApprovals(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
 

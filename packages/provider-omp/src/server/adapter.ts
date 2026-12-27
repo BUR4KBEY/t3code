@@ -51,6 +51,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { OmpSettings } from "../settings.ts";
 import { makeOmpActivity, type OmpActivity } from "./activity.ts";
@@ -58,8 +59,10 @@ import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from 
 import { makeOmpDialogs } from "./dialogs.ts";
 import { firstDiscarded, nativeRef, readBranch, readSessionId, readSnapshot } from "./history.ts";
 import {
+  decodeOmpApprovals,
   decodeOmpNestedCall,
   decodeOmpUsageReport,
+  OMP_APPROVALS_STATUS_KEY,
   OMP_CALL_STATUS_KEY,
   OMP_USAGE_STATUS_KEY,
   prepareOmpIntegration,
@@ -72,6 +75,7 @@ import {
   ompLaunchArgs,
   selectedModel,
 } from "./launch.ts";
+import { captureOmpMcpApp, makeOmpMcpApps, type OmpToolPolicy } from "./mcpApps.ts";
 import { makeOmpFrameLog } from "./nativeLogging.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { type OmpCommands, parseOmpCommands } from "./status.ts";
@@ -298,6 +302,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       /** What the agent said about its running work, by task id. */
       const marks = new Map<string, { awaited: boolean; needsUserAction: boolean }>();
       const shownPages = new Set<string>();
+      /** omp's approval rules by server and tool, once it reported them. */
+      let policies: ReadonlyMap<string, OmpToolPolicy> = new Map();
+      const mcpApps = mcpSession
+        ? yield* makeOmpMcpApps(mcpSession, (server, tool) =>
+            policies.get(`${server}\0${tool}`),
+          ).pipe(Effect.provide(FetchHttpClient.layer))
+        : undefined;
       /** False while omp works, or will on its own once a job reports. */
       let settled = true;
       let ignoredOutputs = 0;
@@ -843,6 +854,14 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             ? Option.getOrUndefined(decodeOmpNestedCall(frame["statusText"]))
             : undefined;
         const event: Frame = nested ? { ...nested, type: "t3_call" } : frame;
+        if (frame["method"] === "setStatus" && frame["statusKey"] === OMP_APPROVALS_STATUS_KEY) {
+          policies = new Map(
+            Option.getOrElse(decodeOmpApprovals(frame["statusText"]), () => []).map(
+              ([server, tool, policy]) => [`${server}\0${tool}`, policy],
+            ),
+          );
+          return;
+        }
         const type = event["type"];
         if (type === "agent_start") settled = false;
         else if (type === "session_settled") {
@@ -1134,6 +1153,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             agentDevenv,
             mcpSessions: sessions,
             shownPages,
+            panelScope: scope,
+            captureApp: (call) =>
+              mcpApps && mcpSession
+                ? captureOmpMcpApp({
+                    ...call,
+                    apps: mcpApps,
+                    host,
+                    session: mcpSession,
+                    threadId: turnInput.threadId,
+                  })
+                : Effect.undefined,
             emit,
           }).pipe(
             Effect.provideService(Scope.Scope, turnScope),
@@ -1265,6 +1295,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               loaded?.id === providerThread.id ? applyTitle(title) : Effect.void,
             ),
           ),
+        ...(mcpApps ? { mcpApps } : {}),
         reportsSteerAcceptance: true,
         steerTurn: Effect.fn("Omp.steerTurn")(
           function* (steer) {
