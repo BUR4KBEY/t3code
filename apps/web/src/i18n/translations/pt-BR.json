@@ -6022,6 +6022,7 @@
   "a61dc7b731090016": "Em execução",
   "dea79f0b74adaf77": "Parado",
   "32906eedaf3f26c6": ["Parar ", ["name"]],
+  "3814317f8b077a35": "Não foi possível parar o comando",
   "933754876d6ccd32": "Parar",
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "c85769280573010d": ["Iniciar ", ["name"]],

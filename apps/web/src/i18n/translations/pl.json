@@ -6602,6 +6602,7 @@
   "a61dc7b731090016": "Uruchomione",
   "dea79f0b74adaf77": "Zatrzymane",
   "32906eedaf3f26c6": ["Zatrzymaj ", ["name"]],
+  "3814317f8b077a35": "Nie udało się zatrzymać polecenia",
   "933754876d6ccd32": "Zatrzymaj",
   "b7fc3c8b11777d62": ["Otwórz ", ["name"]],
   "c85769280573010d": ["Uruchom ", ["name"]],

@@ -1505,8 +1505,10 @@ it.effect.each(["active read", "dispatch"] as const)(
     }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("a background wait does not read the provider threads of the thread's subagents", () => {
+it.effect("a background wait or stop leaves the work of the thread's subagents alone", () => {
   const providerSessionId = ProviderSessionId.make("session:coordinator");
+  const pendingBackgroundTasks = [{ taskId: "build", kind: "command" as const }];
+  const stopped: Array<readonly [ProviderThreadId, string]> = [];
   return Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -1518,13 +1520,15 @@ it.effect("a background wait does not read the provider threads of the thread's 
       threadId,
       ProviderThreadId.make("provider-thread:coordinator"),
       now,
-      { providerSessionId },
+      { providerSessionId, pendingBackgroundTasks },
     );
     const childThreadId = ThreadId.make("thread:finished-child");
+    // Its own session numbers its jobs from the start too.
     const childProviderThread = makeProviderThread(
       childThreadId,
       ProviderThreadId.make("provider-thread:finished-child"),
       now,
+      { providerSessionId, pendingBackgroundTasks },
     );
     yield* sink.write({
       events: [
@@ -1575,6 +1579,10 @@ it.effect("a background wait does not read the provider threads of the thread's 
       },
     });
 
+    yield* threads.stopBackgroundTask({ threadId, taskId: "build" });
+    yield* threads.stopBackgroundTask({ threadId, taskId: "already-ended" });
+    expect(stopped).toEqual([[providerThread.id, "build"]]);
+
     // Reading this provider thread fails.
     yield* sql`UPDATE orchestration_v2_projection_provider_threads
       SET payload_json = '{"obsolete":true}' WHERE provider_thread_id = ${childProviderThread.id}`;
@@ -1602,6 +1610,12 @@ it.effect("a background wait does not read the provider threads of the thread's 
                     providerSessionId,
                     providerSession: makeProviderSession(providerSessionId, now),
                     events: Stream.never,
+                    stopTask: ({
+                      providerThread,
+                      taskId,
+                    }: Parameters<
+                      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["stopTask"]>
+                    >[0]) => Effect.sync(() => void stopped.push([providerThread.id, taskId])),
                     awaitBackgroundTasks: ({
                       taskIds,
                     }: {

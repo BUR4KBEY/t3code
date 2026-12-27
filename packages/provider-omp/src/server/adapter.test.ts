@@ -554,6 +554,43 @@ describe("OmpAdapter stop", () => {
     }),
   );
 
+  ompTest("stops one job and tells the next run only about the other", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread({
+        onPrompt: (_record, process) =>
+          process
+            .emit(
+              ...["one", "two"].flatMap((name) => [
+                omp.toolStart(`call-${name}`, "bash", { command: name }),
+                omp.toolEnd(`call-${name}`, "bash", "moved", {
+                  async: { state: "running", jobId: `job-${name}`, type: "bash" },
+                }),
+              ]),
+            )
+            .pipe(Effect.andThen(process.endRun({ settled: false }))),
+      });
+      yield* thread.turn("Run both in the background");
+      yield* awaitRoster(harness, ["job-one", "job-two"]);
+
+      const providerThread = thread.currentProviderThread();
+      // Not a job's id, but what omp's command takes to end them all.
+      yield* harness.session.stopTask!({ providerThread, taskId: "all" });
+      yield* harness.session.stopTask!({ providerThread, taskId: "job-one" });
+      assert.deepEqual(promptsOf(fake).slice(1), ["/jobs kill job-one"]);
+      const process = fake.process();
+      yield* process.emit(omp.jobEnd("call-one", "job-one", "", "cancelled"));
+      yield* awaitRoster(harness, ["job-two"]);
+      const commands = harness.turnItems().filter((item) => item.type === "command_execution");
+      assert.equal(commands.findLast(({ input }) => input === "one")?.status, "cancelled");
+      assert.equal(commands.findLast(({ input }) => input === "two")?.status, "running");
+      assert.isEmpty(harness.turnItems().filter((item) => item.type === "system_notice"));
+
+      yield* process.emit(omp.jobEnd("call-two", "job-two", "done"));
+      yield* process.startRun;
+      assert.equal((yield* Queue.take(offers)).notification?.summary, 'Command "two" finished');
+    }),
+  );
+
   ompTest("stops a run omp started by itself", () =>
     Effect.gen(function* () {
       const { fake, harness, offers, thread } = yield* openThread();

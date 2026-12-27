@@ -6103,6 +6103,7 @@
   "a61dc7b731090016": "En cours",
   "dea79f0b74adaf77": "Arrêté",
   "32906eedaf3f26c6": ["Arrêter ", ["name"]],
+  "3814317f8b077a35": "Impossible d’arrêter la commande",
   "933754876d6ccd32": "Arrêter",
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "c85769280573010d": ["Démarrer ", ["name"]],

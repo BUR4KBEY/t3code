@@ -87,13 +87,13 @@ export const omp = {
     statusText: JSON.stringify(report),
   }),
   /** The last update of a call whose process ran on as a background job. */
-  jobEnd: (toolCallId: string, jobId: string, text: string): OmpRecord => ({
+  jobEnd: (toolCallId: string, jobId: string, text: string, state = "completed"): OmpRecord => ({
     type: "tool_execution_update",
     toolCallId,
     toolName: "bash",
     partialResult: {
       content: textContent(text),
-      details: { async: { state: "completed", jobId, type: "bash" } },
+      details: { async: { state, jobId, type: "bash" } },
     },
   }),
 };
@@ -380,7 +380,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "abort_and_restore_queue":
             return { ...base, data: { steering: [], followUp: [] } };
           case "prompt":
-            if (record.message === "/jobs kill all")
+            if (String(record.message).startsWith("/jobs kill "))
               return { ...base, data: { agentInvoked: false } };
             return s.running && record.streamingBehavior === undefined
               ? fail("Agent is already processing. Specify streamingBehavior.")
@@ -404,7 +404,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         }
         const response = options.respond?.(record) ?? respond(record);
         const isSteer = wasRunning && (record.type === "steer" || record.type === "prompt");
-        if (record.message === "/jobs kill all")
+        if (String(record.message).startsWith("/jobs kill "))
           yield* emit({ type: "command_output", text: "Cancelled 1 background job." });
         yield* emit(response);
         if (isAbort && !s.settled) yield* settlePrompts({ status: "aborted" });

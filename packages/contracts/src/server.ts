@@ -327,6 +327,8 @@ export const ServerProvider = Schema.Struct({
   savedSecrets: Schema.optionalKey(Schema.Boolean),
   /** A message to the thread of a running subagent the agent started itself reaches that subagent. */
   supportsSubagentMessages: Schema.optionalKey(Schema.Boolean),
+  /** One background command can be stopped without the others. */
+  supportsBackgroundTaskStop: Schema.optionalKey(Schema.Boolean),
   runtimePaths: Schema.optionalKey(
     Schema.Struct({
       homePath: TrimmedNonEmptyString,

@@ -309,6 +309,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let delivering: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
       /** What the agent said about its running work, by task id. */
       const marks = new Map<string, { awaited: boolean; needsUserAction: boolean }>();
+      /** Jobs the user stopped, which no later run is about. */
+      const stoppedJobs = new Set<string>();
       const shownPages = new Set<string>();
       /** omp's approval rules by server and tool, once it reported them. */
       let policies: ReadonlyMap<string, OmpToolPolicy> = new Map();
@@ -393,6 +395,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
       const running = () =>
         [...lingering].flatMap(({ activity }) => activity.pendingBackgroundTasks());
+      const listed = () => [...running(), ...(active?.activity.pendingBackgroundTasks() ?? [])];
       /** omp goes on by itself with the result of all of these, for as long as it has not settled. */
       const roster = () =>
         [...running(), ...delivering].map((task) => {
@@ -484,7 +487,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         );
         for (const { taskId } of gone) marks.delete(taskId);
         if (!active && !settled && !roster().some(({ awaited }) => awaited)) delivering = gone;
-        for (const task of active ? [] : gone)
+        for (const task of gone) {
+          if (stoppedJobs.delete(task.taskId) || active) continue;
           ended.push(
             task.kind === "subagent"
               ? {
@@ -499,6 +503,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
                   outcome: "unknown",
                 },
           );
+        }
         yield* publishRoster();
       });
       const endBackground = Effect.fn("Omp.endBackground")(function* (
@@ -1461,17 +1466,19 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           awaited,
           needsUserAction,
         }) {
-          const listed = new Set(
-            [...running(), ...(active?.activity.pendingBackgroundTasks() ?? [])].map(
-              ({ taskId }) => taskId,
-            ),
-          );
-          const matched = [...new Set(taskIds)].filter((taskId) => listed.has(taskId));
+          const known = new Set(listed().map(({ taskId }) => taskId));
+          const matched = [...new Set(taskIds)].filter((taskId) => known.has(taskId));
           for (const taskId of matched)
             marks.set(taskId, { awaited, needsUserAction: awaited && needsUserAction === true });
           yield* publishRoster();
           return { matched };
         }, lock.withPermit),
+        stopTask: Effect.fn("Omp.stopTask")(function* ({ taskId }) {
+          // The command also takes `all`, so pass on only the id of a job that runs.
+          if (!listed().some((task) => task.kind === "command" && task.taskId === taskId)) return;
+          stoppedJobs.add(taskId);
+          yield* silently(`/jobs kill ${taskId}`);
+        }, Effect.mapError(asProtocolError)),
         steerSubagent: ({ nativeTaskId, text }) =>
           connection
             .request({ type: "steer_subagent", subagentId: nativeTaskId, message: text })
