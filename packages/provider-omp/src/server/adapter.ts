@@ -343,6 +343,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         emit,
         turn: () => active?.input ?? null,
         ordinal: (id) => active!.activity.ordinal(id),
+        toolNode: (id) => active?.activity.toolNode(id),
       }).pipe(Effect.provideService(IdAllocator.IdAllocatorV2, ids));
       const mcpServers = yield* makeOmpMcpSignIn(connection);
       /** Settings lists what did not start, once a turn has made the thread one it can sign in from. */
