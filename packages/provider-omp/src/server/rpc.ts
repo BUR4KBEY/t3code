@@ -1,6 +1,14 @@
+import {
+  appendStderrTail,
+  sanitizeStderrExcerpt,
+  STDERR_TAIL_MAX_CHARS,
+} from "@t3tools/provider-core/server/stderr";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -30,6 +38,15 @@ export class OmpRpcError extends Schema.TaggedError<OmpRpcError>()("OmpRpcError"
   override get message() {
     return `omp RPC ${this.operation}: ${this.detail}`;
   }
+}
+
+/** Why omp ended: its exit code and the last of what it wrote to stderr, without secrets. */
+export function ompExitReason(code: number | undefined, stderr: string, homeDirectory: string) {
+  // The cut can go through a secret, which the filter would then not recognize.
+  const whole = stderr.length < STDERR_TAIL_MAX_CHARS ? stderr : stderr.replace(/^.*\n?/, "");
+  const output = sanitizeStderrExcerpt(whole, homeDirectory);
+  const exit = code === undefined ? "omp stopped unexpectedly" : `omp exited with code ${code}`;
+  return output ? `${exit}:\n${output}` : exit;
 }
 
 const encodeFrame = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -130,6 +147,7 @@ export const makeOmpConnection = Effect.fn("OmpRpc.connect")(function* (options:
   hold?: (pid: number) => Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const spawnError = (cause: unknown) =>
     new OmpRpcError({ operation: "spawn", detail: "Could not start omp", cause });
   const command = yield* resolveSpawnCommand(options.command, [...options.args], {
@@ -201,9 +219,33 @@ export const makeOmpConnection = Effect.fn("OmpRpc.connect")(function* (options:
     }
   });
   const decode = makeOmpDecoder();
-  const disconnected = (cause?: unknown) =>
-    close(new OmpRpcError({ operation: "transport", detail: "omp disconnected", cause }));
-  yield* child.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkScoped);
+  let stderr = "";
+  const stderrRead = yield* child.stderr.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => {
+        stderr = appendStderrTail(stderr, chunk);
+      }),
+    ),
+    Effect.ignore,
+    Effect.forkScoped,
+  );
+  const disconnected = Effect.fn("OmpRpc.disconnected")(function* (cause?: unknown) {
+    // omp's streams end before its exit is known, and a process it started can keep stderr open.
+    const code = yield* child.exitCode.pipe(
+      Effect.option,
+      Effect.timeoutOption("1 second"),
+      Effect.map(Option.flatten),
+    );
+    yield* Fiber.await(stderrRead).pipe(Effect.timeoutOption("250 millis"));
+    yield* close(
+      new OmpRpcError({
+        operation: "transport",
+        detail: ompExitReason(Option.getOrUndefined(code), stderr, homeDirectory),
+        cause,
+      }),
+    );
+  });
   yield* child.stdout.pipe(
     Stream.runForEach((chunk) =>
       Effect.try({

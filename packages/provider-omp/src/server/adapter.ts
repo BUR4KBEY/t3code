@@ -1,5 +1,6 @@
 import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type {
   OrchestrationV2PendingBackgroundTask,
@@ -916,7 +917,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         wake = null;
         if (current) {
           current.failure = makeProviderFailure({
-            message: "omp disconnected before the turn finished.",
+            message:
+              `omp disconnected before the turn finished. ${str(cause, "detail") ?? ""}`.trim(),
             cause,
           });
           yield* finish(current, true);
@@ -1436,7 +1438,16 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             new Adapter.ProviderAdapterOpenSessionError({
               driver,
               providerSessionId: input.providerSessionId,
-              cause,
+              // T3 shows a setup error's own text, and only a general one for any other cause.
+              cause:
+                cause._tag === "OmpRpcError"
+                  ? new ProviderSetupError({
+                      instanceId,
+                      operation: cause.operation,
+                      detail: `oh-my-pi could not start. ${cause.detail}`,
+                      cause,
+                    })
+                  : cause,
             }),
         ),
       ),

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeFakeOmp } from "./fakeOmp.testkit.ts";
-import { makeOmpConnection, makeOmpDecoder } from "./rpc.ts";
+import { makeOmpConnection, makeOmpDecoder, ompExitReason } from "./rpc.ts";
 
 it.effect("asks for delta message updates and still connects to an omp that refuses", () =>
   Effect.gen(function* () {
@@ -67,6 +67,16 @@ it("shows only the hidden values that T3's extension names as folder names", () 
     { ...output, result: { content: [{ type: "text", text: '/work/my "app" $$KEY2:M$$' }] } },
     { ...output, result: { content: [{ type: "text", text: '/work/my "app" $$KEY2:M$$' }] } },
   ]);
+});
+
+it("explains why omp ended without a secret, also one that its cut output begins inside", () => {
+  const key = `ghp_${"a1B2".repeat(9)}`;
+  assert.equal(
+    ompExitReason(1, `error: no shell in /home/me/app\ntoken ${key}\n`, "/home/me"),
+    "omp exited with code 1:\nerror: no shell in ~/app\ntoken [redacted]",
+  );
+  const cut = `${key.slice(10)} rest of the line\n${"x".repeat(4096)}`.slice(0, 4096);
+  assert.notInclude(ompExitReason(1, cut, "/home/me"), key.slice(10));
 });
 
 it("rejects interleaving, missing bytes and oversized reassembly before delivering a terminal", () => {

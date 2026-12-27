@@ -1,4 +1,4 @@
-const ACP_STDERR_TAIL_MAX_CHARS = 4_096;
+export const STDERR_TAIL_MAX_CHARS = 4_096;
 
 const PAIRING_URL_PATTERN = /https?:\/\/[^\s]*\/pair#[^\s]*/gi;
 const SIGN_IN_URL_PATTERN = /https?:\/\/accounts\.google\.com[^\s]*/gi;
@@ -8,12 +8,12 @@ const API_KEY_HEADER_PATTERN = /\bx-api-key:\s*\S+/gi;
 const SECRET_TOKEN_PATTERN =
   /\b(?:sk-[A-Za-z0-9][A-Za-z0-9_-]{7,}|ghp_[A-Za-z0-9]+|xox[a-zA-Z]-[A-Za-z0-9-]+)\b/g;
 
-export function appendAcpStderrTail(current: string, chunk: string): string {
+export function appendStderrTail(current: string, chunk: string): string {
   const next = `${current}${chunk}`;
-  return next.length <= ACP_STDERR_TAIL_MAX_CHARS ? next : next.slice(-ACP_STDERR_TAIL_MAX_CHARS);
+  return next.length <= STDERR_TAIL_MAX_CHARS ? next : next.slice(-STDERR_TAIL_MAX_CHARS);
 }
 
-export function sanitizeAcpStderrExcerpt(
+export function sanitizeStderrExcerpt(
   text: string,
   homeDirectory: string,
   environment: NodeJS.ProcessEnv = process.env,
