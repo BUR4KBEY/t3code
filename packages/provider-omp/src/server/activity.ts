@@ -48,6 +48,16 @@ const MAX_NOTICE_CHARS = 4_000;
 const MAX_PROGRESS_CHARS = 200;
 const USAGE_LIMIT_MESSAGE =
   /usage.?limit|rate.?limit|quota|too many requests|(?:^|\bHTTP |\bstatus |\berror )429\b/iu;
+/** Session news OMP can send between turns, which the last turn then shows. */
+const LATE_FRAMES: ReadonlySet<unknown> = new Set([
+  "command_output",
+  "notice",
+  "extension_error",
+  "auto_compaction_start",
+  "auto_compaction_end",
+  "manual_compaction_start",
+  "manual_compaction_end",
+]);
 // These have rows of their own: the todo list, the question card and the subagents.
 const TOOLS_WITH_NATIVE_ROWS: ReadonlySet<string> = new Set(["todo", "ask", "task"]);
 
@@ -185,9 +195,11 @@ const failureFor = (message: string, retryable: boolean) =>
 
 export interface OmpActivity {
   readonly handle: (event: Record<string, unknown>) => Effect.Effect<void>;
-  /** Ends the turn's own rows. Call again with another status to end what it left running. */
+  /** Ends the turn's own rows. Its background jobs and subagents run on. */
   readonly finish: (status: "completed" | "failed" | "cancelled") => Effect.Effect<void>;
-  /** Whether a frame is about a background job or subagent this turn still has running. */
+  /** Ends whatever a finished turn left running. */
+  readonly stopBackground: (status: "cancelled" | "interrupted") => Effect.Effect<void>;
+  /** Whether a frame is about something this finished turn still has running. */
   readonly owns: (event: Record<string, unknown>) => boolean;
   /**
    * Named so it spreads into an `OrchestrationV2ProviderTurn`. Message frames carry no context
@@ -209,8 +221,9 @@ export interface OmpActivity {
 /**
  * Projects one OMP turn's frames into T3 rows. The caller owns the session, thread and turn records.
  *
- * A completed turn can leave background jobs and subagents running, so keep feeding it the frames
- * it `owns`, with its scope open, until they end.
+ * A finished turn can leave background jobs and subagents running, so keep feeding it the frames
+ * it `owns`, with its scope open, until they end. The last finished turn also takes the frames that
+ * arrive between turns.
  */
 export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: {
   readonly input: ProviderAdapterTurnInput;
@@ -256,6 +269,8 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   let flushScheduled = false;
   let announcedWork = false;
   let ended: "completed" | "failed" | "cancelled" | undefined;
+  /** No run listens for the rows of a frame that arrives between turns. */
+  let late = false;
 
   const derived = (nativeItemId: string) => ({ driver, nativeItemId });
   const ref = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
@@ -288,7 +303,12 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   });
 
   const emitItem = (turnItem: OrchestrationV2TurnItem) =>
-    emit({ type: "turn_item.updated", driver, turnItem });
+    emit({
+      type: "turn_item.updated",
+      driver,
+      turnItem,
+      ...(late ? { sessionScoped: true } : {}),
+    });
 
   const emitNode = (
     lane: Lane,
@@ -1176,6 +1196,8 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
           "error",
         );
       case "command_output": {
+        // Only rows can be stored between turns, not the message an assistant row points to.
+        if (late) return yield* emitNotice(lane, str(event, "text") ?? "");
         localCommand = true;
         const id = `command:${lane.rows++}`;
         yield* closeSegment(
@@ -1227,8 +1249,12 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         agents.get(parentAgentId(id) ?? "")?.status === "running"
       );
     }
-    if (event["type"] === "tool_execution_update") {
-      return root.jobs.has(str(event, "toolCallId") ?? "");
+    switch (event["type"]) {
+      case "tool_execution_update":
+        return root.jobs.has(str(event, "toolCallId") ?? "");
+      case "auto_compaction_end":
+      case "manual_compaction_end":
+        return root.compaction !== undefined;
     }
     return (
       event["type"] === "message_end" &&
@@ -1241,26 +1267,34 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   const handle: OmpActivity["handle"] = (event) =>
     permit.withPermit(
       Effect.suspend(() => {
-        if (ended !== undefined && !owns(event)) return Effect.void;
+        late = ended !== undefined && LATE_FRAMES.has(event["type"]);
+        if (ended !== undefined && !late && !owns(event)) return Effect.void;
         const id = frameAgentId(event);
         return (id === undefined ? handleSession(root, event) : handleSubagent(id, event)).pipe(
           Effect.andThen(announceWork),
+          Effect.ensuring(Effect.sync(() => (late = false))),
         );
       }),
     );
 
   const finish: OmpActivity["finish"] = (status) =>
     permit.withPermit(
+      Effect.suspend(() => {
+        ended = status;
+        return settleLane(root, status);
+      }),
+    );
+
+  const stopBackground: OmpActivity["stopBackground"] = (status) =>
+    permit.withPermit(
       Effect.gen(function* () {
-        if (ended === undefined) {
-          ended = status;
-          yield* settleLane(root, status);
-        }
-        if (status !== "completed") {
-          for (const agent of [...agents.values()].toReversed()) yield* settleAgent(agent, status);
-          yield* settleJobs(root, status);
-        }
+        for (const agent of [...agents.values()].toReversed()) yield* settleAgent(agent, status);
+        yield* settleJobs(root, status);
         yield* announceWork;
+        // A compaction can start between turns.
+        late = true;
+        yield* settleLane(root, status);
+        late = false;
       }),
     );
 
@@ -1290,6 +1324,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   const activity: OmpActivity = {
     handle,
     finish,
+    stopBackground,
     owns,
     usage: () => ({
       ...(tokenUsage === undefined ? {} : { tokenUsage }),

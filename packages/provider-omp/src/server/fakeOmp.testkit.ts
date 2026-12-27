@@ -1,4 +1,5 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -65,12 +66,22 @@ export const omp = {
     toolName,
     args,
   }),
-  toolEnd: (toolCallId: string, toolName: string, text: string): OmpRecord => ({
+  toolEnd: (toolCallId: string, toolName: string, text: string, details = {}): OmpRecord => ({
     type: "tool_execution_end",
     toolCallId,
     toolName,
-    result: { content: textContent(text) },
+    result: { content: textContent(text), details },
     isError: false,
+  }),
+  /** The last update of a call whose process ran on as a background job. */
+  jobEnd: (toolCallId: string, jobId: string, text: string): OmpRecord => ({
+    type: "tool_execution_update",
+    toolCallId,
+    toolName: "bash",
+    partialResult: {
+      content: textContent(text),
+      details: { async: { state: "completed", jobId, type: "bash" } },
+    },
   }),
 };
 
@@ -86,6 +97,8 @@ export interface FakeOmpProcess {
   readonly emit: (...records: ReadonlyArray<OmpRecord>) => Effect.Effect<void>;
   /** Streams one assistant message and records it in the session. */
   readonly say: (text: string) => Effect.Effect<void>;
+  /** omp starts a run by itself, as it does when a service exits. */
+  readonly startRun: Effect.Effect<void>;
   /** Yields the run: `agent_end`, then one `prompt_result` per open prompt, steers first. */
   readonly endRun: (end?: RunEnd) => Effect.Effect<void>;
   /** The process dies. */
@@ -99,6 +112,8 @@ export interface FakeOmpOptions {
   readonly onPrompt?: Script;
   /** Replaces the default steered reply. */
   readonly onSteer?: Script;
+  /** Steers stay on the queue. */
+  readonly leavesSteersUnread?: boolean;
   readonly onUiResponse?: Script;
   /** Replaces the response to a command. `undefined` keeps the default. */
   readonly respond?: (record: OmpRecord) => OmpRecord | undefined;
@@ -217,10 +232,19 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
       });
       const endRun = Effect.fn("FakeOmp.endRun")(function* (end: RunEnd = {}) {
         s.running = false;
-        yield* emit(omp.agentEnd);
+        yield* emit(
+          end.settled === false
+            ? { ...omp.agentEnd, isTerminal: false, awaitingAsyncWork: true }
+            : omp.agentEnd,
+        );
         yield* settlePrompts(end);
       });
-      const process: FakeOmpProcess = { args, emit, say, endRun, crash: exit(1) };
+      const startRun = Effect.suspend(() => {
+        s.running = true;
+        s.settled = false;
+        return emit(omp.agentStart);
+      });
+      const process: FakeOmpProcess = { args, emit, say, startRun, endRun, crash: exit(1) };
 
       const respond = (record: OmpRecord): OmpRecord => {
         const base = { id: record.id, type: "response", command: record.type, success: true };
@@ -282,10 +306,9 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
             s.session = createEmptySession();
             return { ...base, data: { cancelled: false } };
           case "switch_session": {
-            const ref = record.sessionPath ?? record.sessionId;
-            const target = findSession(ref);
-            if (target === undefined) return fail(`Session "${String(ref)}" not found`);
-            s.session = target;
+            const target = findSession(record.sessionPath);
+            // omp starts an empty session at a path it does not find, and reports success.
+            s.session = target ?? { ...createEmptySession(), file: String(record.sessionPath) };
             return { ...base, data: { cancelled: false } };
           }
           case "fork":
@@ -307,6 +330,8 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "abort_and_restore_queue":
             return { ...base, data: { steering: [], followUp: [] } };
           case "prompt":
+            if (record.message === "/jobs kill all")
+              return { ...base, data: { agentInvoked: false } };
             return s.running && record.streamingBehavior === undefined
               ? fail("Agent is already processing. Specify streamingBehavior.")
               : base;
@@ -329,6 +354,8 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
         }
         const response = options.respond?.(record) ?? respond(record);
         const isSteer = wasRunning && (record.type === "steer" || record.type === "prompt");
+        if (record.message === "/jobs kill all")
+          yield* emit({ type: "command_output", text: "Cancelled 1 background job." });
         yield* emit(response);
         if (isAbort && !s.settled) yield* settlePrompts({ status: "aborted" });
         if (response.success !== true || response.data !== undefined) return;
@@ -340,6 +367,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           s.running = true;
           yield* emit(omp.agentStart);
         }
+        if (isSteer && options.leavesSteersUnread) return;
         yield* emit({ type: "turn_start" });
         yield* message({
           role: "user",
@@ -414,7 +442,12 @@ export interface FakeOmp {
   readonly userTexts: () => string[][];
 }
 
-export const makeFakeOmpAdapter = (fake: FakeOmp) =>
+export const makeFakeOmpAdapter = (
+  fake: FakeOmp,
+  offer: (
+    request: ProviderContinuationRequests.ProviderContinuationRequest,
+  ) => Effect.Effect<unknown> = () => Effect.void,
+) =>
   OmpAdapterDriver.create({
     instanceId: ProviderInstanceId.make("omp-contract"),
     displayName: undefined,
@@ -424,4 +457,8 @@ export const makeFakeOmpAdapter = (fake: FakeOmp) =>
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner),
     Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+      offer: (request) => offer(request).pipe(Effect.asVoid),
+      take: Effect.never,
+    }),
   );

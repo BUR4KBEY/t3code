@@ -257,6 +257,7 @@ live(
       expect([...activity.runningSubagents.values()]).toEqual(["Anna", "Anna.Bob"]);
 
       yield* activity.finish("cancelled");
+      yield* activity.stopBackground("cancelled");
       const open = new Map<string, string>();
       for (const event of events) {
         if (event.type === "node.updated") open.set(event.node.id, event.node.status);
