@@ -64,11 +64,34 @@ describe("wrappedYearlyCost", () => {
     ]);
     expect(wrappedYearlyCost([usage], [], [])).toMatchObject({
       totalUsd: 61,
+      restUsd: 1,
       models: [
-        { name: "Opus 5.5", usd: 30 },
-        { name: "Opus 5.6", usd: 20 },
-        { name: "GPT-6.3 Astra", usd: 10 },
+        { model: { name: "Opus 5.5", family: "claude" }, usd: 30 },
+        { model: { name: "Opus 5.6", family: "claude" }, usd: 20 },
+        { model: { name: "GPT-6.3 Astra", family: "codex" }, usd: 10 },
       ],
+    });
+  });
+
+  it("counts all processed tokens but only the known savings from shared usage", () => {
+    const bucket = cost("omp", "openai/gpt-6.3-astra", 20);
+    const cached = {
+      ...bucket,
+      totals: {
+        ...bucket.totals,
+        cachedInputTokens: 1000,
+        cacheCreationTokens: 20,
+        reasoningTokens: 1,
+      },
+      pricedCachedInputTokens: 750,
+      cacheSavingsUsd: 12,
+    };
+    expect(
+      wrappedYearlyCost([environment("a", [cached]), environment("b", [cached])], [], []),
+    ).toMatchObject({
+      totalTokens: 1022,
+      cacheSavingsUsd: 12,
+      cacheSavingsStatus: "partial",
     });
   });
 
@@ -105,12 +128,16 @@ describe("wrappedYearlyCost", () => {
     );
     expect(yearly).toEqual({
       totalUsd: 216,
+      totalTokens: 16,
+      cacheSavingsUsd: 0,
+      cacheSavingsStatus: "complete",
       since: "2025-12-27",
       until: "2026-12-26",
+      restUsd: 151,
       models: [
-        { name: "Opus 5.5", usd: 35 },
-        { name: "Opus 4.6", usd: 20 },
-        { name: "GPT-5.5", usd: 10 },
+        { model: { name: "Opus 5.5", family: "claude" }, usd: 35 },
+        { model: { name: "Opus 4.6", family: "claude" }, usd: 20 },
+        { model: { name: "GPT-5.5", family: "codex" }, usd: 10 },
       ],
     });
   });

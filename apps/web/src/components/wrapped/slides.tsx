@@ -1,6 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes -- The chapters own their palette */
 
-import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatUsd } from "@t3tools/shared/usageFormat";
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
 import {
@@ -22,12 +22,22 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
+import type { ShareCardCopy } from "./shareCard";
+
 import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
 import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { formatHourLabel } from "./scene";
-import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
+import { formatHourLabel, SPEND_COLORS } from "./scene";
+import {
+  clamp,
+  cssVars,
+  d,
+  prefersReducedMotion,
+  smoothPath,
+  transportBottom,
+  type Vp,
+} from "./stage";
 import * as format from "./format";
 import { blockAt, layThread, paintThread, type Thread } from "./thread";
 import { useWrappedTitle } from "./titles";
@@ -92,19 +102,13 @@ export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
   spend: {
     id: "spend",
     dur: 9000,
-    bg: "#082A20",
-    ink: "#F7F3E8",
-    dim: "rgba(247,243,232,.72)",
-    accent: "#6EE7B7",
+    ...SPEND_COLORS,
     dark: true,
   },
   yearlyCost: {
     id: "yearlyCost",
     dur: 9000,
-    bg: "#101323",
-    ink: "#F5F3FF",
-    dim: "rgba(245,243,255,.75)",
-    accent: "#A7B6FF",
+    ...SPEND_COLORS,
     dark: true,
   },
   machines: {
@@ -245,7 +249,6 @@ export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
     ...(report.mainModel ? (["mainModel"] as const) : []),
     ...(report.spend ? (["spend"] as const) : []),
     ...(machinesStory(report) ? (["machines"] as const) : []),
-    ...(report.yearlyCost ? (["yearlyCost"] as const) : []),
     ...(report.launches ? (["launches"] as const) : []),
     ...(report.handoffs?.length ? (["handoffs"] as const) : []),
     ...(report.hours ? (["hours"] as const) : []),
@@ -255,6 +258,7 @@ export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
     ...(report.away ? (["away"] as const) : []),
     ...(report.longestThread ? (["longestThread"] as const) : []),
     ...(report.workday ? (["workday"] as const) : []),
+    ...(report.yearlyCost ? (["yearlyCost"] as const) : []),
     ...(report.prompts > 0 ? (["title"] as const) : []),
     "finale",
   ];
@@ -424,6 +428,7 @@ function Slide({
   rank,
   countdown = false,
   bleed = false,
+  compact = false,
   children,
 }: {
   readonly vp: Vp;
@@ -434,6 +439,7 @@ function Slide({
   readonly countdown?: boolean;
   /** The chart runs to both edges of the screen. */
   readonly bleed?: boolean;
+  readonly compact?: boolean;
   readonly children: ReactNode;
 }) {
   const locale = useLocale();
@@ -452,7 +458,7 @@ function Slide({
           style={{
             margin: 0,
             marginLeft: "-0.03em",
-            fontSize: headlineSize(vp),
+            fontSize: headlineSize(vp) * (compact ? 0.82 : 1),
             fontWeight: 700,
             lineHeight: 1,
             letterSpacing: "-0.05em",
@@ -1216,56 +1222,6 @@ export function MainModelSlide({ report, vp }: SlideProps) {
   );
 }
 
-export function YearlyCostSlide({ report, vp }: SlideProps) {
-  const gt = useGT();
-  const locale = useLocale();
-  const { totalUsd, models, since, until } = report.yearlyCost!;
-  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
-  const size = clamp(15, Math.min(vp.w * 0.046, vp.h * 0.052), 56);
-  return (
-    <Slide
-      vp={vp}
-      title={<Key>{formatUsd(totalUsd, locale)}</Key>}
-      line={
-        <>
-          <b>{gt`Estimated API cost across tools`}</b>
-          <br />
-          {dates.formatRange(Date.parse(since), Date.parse(until))}
-        </>
-      }
-    >
-      <ol
-        className="flex min-h-0 flex-1 flex-col justify-evenly font-semibold tracking-tight"
-        style={{ fontSize: size }}
-      >
-        {models.map(({ name, usd }, index) => {
-          const share = usd / totalUsd;
-          return (
-            <li key={name} className="hz-fade" style={d(400 + index * 120)}>
-              <div className="flex items-baseline" style={{ gap: "0.55em" }}>
-                <span style={{ fontSize: "0.75em", color: "var(--hg-accent)" }}>
-                  {format.count(index + 1, locale)}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{name}</span>
-                <span style={{ fontSize: "0.75em", color: "var(--hg-dim)" }}>
-                  {formatPercent(share, 1, locale)}
-                </span>
-                <span className="tabular-nums">{formatUsd(usd, locale)}</span>
-              </div>
-              <div className="mt-[.35em] h-[.48em] rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-(--hg-accent)"
-                  style={{ width: `${share * 100}%` }}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </Slide>
-  );
-}
-
 /* ───────────────────────── Spend (API value) ───────────────────────── */
 
 const BILL_ART = {
@@ -1324,7 +1280,12 @@ function CashStack({
     <svg
       viewBox={`0 0 220 ${totalH}`}
       aria-hidden="true"
-      style={{ display: "block", width: "100%", maxWidth: 248, height: "auto" }}
+      style={{
+        display: "block",
+        width: "100%",
+        maxWidth: "min(248px, var(--bill-width))",
+        height: "auto",
+      }}
     >
       <defs>
         <linearGradient id={paperGrad} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -1586,26 +1547,32 @@ function CashStack({
   );
 }
 
-export function SpendSlide({ report, vp }: SlideProps) {
+export function SpendSlide({
+  report,
+  vp,
+  yearly,
+}: SlideProps & { readonly yearly?: ShareCardCopy }) {
   const gt = useGT();
   const locale = useLocale();
-  const spend = report.spend!;
+  const spend = yearly ? report.yearlyCost! : report.spend!;
+  const dollars = yearly ? formatUsd : format.dollars;
+  const { peakDay, contrast } = report.spend ?? {};
   const columns = [
     ...spend.models.map(({ model, usd }) => ({
       key: model.name,
       family: model.family as WrappedFamily | null,
       label: model.name,
       usd,
-      share: usd / Math.max(1, spend.totalUsd),
+      share: usd / spend.totalUsd,
     })),
-    ...(spend.restUsd >= 1
+    ...(spend.restUsd >= (yearly ? 0.005 : 1) || spend.models.length === 0
       ? [
           {
             key: "__rest__",
             family: null,
-            label: gt`The rest`,
+            label: spend.models.length ? gt`The rest` : gt`Total`,
             usd: spend.restUsd,
-            share: spend.restUsd / Math.max(1, spend.totalUsd),
+            share: spend.restUsd / spend.totalUsd,
           },
         ]
       : []),
@@ -1613,41 +1580,55 @@ export function SpendSlide({ report, vp }: SlideProps) {
   const maxUsd = Math.max(1, ...columns.map((column) => column.usd));
   const maxLayers = vp.portrait ? 18 : 26;
   const lastDay = spend.until;
-  const periodLabel =
-    lastDay > spend.since
+  const periodLabel = yearly
+    ? yearly.yearlyCost
+    : lastDay > spend.since
       ? format.longDays(spend.since, lastDay, locale)
       : format.longDay(spend.since, locale);
+  const short = !vp.portrait && vp.h < 480;
 
   return (
     <Slide
       vp={vp}
+      compact={!!yearly}
       title={
-        <T>
-          You ran at least{" "}
-          <Key>
-            <Count to={Math.round(spend.totalUsd)} fmt={(n) => format.dollars(n, locale)} />
-          </Key>{" "}
-          worth of agents in T3 Code.
-        </T>
+        yearly ? (
+          <T>
+            Your year across tools:{" "}
+            <Key>
+              <Count to={spend.totalUsd} fmt={(n) => formatUsd(n, locale)} />
+            </Key>
+          </T>
+        ) : (
+          <T>
+            You ran at least{" "}
+            <Key>
+              <Count to={Math.round(spend.totalUsd)} fmt={(n) => format.dollars(n, locale)} />
+            </Key>{" "}
+            worth of agents in T3 Code.
+          </T>
+        )
       }
       line={
-        spend.contrast && spend.peakDay ? (
+        yearly ? (
+          periodLabel
+        ) : contrast && peakDay ? (
           <T>
-            You prompted <Var>{familyName(spend.contrast.promptFamily)}</Var> most, but{" "}
-            <Var>{familyName(spend.contrast.spendFamily)}</Var> was{" "}
-            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the spend. Peak day:{" "}
+            You prompted <Var>{familyName(contrast.promptFamily)}</Var> most, but{" "}
+            <Var>{familyName(contrast.spendFamily)}</Var> was{" "}
+            <Var>{format.percent(contrast.spendShare, locale)}</Var> of the spend. Peak day:{" "}
             <b>
-              <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
+              <Var>{format.dollars(peakDay.usd, locale)}</Var>
             </b>{" "}
-            on <Var>{format.longDay(spend.peakDay.day, locale)}</Var>.
+            on <Var>{format.longDay(peakDay.day, locale)}</Var>.
           </T>
-        ) : spend.peakDay ? (
+        ) : peakDay ? (
           <T>
             <Var>{periodLabel}</Var> at API prices. Peak day:{" "}
             <b>
-              <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
+              <Var>{format.dollars(peakDay.usd, locale)}</Var>
             </b>{" "}
-            on <Var>{format.longDay(spend.peakDay.day, locale)}</Var>.
+            on <Var>{format.longDay(peakDay.day, locale)}</Var>.
           </T>
         ) : (
           <T>
@@ -1656,6 +1637,51 @@ export function SpendSlide({ report, vp }: SlideProps) {
         )
       }
     >
+      {yearly ? (
+        <div
+          className="hz-fade"
+          style={{
+            display: "grid",
+            gridTemplateColumns: "2fr 3fr",
+            gap: 16,
+            maxWidth: 900,
+            marginBottom: short ? 6 : clamp(14, vp.h * 0.024, 28),
+            ...d(340),
+          }}
+        >
+          {yearly.yearlyStats.map(({ label, value }) => (
+            <div
+              key={label}
+              style={{
+                display: "flex",
+                flexDirection: short ? "row" : "column",
+                alignItems: short ? "baseline" : "start",
+                gap: short ? 8 : 4,
+              }}
+            >
+              <b
+                style={{
+                  fontSize: short ? 20 : clamp(22, vp.w * 0.072, vp.portrait ? 44 : vp.h * 0.062),
+                  letterSpacing: "-0.045em",
+                  lineHeight: 1,
+                }}
+              >
+                {value}
+              </b>
+              <span
+                style={{
+                  color: "var(--hg-dim)",
+                  fontSize: short ? 13 : clamp(13, vp.w * 0.038, 26),
+                  fontWeight: 600,
+                  lineHeight: 1.15,
+                }}
+              >
+                {label}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div
         style={{
           flex: 1,
@@ -1663,6 +1689,13 @@ export function SpendSlide({ report, vp }: SlideProps) {
           display: "flex",
           flexDirection: "column",
           justifyContent: vp.portrait ? "flex-end" : undefined,
+          containerType: "size",
+          ...cssVars({
+            "--bill-width":
+              vp.portrait && columns.length > 2
+                ? "max(0px, calc((100cqh - 148px) * 0.63))"
+                : "max(0px, 100cqh - clamp(72px, 8cqw, 96px))",
+          }),
         }}
       >
         {vp.portrait ? (
@@ -1699,7 +1732,7 @@ export function SpendSlide({ report, vp }: SlideProps) {
                       ...d(340 + index * 90),
                     }}
                   >
-                    {format.dollars(column.usd, locale)}
+                    {dollars(column.usd, locale)}
                   </div>
                   <div
                     className="hz-growy"
@@ -1717,9 +1750,9 @@ export function SpendSlide({ report, vp }: SlideProps) {
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: "0.35em",
+                      gap: "0.3em",
                       paddingTop: 8,
-                      fontSize: 13,
+                      fontSize: clamp(12, vp.w * 0.036, 13),
                       fontWeight: 600,
                       color: "var(--hg-ink)",
                       whiteSpace: "nowrap",
@@ -1777,8 +1810,8 @@ export function SpendSlide({ report, vp }: SlideProps) {
                     <div
                       className="hz-fade"
                       style={{
-                        marginBottom: 10,
-                        fontSize: clamp(22, vp.w * 0.024, 38),
+                        marginBottom: clamp(4, vp.h * 0.012, 10),
+                        fontSize: clamp(19, vp.w * 0.024, 38),
                         fontWeight: 700,
                         letterSpacing: "-0.045em",
                         lineHeight: 1.05,
@@ -1787,7 +1820,7 @@ export function SpendSlide({ report, vp }: SlideProps) {
                         ...d(340 + index * 90),
                       }}
                     >
-                      {format.dollars(column.usd, locale)}
+                      {dollars(column.usd, locale)}
                     </div>
                     <div
                       className="hz-growy"
@@ -1812,7 +1845,7 @@ export function SpendSlide({ report, vp }: SlideProps) {
                 display: "grid",
                 gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
                 gap: clamp(18, vp.w * 0.026, 36),
-                paddingTop: 14,
+                paddingTop: clamp(6, vp.h * 0.016, 14),
               }}
             >
               {columns.map((column, index) => (
@@ -1823,7 +1856,7 @@ export function SpendSlide({ report, vp }: SlideProps) {
                     display: "flex",
                     alignItems: "center",
                     gap: "0.4em",
-                    fontSize: clamp(14, vp.w * 0.013, 20),
+                    fontSize: clamp(12, vp.w * 0.018, 20),
                     fontWeight: 600,
                     color: "var(--hg-ink)",
                     whiteSpace: "nowrap",

@@ -1,5 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
+import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { part, plural, T, useGT, useLocale } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCwIcon } from "lucide-react";
@@ -33,7 +34,6 @@ import {
   StartSlide,
   TitleSlide,
   WorkdaySlide,
-  YearlyCostSlide,
 } from "./slides";
 
 import {
@@ -72,6 +72,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
   const days = report.mainModel?.ranking[0]?.days ?? 0;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const agents = Math.max(1, report.peakAgents);
+  const cost = report.yearlyCost;
   return {
     locale,
     mainModel: gt`My main model`,
@@ -100,6 +101,21 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
     )}`,
     busiestHour: gt`my busiest hour`,
     yearlyCost: gt`API estimate · Last 365 days`,
+    yearlyStats: cost
+      ? [
+          { value: formatTokens(cost.totalTokens, locale), label: gt`Processed tokens` },
+          {
+            value:
+              cost.cacheSavingsStatus === "unavailable"
+                ? gt`Unavailable`
+                : formatUsd(cost.cacheSavingsUsd, locale),
+            label:
+              cost.cacheSavingsStatus === "partial"
+                ? gt`Cache savings (partial)`
+                : gt`Cache savings`,
+          },
+        ]
+      : [],
     wrapped: gt`Wrapped ${{ year: String(report.year) }}`,
   };
 }
@@ -220,7 +236,7 @@ export function WrappedStory({
       case "machines":
         return <MachinesSlide {...props} />;
       case "yearlyCost":
-        return <YearlyCostSlide {...props} />;
+        return <SpendSlide {...props} yearly={shareCopy} />;
       case "launches":
         return <LaunchesSlide {...props} />;
       case "handoffs":

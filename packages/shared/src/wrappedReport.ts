@@ -2,6 +2,7 @@ import type { WrappedFamily, WrappedHistory, WrappedModel } from "@t3tools/contr
 import * as DateTime from "effect/DateTime";
 
 import { formatUsageDay } from "./usageFormat.ts";
+import type { CostQuality } from "./usageMerge.ts";
 import {
   COMPARED_FROM,
   EVERYONE,
@@ -204,16 +205,7 @@ export interface WrappedReport {
     readonly triedAt: number;
   }>;
   /** API-price USD from T3 Code's own turns, only when at least $20 was priced. */
-  readonly spend?: {
-    /** Earliest priced day (`YYYY-MM-DD`). */
-    readonly since: string;
-    /** Latest priced day. Agents can go on after the last prompt. */
-    readonly until: string;
-    readonly totalUsd: number;
-    /** Top priced models (up to 3), most first. */
-    readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
-    /** Everything beyond the top 3 models (including unlisted models). */
-    readonly restUsd: number;
+  readonly spend?: WrappedSpend & {
     /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
     readonly recentUsd: number;
     readonly topPercent?: number;
@@ -232,15 +224,22 @@ export interface WrappedReport {
    * API-price USD over the last 365 local days in every tool, as Usage adds it up. Unlike the rest
    * of the report it follows today's date.
    */
-  readonly yearlyCost?: {
-    readonly totalUsd: number;
-    /** First and last day (`YYYY-MM-DD`), both included. */
-    readonly since: string;
-    readonly until: string;
-    /** Up to 3 models, most first. One without a public name only counts in the total. */
-    readonly models: ReadonlyArray<{ readonly name: string; readonly usd: number }>;
-  };
+  readonly yearlyCost?: WrappedSpend &
+    Pick<CostQuality, "cacheSavingsUsd" | "cacheSavingsStatus"> & {
+      readonly totalTokens: number;
+    };
   readonly title: WrappedTitle;
+}
+
+interface WrappedSpend {
+  /** First and last day (`YYYY-MM-DD`), both included. */
+  readonly since: string;
+  readonly until: string;
+  readonly totalUsd: number;
+  /** Top priced public models (up to 3), most first. */
+  readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
+  /** Everything beyond the top 3 models, including unlisted models. */
+  readonly restUsd: number;
 }
 
 interface Span {
