@@ -62,6 +62,13 @@ const LATE_FRAMES: ReadonlySet<unknown> = new Set([
 // These have rows of their own: the todo list, the question card and the subagents. A `wait` gets
 // one only for the results it brings.
 const TOOLS_WITH_NATIVE_ROWS: ReadonlySet<string> = new Set(["todo", "ask", "task", "wait"]);
+/** omp's instructions to the model. What the user wrote or did already has its own row. */
+const MODEL_FACING_MESSAGES: ReadonlySet<unknown> = new Set([
+  "skill-prompt",
+  "async-notify",
+  "irc:incoming",
+  "lsp-late-diagnostic",
+]);
 /** The other automatic actions only trim tool output, and the conversation stays. */
 const HISTORY_REPLACING_COMPACTIONS: ReadonlySet<string> = new Set([
   "context-full",
@@ -1215,6 +1222,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         return yield* settleReportedJobs(lane, event);
       }
       if (field(message, "display") !== true) return;
+      if (MODEL_FACING_MESSAGES.has(field(message, "customType"))) return;
       return yield* emitNotice(lane, contentText(field(message, "content")));
     }
     if (role !== "user" || lane === root || lane.messages === 0) return;
