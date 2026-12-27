@@ -292,6 +292,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       /** A retry moved omp to another model for now. */
       let fellBack = false;
       let sessionName: string | undefined;
+      /** A session another process kept through the whole wait. The server retries the turn itself. */
+      let heldFile: string | undefined;
       let loaded: Thread | undefined;
       let skills: Set<string> | undefined;
       let sequence = 0;
@@ -465,9 +467,13 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         // omp goes on in a full copy of a session another process holds. A process that just ended
         // takes a moment to let go of it.
         for (let tries = 0; id !== undefined && (yield* isHeld); tries += 1) {
-          if (tries === 20) return yield* inUse;
+          if (tries === 20 || heldFile === file) {
+            heldFile = file;
+            return yield* inUse;
+          }
           yield* Effect.sleep("100 millis");
         }
+        heldFile = undefined;
         const open = (model?: { readonly provider: string; readonly modelId: string }) =>
           transition({ type: "switch_session", sessionPath: file, ...model });
         // omp refuses a session whose saved model is gone. The next turn sets its model anyway.
