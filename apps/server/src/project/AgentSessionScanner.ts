@@ -6,11 +6,12 @@ import * as NodeZlib from "node:zlib";
 import {
   AgentSessionImportSource,
   AgentSessionScanError,
+  AgentSessionSource,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
 } from "@t3tools/contracts/agentSessions";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { trimAsciiWhitespace, trimUnescapedCliArgEdges } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -37,6 +38,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -50,6 +52,7 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { OmpSettings } from "@t3tools/provider-omp/settings";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -143,6 +146,12 @@ const TranscriptRecord = Schema.Struct({
   id: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.String),
+  // omp names a session in its first record, marks entries saved off the active branch, and
+  // keeps a `/skill:` request as typed in the details of a custom message.
+  title: Schema.optional(Schema.String),
+  activeLeafId: Schema.optional(Schema.NullOr(Schema.String)),
+  customType: Schema.optional(Schema.String),
+  details: Schema.optional(Schema.Struct({ prompt: Schema.optional(Schema.String) })),
   timestamp: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
   sessionId: Schema.optional(Schema.String),
@@ -183,6 +192,9 @@ const CodexSessionIndexEntry = Schema.Struct({
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
+const decodeOmpSettings = Schema.decodeUnknownOption(OmpSettings);
+// omp refuses to start with any other profile name.
+const OMP_PROFILE_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?$/;
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
 const decodeTranscriptValue = Schema.decodeUnknownOption(TranscriptRecord);
 const decodePiEntryLinks = Schema.decodeUnknownOption(
@@ -190,6 +202,7 @@ const decodePiEntryLinks = Schema.decodeUnknownOption(
     type: TranscriptRecord.fields.type,
     id: TranscriptRecord.fields.id,
     parentId: TranscriptRecord.fields.parentId,
+    activeLeafId: TranscriptRecord.fields.activeLeafId,
   }),
 );
 const selectTranscriptPath = createTranscriptJsonSelector(TranscriptRecord);
@@ -317,8 +330,6 @@ export class AgentSessionScanner extends Context.Service<
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
-
-type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 
 interface RawCandidate {
   readonly cwd: string;
@@ -648,17 +659,21 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   return graphemePrefix(line, 100).trim() || undefined;
 }
 
+/** omp writes Pi's session format, with a few entry types of its own. */
+const isPiFormat = (source: AgentSessionSource) => source === "pi" || source === "omp";
+
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
 function activePiBranch(
   records: ReadonlyArray<DecodedTranscriptRecord>,
 ): ReadonlyArray<DecodedTranscriptRecord> {
-  const entries = records.filter((record) => record.type !== "session");
-  const leaf = entries.at(-1);
+  const entries = records.filter((record) => record.type !== "session" && record.type !== "title");
+  const last = entries.at(-1);
   // Version 1 sessions predate the tree and are linear.
-  if (leaf?.id === undefined) return entries;
+  if (last?.id === undefined) return entries;
   const byId = new Map(
     entries.flatMap((entry) => (entry.id === undefined ? [] : [[entry.id, entry] as const])),
   );
+  const leaf = last.activeLeafId === undefined ? last : byId.get(last.activeLeafId ?? "");
   const branch: Array<DecodedTranscriptRecord> = [];
   for (
     let entry: DecodedTranscriptRecord | undefined = leaf;
@@ -680,6 +695,19 @@ function isPiConversationRecord(
     (record.message?.role === "user" || record.message?.role === "assistant")
   );
 }
+
+/** The conversation message a Pi or omp entry shows, if any. */
+function piEntryMessage(record: DecodedTranscriptRecord) {
+  if (isPiConversationRecord(record)) {
+    return { role: record.message.role, text: extractText(record.message.content) };
+  }
+  return record.type === "custom_message" && record.customType === "skill-prompt"
+    ? { role: "user" as const, text: trimBlankLines(record.details?.prompt ?? "") }
+    : undefined;
+}
+
+// T3 Code's ACP threads open with this block, so omp sessions that start with it are T3's own.
+const T3_ACP_PROMPT = /^\s*<t3_code_instructions>\n/;
 
 export function parseAgentSessionTranscript(
   input: AgentSessionTranscriptMetadata & {
@@ -711,14 +739,19 @@ function parseAgentSessionRecords(
   let providerSessionId =
     input.source === "codex"
       ? ""
-      : input.source === "pi"
+      : isPiFormat(input.source)
         ? records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId
         : (claudeFields.sessionId ?? input.fallbackSessionId);
   // Pi titles a session by its latest session_info on any branch; an empty name clears it.
+  // omp keeps the current title in a leading record; older files have it on the session record.
   const title =
     input.source === "pi"
       ? records.findLast((record) => record.type === "session_info")?.name?.trim() || null
-      : (claudeFields.title ?? null);
+      : input.source === "omp"
+        ? records
+            .find((record) => record.type === "title" || record.type === "session")
+            ?.title?.trim() || null
+        : (claudeFields.title ?? null);
   let model = claudeFields.model ?? null;
   let derivedTitle: string | undefined;
   // Names a session whose only request was a bare command, such as `/review`.
@@ -819,15 +852,13 @@ function parseAgentSessionRecords(
   };
 
   let recordIndex = -1;
-  for (const record of input.source === "pi" ? activePiBranch(records) : records) {
+  for (const record of isPiFormat(input.source) ? activePiBranch(records) : records) {
     recordIndex += 1;
-    if (input.source === "pi") {
-      if (!isPiConversationRecord(record)) continue;
-      const text = extractText(record.message.content);
-      if (text.length === 0) continue;
+    if (isPiFormat(input.source)) {
+      const message = piEntryMessage(record);
+      if (message === undefined || message.text.length === 0) continue;
       retainMessage({
-        role: record.message.role,
-        text,
+        ...message,
         createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
         codexResponseUser: false,
       });
@@ -914,6 +945,7 @@ function parseAgentSessionRecords(
   }
 
   if (messages.length === 0 && droppedMessageCount === 0) return "empty";
+  if (input.source === "omp" && T3_ACP_PROMPT.test(firstUserMessage?.text ?? "")) return "empty";
   const visibleMessages = messages.map(
     ({ codexResponseUser: _codexResponseUser, ...message }) => message,
   );
@@ -963,7 +995,7 @@ function shouldRetainDecodedRecord(
   record: DecodedTranscriptRecord,
 ): boolean {
   // Any Pi entry can be a link on the active branch.
-  if (source === "pi") return true;
+  if (isPiFormat(source)) return true;
   if (source === "claudeAgent") {
     if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
       return false;
@@ -1063,7 +1095,7 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
   if (typeof parsed !== "object" || parsed === null) return null;
 
   const record = parsed as Record<string, unknown>;
-  if (source === "pi") {
+  if (isPiFormat(source)) {
     return record.type === "session" ? nonBlankCwd(record.cwd) : null;
   }
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
@@ -1549,7 +1581,7 @@ export const make = Effect.gen(function* () {
             const createReader = () =>
               createTranscriptJsonReader(reserveSelected, selectCwdPath, {
                 onTopLevelString: (key, value) => {
-                  if (source !== "pi" && key === "cwd" && value.trim().length > 0) {
+                  if (!isPiFormat(source) && key === "cwd" && value.trim().length > 0) {
                     topLevelCwd ??= value;
                   }
                 },
@@ -1706,15 +1738,15 @@ export const make = Effect.gen(function* () {
             const finishRecord = () => {
               reader.write(decoder.decode());
               const value = reader.finish();
-              if (source === "pi" && Option.isNone(cwd)) {
+              if (isPiFormat(source) && Option.isNone(cwd)) {
                 cwd = Option.fromNullOr(extractCwd(value, source) || null);
               }
               const decoded = decodeTranscriptValue(value);
-              if (Option.isNone(decoded) && source === "pi") {
+              if (Option.isNone(decoded) && isPiFormat(source)) {
                 // Pi accepts messages this schema rejects, such as null content; keep their tree links.
                 records.push(...Option.toArray(decodePiEntryLinks(value)));
               } else if (Option.isSome(decoded)) {
-                if (source !== "pi" && Option.isNone(cwd)) {
+                if (!isPiFormat(source) && Option.isNone(cwd)) {
                   cwd = Option.fromNullOr(extractDecodedCwd(decoded.value));
                 }
                 if (source === "claudeAgent") {
@@ -1724,7 +1756,7 @@ export const make = Effect.gen(function* () {
                   if (source === "claudeAgent") {
                     historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
                   } else if (
-                    source === "pi" &&
+                    isPiFormat(source) &&
                     decoded.value.type === "message" &&
                     !isPiConversationRecord(decoded.value)
                   ) {
@@ -2134,11 +2166,14 @@ export const make = Effect.gen(function* () {
       return listDirectory(directory, directory === sessionsDir ? "pi" : "files");
     };
     const transcripts: Array<TranscriptCandidate> = [];
-    for (const entry of yield* readDirectory(sessionsDir)) {
+    const entries = new Set(yield* readDirectory(sessionsDir));
+    for (const entry of entries) {
       if (operationsRemaining <= 0) {
         truncated = true;
         break;
       }
+      // omp keeps a session's subagent transcripts in a folder named after its file.
+      if (entries.has(`${entry}.jsonl`)) continue;
       const entryPath = path.join(sessionsDir, entry);
       const filePaths = entry.endsWith(".jsonl")
         ? [entryPath]
@@ -2260,6 +2295,40 @@ export const make = Effect.gen(function* () {
     }));
   });
 
+  /** Where omp keeps sessions for a provider environment, as omp looks them up; null for an invalid profile. */
+  const resolveOmpSessionsDir = Effect.fn("AgentSessionScanner.resolveOmpSessionsDir")(function* (
+    launchArgs: string,
+    environment: NodeJS.ProcessEnv,
+  ) {
+    if (environment.PI_CODING_AGENT_SESSION_DIR) {
+      return path.resolve(environment.PI_CODING_AGENT_SESSION_DIR);
+    }
+    let profile = environment.OMP_PROFILE ?? environment.PI_PROFILE;
+    const args = tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs));
+    for (const [index, arg] of args.entries()) {
+      if (arg === "--profile") profile = args[index + 1];
+      else if (arg.startsWith("--profile=")) profile = arg.slice("--profile=".length);
+    }
+    const name = profile?.trim() || "default";
+    if (!OMP_PROFILE_NAME.test(name)) return null;
+    // A named profile ignores PI_CODING_AGENT_DIR.
+    if (name === "default" && environment.PI_CODING_AGENT_DIR) {
+      return path.resolve(environment.PI_CODING_AGENT_DIR, "sessions");
+    }
+    const profilePath = name === "default" ? "" : path.join("profiles", name);
+    if (environment.XDG_DATA_HOME && !isWindows) {
+      const dataDir = path.resolve(environment.XDG_DATA_HOME, "omp", profilePath);
+      if (Option.isSome(yield* statOption(dataDir))) return path.join(dataDir, "sessions");
+    }
+    return path.resolve(
+      piHome(environment, homeDir, platform),
+      environment.PI_CONFIG_DIR || ".omp",
+      profilePath,
+      "agent",
+      "sessions",
+    );
+  });
+
   const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
@@ -2269,7 +2338,7 @@ export const make = Effect.gen(function* () {
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of AgentSessionSource.literals) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2307,7 +2376,17 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
-        if (source === "pi") {
+        if (source === "omp") {
+          const config = decodeOmpSettings(instance.config ?? {});
+          if (Option.isNone(config)) continue;
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment,
+            hostEnvironment,
+          ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+          const sessionsDir = yield* resolveOmpSessionsDir(config.value.launchArgs, environment);
+          if (sessionsDir === null) continue;
+          homePath = sessionsDir;
+        } else if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
