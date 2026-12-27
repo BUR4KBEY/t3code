@@ -153,8 +153,10 @@ export function rehypePreserveImageSourceMeta() {
         moveColorSchemeSourcesToImage(node);
       }
       if (node.type === "element" && node.tagName === "img") {
+        // Renderers trust this one unchecked, so raw HTML must not set it.
+        const { dataLocalSrc: _authored, ...properties } = node.properties ?? {};
         node.properties = {
-          ...node.properties,
+          ...properties,
           ...(typeof src === "string" && isWindowsDrivePathHref(src) ? { dataLocalSrc: src } : {}),
           ...(typeof title === "string" ? { dataMarkdownTitle: title } : {}),
         };
@@ -259,7 +261,8 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],
-    src: IMAGE_SRC_PROTOCOLS,
+    // The web URL transform lets only a base64 image through. The theme sources skip it, so not there.
+    src: [...IMAGE_SRC_PROTOCOLS, "data"],
     dataDarkSrc: IMAGE_SRC_PROTOCOLS,
     dataLightSrc: IMAGE_SRC_PROTOCOLS,
   },
