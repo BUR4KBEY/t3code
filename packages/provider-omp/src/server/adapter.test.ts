@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   ProviderSessionId,
+  ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -912,11 +913,23 @@ describe("OmpAdapter sessions", () => {
         threadId: targetThreadId,
         existingProviderThread: forked,
       });
-      yield* fork.turn("In the fork");
+      const { turn } = yield* fork.turn("In the fork");
       assert.deepEqual(fake.userTexts(), [
         ["First", "Long task"],
         ["First", "In the fork"],
       ]);
+
+      // The server stores a fork under the id it reserved for it.
+      const reserved = ProviderThreadId.make("provider-thread:reserved");
+      yield* other.session.startTurn({
+        ...turn.input,
+        runId: RunId.make("run:reserved"),
+        attemptId: RunAttemptId.make("attempt:reserved"),
+        runOrdinal: 9,
+        providerThread: { ...fork.currentProviderThread(), id: reserved },
+      });
+      const end = yield* other.awaitEventOf("turn.terminal", (event) => event.runOrdinal === 9);
+      assert.equal(end.providerThreadId, reserved);
     }),
   );
 
