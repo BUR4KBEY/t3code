@@ -312,6 +312,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const result = yield* connection.request(record);
         if (field(result, "cancelled") !== false || field(result, "aborted") === true)
           return yield* protocolError("omp cancelled the session change");
+        // What omp reports from here on is not about a turn of the conversation it left.
+        last = null;
         // omp ends the jobs of a session it leaves, without a frame for each.
         if (record["type"] !== "navigate_tree") {
           wake = null;

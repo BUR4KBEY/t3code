@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { CheckpointId } from "@t3tools/contracts/baseSchemas";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -190,6 +191,26 @@ describe("OmpAdapter turn completion", () => {
           ["system_notice", "completed", turn.runId],
         ],
       );
+    }),
+  );
+
+  ompTest("does not store a fork's news on the thread it was forked from", () =>
+    Effect.gen(function* () {
+      const handled = yield* Deferred.make<void>();
+      const { fake, harness, thread } = yield* openThread({
+        onUiResponse: () => Deferred.succeed(handled, undefined).pipe(Effect.asVoid),
+      });
+      yield* thread.turn("First");
+      yield* thread.fork();
+      yield* fake
+        .process()
+        .emit(
+          { type: "command_output", text: "Signed in to linear" },
+          { type: "extension_ui_request", id: "n1", method: "notify", message: "Reloaded" },
+          omp.approval("approval-1", "call-1"),
+        );
+      yield* Deferred.await(handled);
+      assert.isEmpty(harness.turnItems().filter((item) => item.type === "system_notice"));
     }),
   );
 
