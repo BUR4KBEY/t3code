@@ -218,6 +218,7 @@ import {
   isRestartNoteSource,
   latestRestartContinuation,
   otherLostWorkOwners,
+  failedAtHeldSecret,
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
@@ -4205,15 +4206,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "providerTurns", "turnItems"],
-      { turnItemTypes: ["error"], turnItemRunIds: [runId] },
+      { turnItemTypes: ["error", "secret_request"], turnItemRunIds: [runId] },
     );
     const run = projection.runs.find((candidate) => candidate.id === runId);
     if (run === undefined) return;
+    if (failedAtHeldSecret(run, projection.turnItems))
+      return { run, delayMs: 0, cause: "provider_exit" as const };
     const delayMs = continuationStartRetryDelayMs(run, projection);
-    if (delayMs !== undefined) return { run, delayMs };
+    if (delayMs !== undefined) return { run, delayMs, cause: undefined };
   });
 
   // Under load a resumed provider can time out before taking the prompt; the restart still owes the turn.
+  // The same goes for one that died while its agent held for a secret.
   // Returns whether a retry is scheduled.
   const retryContinuationStart = Effect.fn("Orchestrator.retryContinuationStart")(function* (
     threadId: ThreadId,
@@ -4222,7 +4226,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) return false;
     const retry = yield* readContinuationStartRetry(threadId, runId);
     if (retry === undefined) return false;
-    const { run, delayMs } = retry;
+    const { run, delayMs, cause } = retry;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
     // A start retry is not a crash: carry the crash budget forward unchanged.
     const previous =
@@ -4245,7 +4249,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: {
             type: "provider-runtime.continue",
             sourceRunId: run.id,
-            ...(processLossCount === undefined ? {} : { processLossCount }),
+            ...(cause === undefined
+              ? processLossCount === undefined
+                ? {}
+                : { processLossCount }
+              : { cause }),
           },
           availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delayMs }),
         },
@@ -9109,9 +9117,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.restartContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
       const now = yield* DateTime.now;
+      // readCommandProjection omits secret_request items, so read this source run's directly.
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["turnItems"], {
+          turnItemTypes: ["secret_request"],
+          turnItemRunId: command.restartContinuationOfRunId,
+        })
+        .pipe(mapDispatchError(command));
+      const lostSecret = source !== undefined && failedAtHeldSecret(source, turnItems);
       if (
         !source ||
         !(
+          lostSecret ||
           isRestartContinuationSource(source, projection.providerTurns) ||
           continuationFailedBeforePrompt(source, projection.providerTurns)
         ) ||
@@ -9124,19 +9141,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runRanAfter(run, source),
         ) ||
         restartContinuationBlockReason(
-          {
-            ...projection,
-            // readCommandProjection omits secret_request items, so read this source run's directly.
-            turnItems: (yield* projectionStore
-              .getThreadRecords(command.threadId, ["turnItems"], {
-                turnItemTypes: ["secret_request"],
-                turnItemRunId: source.id,
-              })
-              .pipe(mapDispatchError(command))).turnItems,
-          },
+          { ...projection, turnItems },
           source,
           now,
-          isRestartNoteSource(source, projection.providerTurns),
+          lostSecret || isRestartNoteSource(source, projection.providerTurns),
         ) !== undefined ||
         (yield* stopReachedRun(command, command.threadId, source.id)) ||
         (yield* stopReachedRun(
@@ -20864,7 +20872,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Startup recovery ends by cancelling every unsettled provider start, so a queued run
         // promoted before that would never start.
         yield* activated;
-        if (run.restartContinuationOfRunId !== undefined) {
+        if (run.restartContinuationOfRunId !== undefined || run.status === "failed") {
           // Before the parent hears of the failure: a pending continuation keeps the task open.
           const retries =
             run.status === "failed" &&
