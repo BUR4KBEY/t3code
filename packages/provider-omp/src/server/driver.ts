@@ -24,6 +24,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
@@ -48,6 +49,7 @@ import {
   checkOmpProviderStatus,
   discoverOmpCommands,
 } from "./status.ts";
+import { readOmpUsageLimits } from "./usageLimits.ts";
 
 const decodeOmpSettings = Schema.decodeSync(OmpSettings);
 
@@ -103,6 +105,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -180,6 +183,17 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
       onChanged: Effect.suspend(() => snapshot.refresh).pipe(Effect.ignore),
     });
 
+    const readUsageLimits = (models: ServerProvider["models"]) =>
+      withUsageAccess(
+        usageAccess,
+        readOmpUsageLimits(
+          effectiveConfig,
+          processEnv,
+          probeCwd,
+          models.map(({ slug }) => slug),
+        ),
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot: ProviderInstance["snapshot"] = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<OmpSettings>
@@ -190,16 +204,24 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         buildInitialOmpProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider: fileSystem
-        .makeDirectory(probeCwd, { recursive: true })
-        .pipe(
-          Effect.ignore,
-          Effect.andThen(
-            checkOmpProviderStatus(effectiveConfig, processEnv, probeCwd, auth.setLogins),
-          ),
-          Effect.map(stampIdentity),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      checkProvider: fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
+        Effect.ignore,
+        Effect.andThen(
+          checkOmpProviderStatus(effectiveConfig, processEnv, probeCwd, auth.setLogins),
         ),
+        Effect.filterOrElse(
+          (draft) => !draft.installed || draft.auth.status === "unauthenticated",
+          (draft) =>
+            readUsageLimits(draft.models).pipe(
+              Effect.map((usageLimits) => ({ ...draft, usageLimits })),
+            ),
+        ),
+        Effect.map(stampIdentity),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+      checkUsageLimits: Effect.suspend(() => snapshot.getSnapshot).pipe(
+        Effect.flatMap(({ models }) => readUsageLimits(models)),
+      ),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot: current, publishSnapshot }) =>
         resolveMaintenance().pipe(
