@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { PROVIDER_OUTAGE_CODE } from "@t3tools/shared/usageLimits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -157,6 +158,28 @@ describe("OmpAdapter turn completion", () => {
       yield* fake.process().emit(omp.jobEnd("call-1", "job-1", "killed"), omp.sessionSettled);
       yield* awaitRoster(harness, []);
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  ompTest("knows a provider outage in a run omp started by itself", () =>
+    Effect.gen(function* () {
+      const { fake, offers, thread } = yield* openThread();
+      yield* thread.turn("First");
+      yield* fake.process().startRun;
+      yield* fake.process().emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [],
+          stopReason: "error",
+          errorMessage: "503 circuit breaker is open",
+          errorStatus: 503,
+        },
+      });
+      yield* fake.process().endRun();
+      yield* Queue.take(offers);
+      const { terminal } = yield* thread.turn("Background activity", CONTINUATION);
+      assert.equal(terminal.failure?.code, PROVIDER_OUTAGE_CODE);
     }),
   );
 
