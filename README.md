@@ -107,7 +107,9 @@ A text or number input's `placeholder` shows as the grey placeholder of the answ
 - async `bash` and `eval` jobs appear under background work. The turn ends when omp has replied, so a new message starts at once; T3 does not close an idle omp while jobs run
 - when a job finishes after omp's turn ended, omp goes on by itself with the result, as a new run in the thread
 
-`bash` services started with a name (`name`/`ready`) are not jobs, so they never hold the thread. Subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude, and the `t3_background_wait` MCP tool works for omp too.
+`bash` services started with a name (`name`/`ready`) are not jobs, so they never hold the thread. Subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude.
+
+A thread waits for omp's jobs by itself, so agents don't have to ask for it. With `t3_background_wait` they can change that for one job: `waiting: false` when the thread shouldn't wait for it, such as a dev server that omp moved to the background, and `needsUserAction: true` when only you can finish it, such as a sign-in. The job keeps running either way.
 
 ### Steering omp without stopping its work
 
