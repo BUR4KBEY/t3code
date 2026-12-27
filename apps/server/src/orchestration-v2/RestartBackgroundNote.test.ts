@@ -23,6 +23,7 @@ import {
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
+  failedAtHeldSecret,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
@@ -81,6 +82,22 @@ it("resumes a turn cut off at a secret card only when its agent held for the ans
     assert.equal(reason({ secretStatus }), "secret-request");
     assert.isUndefined(reason({ secretStatus, untilAnswered: true }));
   }
+});
+
+it("asks again after a failed run only for a held card that the failure closed", () => {
+  const at = (time: string) => DateTime.makeUnsafe(`2026-12-27T08:${time}.000Z`);
+  const source = run(1, codexThread, { status: "failed", completedAt: at("10:00") });
+  const asks = (card: object, from = source) =>
+    failedAtHeldSecret(from, [
+      { type: "secret_request", runId: source.id, untilAnswered: true, completedAt: null, ...card },
+    ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>);
+  // Its call ends before or after the run does.
+  assert.isTrue(asks({ secretStatus: "pending" }));
+  assert.isTrue(asks({ secretStatus: "cancelled", completedAt: at("09:58") }));
+  assert.isFalse(asks({ secretStatus: "cancelled", completedAt: at("05:00") }));
+  assert.isFalse(asks({ secretStatus: "saved", completedAt: at("09:58") }));
+  assert.isFalse(asks({ secretStatus: "pending", untilAnswered: undefined }));
+  assert.isFalse(asks({ secretStatus: "pending" }, { ...source, status: "interrupted" }));
 });
 
 it("keeps the note for the provider thread that lost the work across a provider switch", () => {

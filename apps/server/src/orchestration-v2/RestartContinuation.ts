@@ -29,6 +29,7 @@ import {
   isRestartNoteSource,
   neverStarted,
   restartCancelledBackgroundWorkNote,
+  failedAtHeldSecret,
   restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
@@ -224,7 +225,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return yield* skip("already-dispatched");
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
+    const lostSecret = failedAtHeldSecret(source, projection.turnItems);
     if (
+      !lostSecret &&
       !isRestartContinuationSource(source, projection.providerTurns) &&
       !continuationFailedBeforePrompt(source, projection.providerTurns)
     )
@@ -233,7 +236,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection,
       source,
       yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns),
+      lostSecret || isRestartNoteSource(source, projection.providerTurns),
     );
     if (reason) return yield* skip(reason);
     if (
@@ -299,7 +302,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const prompt =
       unanswered.length === 0
         ? CONTINUE_PROMPT
-        : `The restart closed your request_secret card (${unanswered.join(", ")}) before the user could answer it. Your next step must be to call request_secret again with the same arguments. Do nothing else before the answer. Then continue where you left off.`;
+        : `${input.cause === "provider_exit" ? "The agent runtime exited, which" : "The restart"} closed your request_secret card (${unanswered.join(", ")}) before the user could answer it. Your next step must be to call request_secret again with the same arguments. Do nothing else before the answer. Then continue where you left off.`;
     const text =
       noteText === undefined
         ? prompt
@@ -318,7 +321,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           outcome: "updated",
           summary:
             input.cause === "provider_exit"
-              ? "The agent runtime exited and stopped background work"
+              ? lostSecret
+                ? "The agent runtime exited and T3 Code resumed this turn"
+                : "The agent runtime exited and stopped background work"
               : note.settled
                 ? "T3 Code restarted and stopped background work"
                 : "T3 Code restarted and resumed this turn",

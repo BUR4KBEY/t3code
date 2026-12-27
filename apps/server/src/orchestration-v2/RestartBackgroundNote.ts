@@ -767,6 +767,30 @@ export function restartContinuationBlockReason(
   if (waitingSecret) return "secret-request";
 }
 
+const SECRET_LOSS_WINDOW_MS = 10_000;
+
+/**
+ * The provider died while its agent held for a secret, which closes the card just before or after
+ * the run fails. A card that closed earlier was given up by the agent itself.
+ */
+export function failedAtHeldSecret(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "completedAt">,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): boolean {
+  if (source.status !== "failed" || source.completedAt === null) return false;
+  const failedAt = DateTime.toEpochMillis(source.completedAt);
+  return turnItems.some(
+    (item) =>
+      item.type === "secret_request" &&
+      item.runId === source.id &&
+      item.untilAnswered === true &&
+      (item.secretStatus === "pending" ||
+        (item.secretStatus === "cancelled" &&
+          item.completedAt !== null &&
+          failedAt - DateTime.toEpochMillis(item.completedAt) < SECRET_LOSS_WINDOW_MS)),
+  );
+}
+
 export function isRestartContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
