@@ -32,6 +32,8 @@ To sign in, open the provider's page and choose **Sign in**, then a model provid
 
 Accounts and API keys saved in omp are at the top of the same menu. Pick one to sign in to its provider again, or use **Remove account** to delete just that one. omp's terminal loses it too, and running threads aren't stopped. There is no button that removes them all. A key that comes from an environment variable or a config file isn't listed, so remove it there.
 
+Models that can run faster or cheaper have a **Speed** choice in the model picker. **Fast** costs more. **Slow** costs less, but replies take longer. It is there for OpenAI and Gemini models, where it lasts for that thread only. `/fast` and `/slow` typed in the chat move the picker too. Claude has no Slow in the picker, because omp keeps it as one setting for all your sessions: `/slow on` lets Claude go on at low priority after your session limit, and `/slow off` stops that everywhere. The thread shows when a Claude limit is reached and how omp goes on.
+
 Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which also approves MCP calls. Full access uses `yolo`. Your omp approval rules still apply. Approving a `task` lets its children work without further prompts. Approving `tool_call` for the session covers all T3 tools it dispatches.
 
 ### omp usage history
