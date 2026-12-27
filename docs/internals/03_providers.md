@@ -133,6 +133,11 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 
 - **A steer is read when omp records it as a user message**, long before its `prompt_result`. Frames
   name no prompt there, and the text can be rewritten, so match in send order.
+- **A goal or loop can start its next run before omp reports the result of the last prompt.** Once omp
+  has read every prompt, a new run after a yield is a new turn, not more of the old one.
+- **An abort only pauses a loop**, and omp then repeats whatever the user sends next, so Stop ends it.
+- **omp pauses a goal it finds at its start, but not one in a session it switches to.** That one would
+  go on at once, also in a fork, so T3 turns continuation on only after it has paused such a goal.
 - **An abort leaves background jobs running**, and RPC has no command to end them. Stop also sends
   `/jobs kill all`, because T3's Stop ends the thread's background work. Neither that nor
   `/jobs kill <id>` tells the agent that a job is gone.
