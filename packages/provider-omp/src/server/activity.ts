@@ -1306,15 +1306,6 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
           "warning",
         );
       }
-      case "ttsr_triggered": {
-        const rules = field(event, "rules");
-        const names = (Array.isArray(rules) ? rules : []).flatMap(
-          (rule) => str(rule, "name") ?? [],
-        );
-        return names.length === 0
-          ? undefined
-          : yield* emitNotice(lane, `Rule applied: ${names.join(", ")}`);
-      }
       case "notice": {
         const level = str(event, "level");
         return yield* emitNotice(
