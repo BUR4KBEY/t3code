@@ -1,0 +1,311 @@
+import { expect, it } from "@effect/vitest";
+import {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import { makeOmpActivity } from "./activity.ts";
+
+const driver = ProviderDriverKind.make("omp");
+const isAdapterEvent = Schema.is(ProviderAdapterEvent);
+
+const setup = Effect.gen(function* () {
+  const now = yield* DateTime.now;
+  const threadId = ThreadId.make("thread:omp");
+  const instanceId = ProviderInstanceId.make("omp");
+  const modelSelection = { instanceId, model: "default" };
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread:omp"),
+    driver,
+    providerInstanceId: instanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const rootNodeId = NodeId.make("node:root");
+  const attemptId = RunAttemptId.make("attempt:1");
+  const providerTurn: OrchestrationV2ProviderTurn = {
+    id: ProviderTurnId.make("provider-turn:1"),
+    providerThreadId: providerThread.id,
+    nodeId: rootNodeId,
+    runAttemptId: attemptId,
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "running",
+    startedAt: now,
+    completedAt: null,
+  };
+  const events: Array<ProviderAdapterEvent> = [];
+  const activity = yield* makeOmpActivity({
+    input: {
+      appThread: AdapterHarness.appThread({ threadId, modelSelection, now }),
+      threadId,
+      runId: RunId.make("run:1"),
+      runOrdinal: 1,
+      providerTurnOrdinal: 1,
+      attemptId,
+      rootNodeId,
+      providerThread,
+      message: AdapterHarness.turnMessage("Go"),
+      modelSelection,
+      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: "/workspace" },
+    },
+    providerTurn,
+    emit: (event) =>
+      Effect.sync(() => {
+        expect(isAdapterEvent(event), `invalid ${event.type}`).toBe(true);
+        events.push(event);
+      }),
+  });
+  /** The last version of every row, as a client ends up showing it. */
+  const rows = () => {
+    const latest = new Map<string, OrchestrationV2TurnItem>();
+    for (const event of events) {
+      if (event.type === "turn_item.updated") latest.set(event.turnItem.id, event.turnItem);
+    }
+    return [...latest.values()];
+  };
+  const send = (...frames: ReadonlyArray<Record<string, unknown>>) =>
+    Effect.forEach(frames, activity.handle, { discard: true });
+  return { activity, events, rows, send };
+});
+
+const live = (name: string, body: Effect.Effect<void, never, AdapterHarness.TestServices>) =>
+  it.effect(name, () => body.pipe(Effect.provide(AdapterHarness.testLayer())));
+
+const text = (value: string) => [{ type: "text", text: value }];
+const update = (type: string, contentIndex: number, rest: object = {}) => ({
+  type: "message_update",
+  assistantMessageEvent: { type, contentIndex, ...rest },
+});
+const assistantEnd = (content: ReadonlyArray<object>, rest: object = {}) => ({
+  type: "message_end",
+  message: { role: "assistant", content, stopReason: "stop", ...rest },
+});
+const bashStart = (toolCallId: string) => ({
+  type: "tool_execution_start",
+  toolCallId,
+  toolName: "bash",
+  args: { command: "make" },
+});
+const bashUpdate = (toolCallId: string, output: string, details: object = {}) => ({
+  type: "tool_execution_update",
+  toolCallId,
+  toolName: "bash",
+  partialResult: { content: text(output), details },
+});
+const backgrounded = (toolCallId: string, jobId: string) => ({
+  type: "tool_execution_end",
+  toolCallId,
+  toolName: "bash",
+  isError: false,
+  result: { content: text("moved"), details: { async: { state: "running", jobId, type: "bash" } } },
+});
+const lifecycle = (id: string, status: string) => ({
+  type: "subagent_lifecycle",
+  payload: { id, agent: "task", description: `${id} work`, status, index: 0 },
+});
+const child = (id: string, event: object) => ({ type: "subagent_event", payload: { id, event } });
+
+live(
+  "ends streamed text on the final message, which can hold blocks that were never streamed",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { rows, send } = yield* setup;
+      yield* send(
+        { type: "message_start", message: { role: "assistant" } },
+        update("text_start", 0),
+        update("text_delta", 0, { delta: "Draft with an edit payload" }),
+      );
+      yield* TestClock.adjust("50 millis");
+      expect(rows()).toMatchObject([{ text: "Draft with an edit payload", streaming: true }]);
+
+      yield* send(
+        update("text_delta", 0, { delta: " and more" }),
+        assistantEnd([{ type: "toolCall", id: "c1", name: "edit" }, ...text("Final")]),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(rows()).toMatchObject([{ text: "Final", streaming: false, status: "completed" }]);
+    }),
+  ),
+);
+
+live(
+  "streams command output once and replaces it when OMP's tail moves on",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { events, send } = yield* setup;
+      yield* send(bashStart("c1"));
+      for (const output of ["one\n", "one\ntwo\n", "two\nthree\n"]) {
+        yield* send(bashUpdate("c1", output));
+        yield* TestClock.adjust("50 millis");
+      }
+      const deltas = events.flatMap((event) =>
+        event.type === "command_output.delta" ? [[event.chunk, event.replace ?? false]] : [],
+      );
+      expect(deltas).toEqual([
+        ["one\n", false],
+        ["two\n", false],
+        ["two\nthree\n", true],
+      ]);
+    }),
+  ),
+);
+
+live(
+  "keeps a background command open past its completed turn until its job ends",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, events, rows, send } = yield* setup;
+      yield* send(bashStart("c1"), backgrounded("c1", "job-1"), assistantEnd(text("Started.")));
+      yield* activity.finish("completed");
+      const command = () => rows().find((row) => row.type === "command_execution");
+      expect(command()).toMatchObject({ status: "running" });
+      expect(activity.pendingBackgroundTasks()).toMatchObject([{ taskId: "job-1" }]);
+
+      const done = bashUpdate("c1", "built", {
+        exitCode: 2,
+        async: { state: "failed", jobId: "job-1", type: "bash" },
+      });
+      expect(activity.owns(done)).toBe(true);
+      yield* send(done);
+      expect(command()).toMatchObject({ status: "failed", output: "built", exitCode: 2 });
+      expect(activity.owns(done)).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: "background_work.updated", pending: false });
+    }),
+  ),
+);
+
+live(
+  "settles a background command from the wake message or an update that beat its call",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, rows, send } = yield* setup;
+      yield* send(bashStart("c1"), backgrounded("c1", "job-1"), {
+        type: "message_end",
+        message: {
+          role: "custom",
+          customType: "async-result",
+          display: true,
+          content: "done",
+          details: { jobs: [{ jobId: "job-1", status: "completed" }] },
+        },
+      });
+      yield* send(
+        bashStart("c2"),
+        bashUpdate("c2", "early", { async: { state: "completed", jobId: "job-2" } }),
+        backgrounded("c2", "job-2"),
+      );
+      expect(rows().map((row) => row.status)).toEqual(["completed", "completed"]);
+      expect(activity.pendingBackgroundTasks()).toEqual([]);
+    }),
+  ),
+);
+
+live(
+  "nests subagent output in child threads and leaves nothing running after a stop",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, events, rows, send } = yield* setup;
+      yield* send(
+        lifecycle("Anna", "started"),
+        {
+          type: "subagent_progress",
+          payload: { assignment: "Find it", progress: { id: "Anna", lastIntent: "Reading" } },
+        },
+        child("Anna", assistantEnd(text("Looking"))),
+        child("Anna", bashStart("c1")),
+        lifecycle("Anna.Bob", "started"),
+        child("Anna.Bob", bashStart("c1")),
+        bashStart("c1"),
+      );
+      const threads = events.flatMap((event) =>
+        event.type === "app_thread.created" ? [event.appThread] : [],
+      );
+      expect(threads[1]?.lineage.parentThreadId).toBe(threads[0]?.id);
+      expect(rows().flatMap((row) => (row.threadId === threads[0]?.id ? [row.type] : []))).toEqual([
+        "user_message",
+        "assistant_message",
+        "command_execution",
+        "subagent",
+      ]);
+      expect([...activity.runningSubagents.values()]).toEqual(["Anna", "Anna.Bob"]);
+
+      yield* activity.finish("cancelled");
+      const open = new Map<string, string>();
+      for (const event of events) {
+        if (event.type === "node.updated") open.set(event.node.id, event.node.status);
+        if (event.type === "subagent.updated") open.set(event.subagent.id, event.subagent.status);
+        if (event.type === "turn_item.updated") open.set(event.turnItem.id, event.turnItem.status);
+      }
+      expect([...open.values()]).not.toContain("running");
+      expect(activity.runningSubagents.size).toBe(0);
+      expect(events.at(-1)).toMatchObject({ type: "background_work.updated", pending: false });
+    }),
+  ),
+);
+
+live(
+  "counts root and subagent tokens apart and forgets a failure OMP recovered from",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, rows, send } = yield* setup;
+      const usage = { input: 10, cacheRead: 5, cacheWrite: 1, output: 4, totalTokens: 20 };
+      yield* send(assistantEnd([], { stopReason: "error", errorMessage: "529 overloaded" }), {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 5,
+        errorMessage: "529",
+      });
+      expect(activity.failure()).toBe("529 overloaded");
+      expect(rows()).toMatchObject([{ type: "error", status: "running" }]);
+
+      yield* send(
+        lifecycle("Anna", "started"),
+        child("Anna", assistantEnd(text("Found"), { usage })),
+        lifecycle("Anna", "completed"),
+        assistantEnd(text("Done"), { usage, provider: "acme", model: "m1" }),
+        { type: "auto_retry_end", success: true, attempt: 1 },
+      );
+      yield* activity.finish("completed");
+      expect(activity.failure()).toBeUndefined();
+      expect(rows().find((row) => row.type === "error")).toMatchObject({ status: "completed" });
+      expect(rows().find((row) => row.type === "subagent")).toMatchObject({ result: "Found" });
+      expect(activity.usage()).toMatchObject({
+        model: "acme/m1",
+        tokenUsage: { usedTokens: 20, inputTokens: 16 },
+        turnTokenUsage: {
+          inputTokens: 16,
+          outputTokens: 4,
+          otherUsage: { inputTokens: 16, outputTokens: 4 },
+        },
+      });
+    }),
+  ),
+);

@@ -58,7 +58,7 @@ import type {
   AcpRegistryModelDiscovery,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
-import { makeOmpSecrets } from "./ompSecrets.ts";
+import { makeOmpSecrets } from "@t3tools/provider-core/server/ompSecrets";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";

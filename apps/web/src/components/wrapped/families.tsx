@@ -66,8 +66,7 @@ const FAMILY: Record<WrappedAgent, Family> = {
   muse: provider("muse", "#FF8DB8", "#BE185D"),
   pi: provider("pi", "#A5D86E", "#4D7C0F"),
   fx: provider("fx", "#7DD3FC", "#0369A1"),
-  // omp runs as an ACP agent and has no logo of its own here, as on the Usage page.
-  omp: { ...provider("acpRegistry", "#F84FCC", "#B0127F"), name: "omp" },
+  omp: { ...provider("omp", "#F84FCC", "#B0127F"), name: "omp" },
   other: { name: "", logo: null, dark: "#8A90A0", light: "#8A90A0" },
 };
 

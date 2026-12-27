@@ -2,7 +2,6 @@ import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
 } from "@t3tools/provider-acp-registry/server/driver";
-import { runsOmp } from "@t3tools/provider-acp-registry/settings";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
@@ -12,7 +11,9 @@ import { FxDriver, type FxDriverEnv } from "@t3tools/provider-fx/server";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server/driver";
 import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server/driver";
 import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server/driver";
+import { OmpDriver, type OmpDriverEnv } from "@t3tools/provider-omp/server/driver";
 import { makeOmpUsageReader } from "@t3tools/provider-pi/server/usage";
+import { runsOmp } from "@t3tools/provider-acp-registry/settings";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -30,6 +31,7 @@ export type BuiltInDriversEnv =
   | KiroDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
+  | OmpDriverEnv
   | MuseDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
@@ -42,6 +44,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   AntigravityDriver,
   KiroDriver,
   PiDriver,
+  OmpDriver,
   MuseDriver,
   AcpRegistryDriver,
 ];
@@ -63,7 +66,7 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   ClaudeDriver,
   CodexDriver,
   PiDriver,
-  // omp runs as an ACP registry agent; its usage lives in Pi-format transcripts.
+  { ...OmpDriver, usage: makeOmpUsageReader(() => true) },
   { ...AcpRegistryDriver, usage: makeOmpUsageReader(runsOmp) },
   CopilotDriver,
   OpenCodeDriver,

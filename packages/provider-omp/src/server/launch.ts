@@ -1,0 +1,273 @@
+import { trimUnescapedCliArgEdges } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+} from "@t3tools/shared/model";
+import * as Effect from "effect/Effect";
+
+import type { OmpSettings } from "../settings.ts";
+import { field, type OmpConnection, OmpRpcError, str } from "./rpc.ts";
+
+/** "value" flags take the next argument whatever it looks like. */
+const FLAGS: Readonly<Record<string, "controlled" | "value" | "switch">> = {
+  // The protocol, its dialogs and T3's own tools.
+  "--mode": "controlled",
+  "--no-ui": "controlled",
+  "--no-tools": "controlled",
+  "--trusted-extension": "controlled",
+  // The thread's runtime mode decides what needs approval.
+  "--approval-mode": "controlled",
+  "--auto-approve": "controlled",
+  "--yolo": "controlled",
+  "--plan-yolo": "controlled",
+  "--plan-yolo-into": "controlled",
+  // The thread decides which session runs, and where.
+  "--continue": "controlled",
+  "-c": "controlled",
+  "--resume": "controlled",
+  "-r": "controlled",
+  "--session": "controlled",
+  "--session-id": "controlled",
+  "--restore": "controlled",
+  "--fork": "controlled",
+  "--from-claude": "controlled",
+  "--from-codex": "controlled",
+  "--from-agy": "controlled",
+  "--no-session": "controlled",
+  "--cwd": "controlled",
+  // One-shot commands that never serve RPC.
+  "--alias": "controlled",
+  "--export": "controlled",
+  "--goal": "controlled",
+  "--help": "controlled",
+  "-h": "controlled",
+  "--output-schema": "controlled",
+  "--output-schema-mode": "controlled",
+  "--print": "controlled",
+  "-p": "controlled",
+  "--version": "controlled",
+  "-v": "controlled",
+
+  "--add-dir": "value",
+  "--agent-name": "value",
+  "--api-key": "value",
+  "--append-system-prompt": "value",
+  "--config": "value",
+  "--extension": "value",
+  "-e": "value",
+  "--hook": "value",
+  "--max-cost": "value",
+  "--max-fps": "value",
+  "--max-time": "value",
+  "--model": "value",
+  "--models": "value",
+  "--motion": "value",
+  "--only-mcp": "value",
+  "--plan": "value",
+  "--plugin-dir": "value",
+  "--prepaint": "value",
+  "--preset": "value",
+  "--prewalk-into": "value",
+  "--profile": "value",
+  "--prompt-cache-key": "value",
+  "--provider": "value",
+  "--provider-session-id": "value",
+  "--service-tier": "value",
+  "--session-dir": "value",
+  "--skill": "value",
+  "--skills": "value",
+  "--slow": "value",
+  "--smol": "value",
+  "--spinner-interval": "value",
+  "--system-prompt": "value",
+  "--system-prompt-template": "value",
+  "--thinking": "value",
+  "--tools": "value",
+  "--warn-cost": "value",
+
+  "--advisor": "switch",
+  "--allow-home": "switch",
+  "--external-thinking": "switch",
+  "--hide-thinking": "switch",
+  "--no-context-files": "switch",
+  "--no-extensions": "switch",
+  "--no-judge": "switch",
+  "--no-lsp": "switch",
+  "--no-prewalk": "switch",
+  "--no-pty": "switch",
+  "--no-rules": "switch",
+  "--no-skills": "switch",
+  "--no-spotlight": "switch",
+  "--no-title": "switch",
+  "--offline": "switch",
+  "--prewalk": "switch",
+  "--print-thoughts": "switch",
+  "--wait-async": "switch",
+};
+
+/** What a process without tools or extensions needs to find the same account, models and skills. */
+const TOOLLESS_FLAGS: Readonly<Record<string, true>> = {
+  "--api-key": true,
+  "--config": true,
+  "--model": true,
+  "--models": true,
+  "--no-skills": true,
+  "--offline": true,
+  "--plugin-dir": true,
+  "--preset": true,
+  "--profile": true,
+  "--provider": true,
+  "--skill": true,
+  "--skills": true,
+  "--thinking": true,
+};
+
+const flagName = (arg: string) => (arg.startsWith("--") ? arg.split("=", 1)[0]! : arg);
+
+const launchError = (detail: string) => new OmpRpcError({ operation: "launch", detail });
+
+/** Splits launch arguments into one entry per flag, with its value. */
+const parseLaunchArgs = Effect.fn("OmpLaunch.parseLaunchArgs")(function* (launchArgs: string) {
+  const args = tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs));
+  // Checked even where a value belongs: omp may read that argument as a flag after all.
+  const controlled = args.map(flagName).find((name) => FLAGS[name] === "controlled");
+  if (controlled !== undefined) {
+    return yield* launchError(
+      `Launch argument '${controlled}' is controlled by T3 Code and cannot be set.`,
+    );
+  }
+  const flags: Array<ReadonlyArray<string>> = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    const next = args[index + 1];
+    if (!arg.startsWith("-") || arg === "-" || arg === "--") {
+      return yield* launchError(`Launch arguments cannot include the prompt '${arg}'.`);
+    }
+    if (FLAGS[arg] === "value") {
+      // Without this, omp would take the first argument T3 appends as the value.
+      if (next === undefined) {
+        return yield* launchError(`Launch argument '${arg}' requires a value.`);
+      }
+      flags.push([arg, next]);
+      index += 1;
+    } else if (FLAGS[flagName(arg)] !== undefined) {
+      flags.push([arg]);
+    } else if (!arg.startsWith("--")) {
+      return yield* launchError(`Launch argument '${arg}' is not supported.`);
+    } else if (!arg.includes("=") && next !== undefined && !/^[-@]/.test(next)) {
+      // An extension's own flag may take a value.
+      flags.push([arg, next]);
+      index += 1;
+    } else {
+      flags.push([arg]);
+    }
+  }
+  return flags;
+});
+
+/** Arguments of a thread's omp process. Append the permission mode and T3's extension. */
+export const ompLaunchArgs = Effect.fn("OmpLaunch.ompLaunchArgs")(function* (
+  settings: Pick<OmpSettings, "launchArgs">,
+): Effect.fn.Return<ReadonlyArray<string>, OmpRpcError> {
+  const flags = yield* parseLaunchArgs(settings.launchArgs);
+  // Without --allow-home, omp moves a session opened in the home folder to ~/tmp.
+  return ["--mode", "rpc-ui", "--allow-home", ...flags.flat()];
+});
+
+/**
+ * Arguments of a short-lived omp process that saves no session. `--no-tools` also keeps it from
+ * starting MCP servers, language servers, extensions and hooks.
+ */
+export const ompToollessArgs = Effect.fn("OmpLaunch.ompToollessArgs")(function* (
+  settings: Pick<OmpSettings, "launchArgs">,
+): Effect.fn.Return<ReadonlyArray<string>, OmpRpcError> {
+  const flags = yield* parseLaunchArgs(settings.launchArgs);
+  return [
+    "--mode",
+    "rpc",
+    "--allow-home",
+    ...flags.filter(([flag]) => TOOLLESS_FLAGS[flagName(flag!)]).flat(),
+    "--no-session",
+    "--no-tools",
+  ];
+});
+
+export const OMP_THINKING_LABELS: Readonly<Record<string, string>> = {
+  auto: "Auto",
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+  persistent: "Persistent",
+};
+
+function activeModel(state: unknown) {
+  const model = field(state, "model");
+  const provider = str(model, "provider");
+  const modelId = str(model, "id");
+  return provider === undefined || modelId === undefined ? undefined : { provider, modelId };
+}
+
+/** omp also splits `provider/model` at the first slash; model ids may contain more. */
+function parseModelSlug(slug: string) {
+  const separator = slug.indexOf("/");
+  return separator <= 0 || separator === slug.length - 1
+    ? undefined
+    : { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
+}
+
+/**
+ * Puts the session on the selected model, thinking level and speed. `baseline` is `get_state` from
+ * the start of the session: "default" and an unset thinking level go back to it. Compares with the
+ * live state, since `/model`, `/effort` and `/fast` change it too and `set_model` resets the
+ * provider's session even for the same model.
+ */
+export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
+  connection: Pick<OmpConnection, "request">,
+  selection: ModelSelection,
+  baseline: unknown,
+): Effect.fn.Return<void, OmpRpcError> {
+  const isDefault = selection.model === "default";
+  const target = isDefault ? activeModel(baseline) : parseModelSlug(selection.model);
+  if (target === undefined && !isDefault) {
+    return yield* new OmpRpcError({
+      operation: "set_model",
+      detail: `Model '${selection.model}' must use the provider/model format.`,
+    });
+  }
+  let state = yield* connection.request({ type: "get_state" });
+  const active = activeModel(state);
+  if (
+    target !== undefined &&
+    (active?.provider !== target.provider || active.modelId !== target.modelId)
+  ) {
+    yield* connection.request({ type: "set_model", ...target });
+    // The thinking level and Fast support depend on the model.
+    state = yield* connection.request({ type: "get_state" });
+  }
+
+  const level =
+    getModelSelectionStringOptionValue(selection, "thinking") ??
+    str(baseline, "configuredThinkingLevel");
+  if (
+    level !== undefined &&
+    Object.hasOwn(OMP_THINKING_LABELS, level) &&
+    level !== str(state, "configuredThinkingLevel")
+  ) {
+    yield* connection.request({ type: "set_thinking_level", level });
+  }
+
+  // Clients leave the option out when it is off, so unset must turn the paid tier off.
+  const fast = getModelSelectionBooleanOptionValue(selection, "fastMode") === true;
+  if (
+    fast !== (field(state, "fastModeEnabled") === true) &&
+    !(fast && field(state, "fastModeSupported") === false)
+  ) {
+    yield* connection.request({ type: "set_fast_mode", enabled: fast });
+  }
+});

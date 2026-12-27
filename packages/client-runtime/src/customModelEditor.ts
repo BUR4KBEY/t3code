@@ -50,6 +50,18 @@ const EFFORT_CHOICES = [
   { id: "xhigh", label: msg({ context: "reasoning level" })`Extra High` },
 ] as const;
 
+const THINKING_PRESET = {
+  id: "thinking",
+  label: msg({ context: "model option name" })`Thinking`,
+  type: "select",
+  choices: [
+    { id: "off", label: msg({ context: "reasoning level" })`Off` },
+    { id: "minimal", label: msg({ context: "reasoning level" })`Minimal` },
+    ...EFFORT_CHOICES,
+    { id: "max", label: msg({ context: "reasoning level" })`Max` },
+  ],
+} as const;
+
 const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   Record<ProviderDriverKind, ReadonlyArray<DescriptorPreset<string | Msg>>>
 > = {
@@ -104,21 +116,10 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
       choices: EFFORT_CHOICES,
     },
   ],
-  [ProviderDriverKind.make("pi")]: [
-    {
-      id: "thinking",
-      label: msg({ context: "model option name" })`Thinking`,
-      type: "select",
-      choices: [
-        { id: "off", label: msg({ context: "reasoning level" })`Off` },
-        { id: "minimal", label: msg({ context: "reasoning level" })`Minimal` },
-        { id: "low", label: msg({ context: "reasoning level" })`Low` },
-        { id: "medium", label: msg({ context: "reasoning level" })`Medium`, isDefault: true },
-        { id: "high", label: msg({ context: "reasoning level" })`High` },
-        { id: "xhigh", label: msg({ context: "reasoning level" })`Extra High` },
-        { id: "max", label: msg({ context: "reasoning level" })`Max` },
-      ],
-    },
+  [ProviderDriverKind.make("pi")]: [THINKING_PRESET],
+  [ProviderDriverKind.make("omp")]: [
+    THINKING_PRESET,
+    { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
   ],
   [ProviderDriverKind.make("opencode")]: [
     {
@@ -310,6 +311,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
+  [ProviderDriverKind.make("omp")]: "openai/gpt-5",
 };
 
 export const customModelPlaceholder = (driver: ProviderDriverKind | null): string =>

@@ -164,7 +164,12 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       };
       prompts.push(prompt);
       const instance = settings.providerInstances[run.providerInstanceId];
-      if (instance?.driver === "acpRegistry" && runsOmp(instance.config)) ompPrompts.add(prompt);
+      if (
+        instance?.driver === "omp" ||
+        (instance?.driver === "acpRegistry" && runsOmp(instance.config))
+      ) {
+        ompPrompts.add(prompt);
+      }
     }
     for (const task of projection.subagents) {
       const at = millis(task.completedAt);

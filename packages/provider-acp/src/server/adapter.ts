@@ -160,7 +160,7 @@ import {
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
-import { readAgentDevenv } from "./agentProcessEnvironment.ts";
+import { readAgentDevenv } from "@t3tools/provider-core/server/agentProcessEnvironment";
 import {
   mayContainT3PromptInstructions,
   startsWithT3PromptInstructions,

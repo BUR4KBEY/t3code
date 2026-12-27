@@ -137,6 +137,7 @@ export function usageAccessReadsSentence(
       return resolve(msg("Gets your usage and limits from Grok Build."));
     case "codex":
     case "pi":
+    case "omp":
     case "muse":
     case "githubCopilot":
       return resolve(msg("Counts its session history on your Usage page."));

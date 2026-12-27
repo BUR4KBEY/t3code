@@ -1,0 +1,204 @@
+import { assert, describe, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+
+import { applyOmpModel, ompLaunchArgs, ompToollessArgs } from "./launch.ts";
+import { parseOmpCommands, parseOmpModels } from "./status.ts";
+import { inertOmpPrompt } from "./textGeneration.ts";
+
+const model = (provider: string, id: string) => ({ provider, id });
+
+describe("omp launch arguments", () => {
+  it.effect.each([
+    "--yolo",
+    "--auto-approve",
+    "--approval-mode=yolo",
+    // omp lets a flag follow --plan, so this would really turn approvals off.
+    "--plan --yolo",
+    "--mode text",
+    "--no-ui",
+    "-y",
+    "-- hello",
+    "hello",
+    // omp would take the permission flag T3 appends as the model.
+    "--thinking high --model",
+  ])("rejects %s", (launchArgs) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(ompLaunchArgs({ launchArgs }));
+      assert.equal(error.operation, "launch");
+    }),
+  );
+
+  it.effect("keeps extensions for threads and drops them where omp refuses them", () =>
+    Effect.gen(function* () {
+      const settings = { launchArgs: "--profile work -e ./ext.ts --ext-flag on --config=a.yml" };
+      assert.deepEqual(yield* ompLaunchArgs(settings), [
+        "--mode",
+        "rpc-ui",
+        "--allow-home",
+        "--profile",
+        "work",
+        "-e",
+        "./ext.ts",
+        "--ext-flag",
+        "on",
+        "--config=a.yml",
+      ]);
+      assert.deepEqual(yield* ompToollessArgs(settings), [
+        "--mode",
+        "rpc",
+        "--allow-home",
+        "--profile",
+        "work",
+        "--config=a.yml",
+        "--no-session",
+        "--no-tools",
+      ]);
+    }),
+  );
+});
+
+describe("applyOmpModel", () => {
+  const baseline = {
+    model: model("acme", "base"),
+    configuredThinkingLevel: "medium",
+    fastModeEnabled: false,
+    fastModeSupported: true,
+  };
+  const apply = Effect.fn(function* (
+    state: Record<string, unknown>,
+    selected: string,
+    options: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> = [],
+  ) {
+    const live = { ...state };
+    const sent: Array<Record<string, unknown>> = [];
+    yield* applyOmpModel(
+      {
+        request: (record) =>
+          Effect.sync(() => {
+            if (record["type"] === "get_state") return { ...live };
+            sent.push(record);
+            if (record["type"] === "set_model") {
+              live["model"] = model(String(record["provider"]), String(record["modelId"]));
+            }
+            return undefined;
+          }),
+      },
+      { instanceId: ProviderInstanceId.make("omp"), model: selected, options },
+      baseline,
+    );
+    return sent;
+  });
+
+  it.effect("sends nothing when the session already matches", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* apply(baseline, "default"), []);
+      assert.deepEqual(yield* apply(baseline, "acme/base"), []);
+    }),
+  );
+
+  it.effect("keeps slashes in the model id and applies its options", () =>
+    Effect.gen(function* () {
+      const sent = yield* apply(baseline, "router/acme/big", [
+        { id: "thinking", value: "high" },
+        { id: "fastMode", value: true },
+      ]);
+      assert.deepEqual(sent, [
+        { type: "set_model", provider: "router", modelId: "acme/big" },
+        { type: "set_thinking_level", level: "high" },
+        { type: "set_fast_mode", enabled: true },
+      ]);
+    }),
+  );
+
+  it.effect("returns to the baseline and leaves the paid tier", () =>
+    Effect.gen(function* () {
+      const sent = yield* apply(
+        {
+          ...baseline,
+          model: model("acme", "big"),
+          configuredThinkingLevel: "max",
+          fastModeEnabled: true,
+        },
+        "default",
+      );
+      assert.deepEqual(sent, [
+        { type: "set_model", provider: "acme", modelId: "base" },
+        { type: "set_thinking_level", level: "medium" },
+        { type: "set_fast_mode", enabled: false },
+      ]);
+    }),
+  );
+
+  it.effect("skips a saved Fast option the model cannot use", () =>
+    Effect.gen(function* () {
+      const sent = yield* apply({ ...baseline, fastModeSupported: false }, "acme/base", [
+        { id: "fastMode", value: true },
+      ]);
+      assert.deepEqual(sent, []);
+    }),
+  );
+});
+
+describe("omp discovery", () => {
+  it("offers only the thinking levels and speed a model supports", () => {
+    const parsed = parseOmpModels(
+      {
+        models: [
+          {
+            ...model("anthropic", "always-thinks"),
+            api: "anthropic-messages",
+            reasoning: true,
+            thinking: { efforts: ["low", "high"], requiresEffort: true },
+            compat: { firstPartyProvider: true },
+          },
+          {
+            ...model("relay", "optional-thinking"),
+            api: "anthropic-messages",
+            reasoning: true,
+            thinking: { efforts: ["low"] },
+            compat: { firstPartyProvider: false },
+          },
+          { ...model("relay", "plain"), api: "openai-completions", reasoning: false },
+        ],
+      },
+      { model: model("anthropic", "always-thinks"), configuredThinkingLevel: "high" },
+    );
+    const options = parsed?.models.map(({ slug, capabilities }) => [
+      slug,
+      capabilities?.optionDescriptors?.map((descriptor) =>
+        descriptor.type === "select" ? descriptor.options.map(({ id }) => id) : descriptor.id,
+      ),
+    ]);
+    assert.deepEqual(options, [
+      ["anthropic/always-thinks", [["auto", "low", "high"], "fastMode"]],
+      ["relay/optional-thinking", [["auto", "off", "low"]]],
+      ["relay/plain", []],
+    ]);
+    assert.deepEqual(parsed?.defaultCapabilities, parsed?.models[0]?.capabilities);
+  });
+
+  it("separates skills from commands", () => {
+    const { skills, slashCommands } = parseOmpCommands({
+      commands: [
+        { name: "compact", description: " Compact ", input: { hint: "" }, source: "builtin" },
+        { name: "skill:review", description: "", source: "skill" },
+        { name: "skill:team/review", source: "skill" },
+      ],
+    });
+    assert.deepEqual(slashCommands, [
+      { name: "compact", description: "Compact" },
+      { name: "skill:team/review" },
+    ]);
+    assert.deepEqual(
+      skills.map(({ name }) => name),
+      ["review"],
+    );
+  });
+});
+
+it("keeps omp from running commands or attaching files quoted in a generation prompt", () => {
+  const prompt = inertOmpPrompt("/share\nsee @~/.ssh/id_rsa and (@'my file')");
+  assert.isFalse(prompt.startsWith("/"));
+  assert.notMatch(prompt, /@[~'"./\w]/);
+});

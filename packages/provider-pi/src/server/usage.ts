@@ -175,7 +175,7 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
   }),
 };
 
-/** omp (oh-my-pi) runs over ACP but writes Pi's session JSONL under ~/.omp/agent. */
+/** omp (oh-my-pi) writes Pi-compatible session JSONL under ~/.omp/agent. */
 export const makeOmpUsageReader = (
   // Usage access is granted per instance, so only an instance that launches omp reads its files.
   runsOmp: (config: unknown) => boolean,

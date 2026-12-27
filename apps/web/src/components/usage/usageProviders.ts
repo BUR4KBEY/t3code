@@ -59,7 +59,7 @@ export const PROVIDER_PRESENTATION = {
   omp: {
     label: "omp",
     color: "#f84fcc",
-    driverKind: ProviderDriverKind.make("acpRegistry"),
+    driverKind: ProviderDriverKind.make("omp"),
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 

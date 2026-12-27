@@ -341,7 +341,7 @@ const make = Effect.gen(function* () {
     const aliases = resolveModelAliases(usageModelAliases);
     const ompInstances = new Set(
       Object.entries(providerInstances).flatMap(([id, { driver, config }]) =>
-        driver === "acpRegistry" && runsOmp(config) ? [id] : [],
+        driver === "omp" || (driver === "acpRegistry" && runsOmp(config)) ? [id] : [],
       ),
     );
     const key = [...Array.from(aliases, ([from, to]) => `${from}\0${to}`), ...ompInstances]

@@ -6,6 +6,8 @@
     "./client": "./src/client.ts",
     "./modelShortName": "./src/modelShortName.ts",
     "./server/adapterDriver": "./src/server/adapterDriver.ts",
+    "./server/agentProcessEnvironment": "./src/server/agentProcessEnvironment.ts",
+    "./server/ompSecrets": "./src/server/ompSecrets.ts",
     "./server/attachmentPrompt": "./src/server/attachmentPrompt.ts",
     "./server/promptSuggestion": "./src/server/promptSuggestion.ts",
     "./server/compatibility": "./src/server/compatibility.ts",
