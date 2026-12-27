@@ -588,7 +588,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
             (entry) =>
               [
-                questionTextById?.[entry.id],
+                questionTextById?.[entry.id] && entry.question,
                 entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
               ].filter((text): text is string => Boolean(text)),
           );

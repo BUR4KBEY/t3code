@@ -1,6 +1,6 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
-import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import { questionAnswerEntries, questionHistoryText } from "@t3tools/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
@@ -31,7 +31,7 @@ export function getQuestionAnswerHistory(
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
   return Object.values(answer.questionTextById ?? {})
-    .map((text) => text.replace(/\s+/g, " ").trim())
+    .map((text) => questionHistoryText(text).replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join(" · ");
 }

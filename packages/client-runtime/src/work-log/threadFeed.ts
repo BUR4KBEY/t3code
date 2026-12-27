@@ -93,6 +93,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { questionHistoryText } from "@t3tools/shared/questionAnswers";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -844,7 +845,9 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "approval_request":
       return item.prompt ?? null;
     case "user_input_request":
-      return item.questions.map((question) => question.question).join(" · ") || null;
+      return (
+        item.questions.map((question) => questionHistoryText(question.question)).join(" · ") || null
+      );
     case "checkpoint": {
       const count = item.filesTotal?.count ?? item.files.length;
       return item.files.length === 1 && count === 1

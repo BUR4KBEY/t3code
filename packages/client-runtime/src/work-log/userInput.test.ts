@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
 
-import { getQuestionAnswerHistory } from "./userInput.js";
+import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.js";
 
 // agy's ask_question submits 1-based option values that differ from the labels shown.
 const numberedQuestion = {
@@ -33,6 +33,21 @@ describe("answers to questions whose option values differ from their labels", ()
       ).preview,
     ).toBe("Add focused tests");
   });
+});
+
+it("shows a question's picture as its alt text and leaves code alone", () => {
+  const answer = {
+    requestId: "r",
+    answers: { q1: "a" },
+    attachmentsByQuestionId: {},
+    questionTextById: {
+      q1: "Which?\n\n![Plan \\[2\\]](<data:image/svg+xml;base64,PHN2Zy8+>)\n\n```\n![x](y)\n```",
+    },
+  };
+  expect(getQuestionAnswerHistory(answer, undefined).entries[0]?.question).toBe(
+    "Which?\n\nPlan [2]\n\n```\n![x](y)\n```",
+  );
+  expect(getQuestionTextPreview(answer)).toBe("Which? Plan [2] ``` ![x](y) ```");
 });
 
 describe("answers with attached files", () => {

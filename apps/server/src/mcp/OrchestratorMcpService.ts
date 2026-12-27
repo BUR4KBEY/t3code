@@ -102,6 +102,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { questionsWithoutInlinePictures } from "@t3tools/shared/questionAnswers";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -1491,7 +1492,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
         .filter((line): line is string => line !== undefined)
         .join("\n");
     case "user_input_request": {
-      if (item.questionAnswer === undefined) return jsonText(item.questions);
+      const questions = questionsWithoutInlinePictures(item.questions);
+      if (item.questionAnswer === undefined) return jsonText(questions);
       const attachmentsByQuestionId = Object.fromEntries(
         Object.entries(item.questionAnswer.attachmentsByQuestionId).flatMap(
           ([questionId, attachments]) =>
@@ -1514,7 +1516,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return jsonText({
         answers: item.questionAnswer.answers,
         ...(Object.keys(attachmentsByQuestionId).length === 0 ? {} : { attachmentsByQuestionId }),
-        questions: item.questions,
+        questions,
       });
     }
     case "file_change":

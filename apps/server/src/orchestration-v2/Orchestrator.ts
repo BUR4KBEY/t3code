@@ -139,6 +139,7 @@ import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./User
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
+import { questionsWithoutInlinePictures } from "@t3tools/shared/questionAnswers";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -14195,7 +14196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Answer each question before sending.",
           });
         }
-        for (const question of approvalTurnItem.questions) {
+        for (const question of questionsWithoutInlinePictures(approvalTurnItem.questions)) {
           const answer = answers?.[question.id];
           if (
             question.multiSelect === true &&
@@ -14236,7 +14237,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         approvalTurnItem?.type === "user_input_request" &&
         resolvedNodeStatus === "completed"
       ) {
-        for (const question of approvalTurnItem.questions) {
+        for (const question of questionsWithoutInlinePictures(approvalTurnItem.questions)) {
           const answer = answers?.[question.id];
           if (!isMessageQuestionAnswer(answer)) continue;
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
@@ -14393,7 +14394,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     answers,
                     attachmentsByQuestionId: command.attachmentsByQuestionId ?? {},
                     questionTextById: Object.fromEntries(
-                      approvalTurnItem.questions.map((question) => [
+                      questionsWithoutInlinePictures(approvalTurnItem.questions).map((question) => [
                         question.id,
                         question.question,
                       ]),

@@ -83,6 +83,33 @@ function stripAttachmentPathLines(
   return value.length === 1 ? "" : value.slice(0, -1);
 }
 
+// Code comes first, so an image written inside it stays as it is.
+const CODE_OR_IMAGE =
+  /```[\s\S]*?(?:```|$)|`[^`\n]*`|!\[((?:\\.|[^[\]\\\n])*)\]\((<(?:\\.|[^<>\\\n])*>|[^()\s]*)\)/g;
+
+function picturesAsAltText(question: string, source: RegExp, unnamed: string): string {
+  if (!question.includes("![")) return question;
+  return question
+    .replace(CODE_OR_IMAGE, (match, alt: string | undefined, destination: string | undefined) =>
+      alt === undefined || destination === undefined || !source.test(destination)
+        ? match
+        : alt.replace(/\\([\\[\]])/g, "$1") || unnamed,
+    )
+    .trim();
+}
+
+/** A question as history shows it, in plain text: a picture is its alt text, not its source. */
+export const questionHistoryText = (question: string) => picturesAsAltText(question, /^/, "");
+
+/** Questions as an agent reads them: the bytes of an inline picture cost tokens, a path is useful. */
+export const questionsWithoutInlinePictures = <Question extends { readonly question: string }>(
+  questions: ReadonlyArray<Question>,
+) =>
+  questions.map((question) => ({
+    ...question,
+    question: picturesAsAltText(question.question, /^<?data:/i, "picture"),
+  }));
+
 /** Each answered question as an answered question card shows it. */
 export function questionAnswerEntries(
   answer: UserInputAttachmentAnswerPayload,
@@ -98,7 +125,7 @@ export function questionAnswerEntries(
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
     return {
       id,
-      question: answer.questionTextById?.[id] || question?.question,
+      question: questionHistoryText(answer.questionTextById?.[id] || question?.question || ""),
       text: getQuestionAnswerText(value, question),
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
