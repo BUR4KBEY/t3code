@@ -8,7 +8,7 @@ import type {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
@@ -201,9 +201,19 @@ export interface OmpActivity {
   readonly stopBackground: (status: "cancelled" | "interrupted") => Effect.Effect<void>;
   /** Whether a frame is about something this finished turn still has running. */
   readonly owns: (event: Record<string, unknown>) => boolean;
+  /** Adds omp's own measure of the root context to `usage`. `compacted` replaces the last reply's. */
+  readonly measureContext: (
+    context: Pick<ThreadTokenUsageSnapshot, "usedTokens" | "maxTokens">,
+    compacted: boolean,
+  ) => Effect.Effect<void>;
+  /** Stores a subagent's context and spend on its child thread. False when this turn has no such agent. */
+  readonly reportAgentUsage: (
+    id: string,
+    contextUsage: ThreadTokenUsageSnapshot,
+  ) => Effect.Effect<boolean>;
   /**
    * Named so it spreads into an `OrchestrationV2ProviderTurn`. Message frames carry no context
-   * window, so `tokenUsage` has no `maxTokens`.
+   * window, so `tokenUsage` has no `maxTokens` before `measureContext`.
    */
   readonly usage: () => Pick<
     OrchestrationV2ProviderTurn,
@@ -273,6 +283,8 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   let late = false;
 
   const derived = (nativeItemId: string) => ({ driver, nativeItemId });
+  // Stable across turns, so an agent woken later continues in its own thread.
+  const agentKey = (id: string) => `${input.providerThread.id}:agent:${id}`;
   const ref = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
 
   const itemBase = (
@@ -840,8 +852,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     if (previous?.status === "running") return;
     const parent = agents.get(parentAgentId(id) ?? "")?.lane ?? root;
     const now = yield* DateTime.now;
-    // Stable across turns, so an agent woken later continues in its own thread.
-    const nativeKey = `${input.providerThread.id}:agent:${id}`;
+    const nativeKey = agentKey(id);
     const nodeId = ids.derive.nodeFromProviderItem(derived(nativeKey));
     const childThreadId = ids.derive.subagentThread({
       driver,
@@ -1298,6 +1309,48 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       }),
     );
 
+  const measureContext: OmpActivity["measureContext"] = Effect.fnUntraced(function* (
+    { usedTokens, maxTokens },
+    compacted,
+  ) {
+    tokenUsage = {
+      ...(tokenUsage === undefined || compacted
+        ? { usedTokens, updatedAt: DateTime.formatIso(yield* DateTime.now) }
+        : tokenUsage),
+      ...(maxTokens === undefined ? {} : { maxTokens }),
+    };
+  });
+
+  const reportAgentUsage: OmpActivity["reportAgentUsage"] = Effect.fnUntraced(
+    function* (id, contextUsage) {
+      const agent = agents.get(id);
+      if (agent === undefined) return false;
+      yield* emit({
+        type: "provider_thread.updated",
+        driver,
+        providerThread: {
+          id: ids.derive.providerThread({ driver, nativeThreadId: agentKey(id) }),
+          driver,
+          providerInstanceId,
+          providerSessionId: input.providerThread.providerSessionId,
+          appThreadId: agent.childThreadId,
+          ownerNodeId: agent.nodeId,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          contextUsage,
+          createdAt: agent.startedAt,
+          updatedAt: yield* DateTime.now,
+        },
+      });
+      return true;
+    },
+  );
+
   const turnTokenUsage = (): TurnTokenUsage => {
     const common = {
       usageScope: "main_agent" as const,
@@ -1326,6 +1379,8 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     finish,
     stopBackground,
     owns,
+    measureContext,
+    reportAgentUsage,
     usage: () => ({
       ...(tokenUsage === undefined ? {} : { tokenUsage }),
       turnTokenUsage: turnTokenUsage(),
