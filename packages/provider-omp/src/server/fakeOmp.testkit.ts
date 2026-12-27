@@ -13,6 +13,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { OmpAdapterDriver } from "./adapter.ts";
+import { OMP_USAGE_STATUS_KEY } from "./integration.ts";
 
 type OmpRecord = Record<string, unknown>;
 
@@ -73,6 +74,14 @@ export const omp = {
     toolName,
     result: { content: textContent(text), details },
     isError: false,
+  }),
+  /** What T3's extension reports after each reply. */
+  usage: (report: OmpRecord): OmpRecord => ({
+    type: "extension_ui_request",
+    id: "usage",
+    method: "setStatus",
+    statusKey: OMP_USAGE_STATUS_KEY,
+    statusText: JSON.stringify(report),
   }),
   /** The last update of a call whose process ran on as a background job. */
   jobEnd: (toolCallId: string, jobId: string, text: string): OmpRecord => ({

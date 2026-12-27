@@ -5,8 +5,10 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as NodeURL from "node:url";
 
-import { prepareOmpIntegration } from "./integration.ts";
+import { decodeOmpUsageReport, prepareOmpIntegration } from "./integration.ts";
 
 const mcpSession: McpProviderSessionConfig = {
   environmentId: EnvironmentId.make("environment-omp"),
@@ -49,6 +51,7 @@ describe("prepareOmpIntegration", () => {
           assert.deepEqual(args, ["--approval-mode", "always-ask", "--extension", extension]);
           assert.notInclude(JSON.stringify([args, env]), "-token");
 
+          assert.include(yield* fs.readFileString(`${extension}/index.js`), "before_agent_start");
           const file = `${extension}/.mcp.json`;
           assert.strictEqual(Number((yield* fs.stat(file)).mode) & 0o777, 0o600);
           const { mcpServers } = JSON.parse(yield* fs.readFileString(file));
@@ -62,15 +65,83 @@ describe("prepareOmpIntegration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("asks in modes omp cannot enforce, also without T3 tools", () =>
+  it.effect("reports an agent's whole spend once and only a cache lifetime omp knows", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const { args } = yield* prepareOmpIntegration({
-        cacheDir: "/unused",
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
         environment: {},
         mcpSession: null,
         runtimeMode: "auto",
       });
-      assert.deepEqual(args, ["--approval-mode", "always-ask"]);
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+      const reports: Array<string> = [];
+      const session = {
+        getSubagentTreeSpend: () => ({ cost: 3 }),
+        getPromptCacheStatus: () => ({
+          state: "warm",
+          tier: "short",
+          touchedAt: 100,
+          expiresAt: 300_100,
+        }),
+      };
+      extension.default({
+        on: (event: string, handler: (event: unknown, ctx: unknown) => void) =>
+          handlers.set(event, handler),
+        pi: { AgentRegistry: { global: () => ({ get: () => ({ session }) }) } },
+      });
+      const reply = (model: object, agent: object = { kind: "main", id: "Main" }) =>
+        handlers.get("turn_end")!(
+          { message: { role: "assistant", model: "m", timestamp: 90, stopReason: "stop" } },
+          {
+            agent,
+            model,
+            getContextUsage: () => ({ tokens: 10, contextWindow: 100 }),
+            // The finished subagent's 2 are in the task result, and again in the tree's 3.
+            sessionManager: {
+              getUsageStatistics: () => ({ cost: 7, subagentCost: 2 }),
+              getSessionFile: () => "/s.jsonl",
+            },
+            ui: { setStatus: (_key: string, text: string) => reports.push(text) },
+          },
+        );
+      reply({ promptCache: { short: 300 } });
+      reply({});
+      // omp counts a subagent in its own tree.
+      session.getSubagentTreeSpend = () => ({ cost: 5 + 3 });
+      reply({}, { kind: "sub", id: "Anna", parentId: "Main" });
+      const usages = reports.map((text) => Option.getOrThrow(decodeOmpUsageReport(text)).usage);
+      const cost = { amount: 8, currency: "USD", subagentAmount: 3 };
+      assert.deepEqual(usages[0]?.cost, cost);
+      assert.deepEqual(usages[2]?.cost, cost);
+      assert.deepEqual(
+        usages.slice(0, 2).map((usage) => usage.lastModelRequest),
+        [
+          { model: "m", startedAt: 100, promptCacheTtlMs: 300_000 },
+          { model: "m", startedAt: 90 },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("asks in modes omp cannot enforce, also without T3 tools", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+      });
+      assert.deepEqual(args.slice(0, 2), ["--approval-mode", "always-ask"]);
+      assert.isFalse(yield* fs.exists(`${args.at(-1)}/.mcp.json`));
+      assert.notInclude(yield* fs.readFileString(`${args.at(-1)}/index.js`), "before_agent_start");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

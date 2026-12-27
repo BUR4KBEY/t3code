@@ -324,6 +324,114 @@ describe("OmpAdapter turn completion", () => {
   );
 });
 
+describe("OmpAdapter usage", () => {
+  const request = { model: "claude-x", startedAt: 1_000, promptCacheTtlMs: 3_600_000 };
+  const spent = (amount: number, subagentAmount = 0) => ({
+    amount,
+    currency: "USD",
+    subagentAmount,
+  });
+
+  ompTest("shows each report at once, also between turns", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread({
+        onPrompt: (_record, process) => process.say("Working"),
+        onSteer: () => Effect.void,
+      });
+      const file = thread.currentProviderThread().nativeThreadRef!.nativeId!;
+      const report = (usage: object, rest: object = {}) =>
+        fake.process().emit(omp.usage({ file, usage, ...rest }));
+      const contextUsage = () => thread.currentProviderThread().contextUsage;
+      const awaitCost = (amount: number, sessionScoped?: boolean) =>
+        harness.awaitMatchingEvent(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.contextUsage?.cost?.amount === amount &&
+            event.sessionScoped === sessionScoped,
+          `cost ${amount}`,
+        );
+
+      const turn = yield* thread.startTurn("Go");
+      yield* awaitText(harness, "Working");
+      yield* report({
+        usedTokens: 20,
+        maxTokens: 100,
+        cost: spent(0.5),
+        lastModelRequest: request,
+      });
+      yield* awaitCost(0.5);
+      assert.deepInclude(harness.providerTurns().at(-1)?.tokenUsage, {
+        usedTokens: 20,
+        maxTokens: 100,
+      });
+      assert.isEmpty(harness.terminals());
+      yield* fake.process().endRun();
+      yield* turn.awaitTerminal();
+
+      yield* report({ usedTokens: 20, cost: spent(0.75, 0.25) });
+      yield* awaitCost(0.75, true);
+      assert.deepEqual(contextUsage()?.lastModelRequest, request);
+
+      // The server prepares the next turn now, so only that turn may write the thread.
+      yield* fake.process().startRun;
+      yield* report({ usedTokens: 30, cost: spent(0.8) });
+      yield* Queue.take(offers);
+      const next = yield* thread.startTurn("Next");
+      yield* awaitCost(0.8);
+      yield* report({ usedTokens: 5, cost: spent(1) }, { compacted: true });
+      yield* awaitCost(1);
+      assert.isUndefined(contextUsage()?.lastModelRequest);
+      assert.equal(harness.providerTurns().at(-1)?.tokenUsage?.usedTokens, 5);
+      yield* report({ usedTokens: 5, cost: spent(9) }, { file: "/fake/another-session.jsonl" });
+      yield* fake.process().endRun();
+      yield* next.awaitTerminal();
+      assert.deepEqual(contextUsage()?.cost, spent(1));
+      const betweenTurns = harness
+        .eventsOf("provider_thread.updated")
+        .filter((event) => event.sessionScoped);
+      assert.lengthOf(betweenTurns, 1);
+    }),
+  );
+
+  ompTest("counts a subagent that works on after its turn", () =>
+    Effect.gen(function* () {
+      const lifecycle = (status: string) => ({
+        type: "subagent_lifecycle",
+        payload: { id: "Anna", description: "Look", status, index: 0 },
+      });
+      const { fake, harness, thread } = yield* openThread({
+        onPrompt: (_record, process) =>
+          process
+            .emit(lifecycle("started"))
+            .pipe(Effect.andThen(process.endRun({ settled: false }))),
+      });
+      yield* thread.turn("Go");
+      const usage = { input: 10, output: 4, totalTokens: 14 };
+      yield* fake.process().emit(
+        {
+          type: "subagent_event",
+          payload: {
+            id: "Anna",
+            event: { type: "message_end", message: { role: "assistant", content: [], usage } },
+          },
+        },
+        omp.usage({ agent: "Anna", usage: { usedTokens: 14, cost: spent(0.25) } }),
+        lifecycle("completed"),
+      );
+      yield* awaitRoster(harness, []);
+      const [finished, ...others] = harness.providerTurns();
+      assert.isEmpty(others);
+      assert.equal(finished?.status, "completed");
+      assert.deepEqual(finished?.turnTokenUsage?.otherUsage, { inputTokens: 10, outputTokens: 4 });
+      const child = harness.eventsOf("app_thread.created")[0]!.appThread;
+      const own = harness
+        .eventsOf("provider_thread.updated")
+        .find(({ providerThread }) => providerThread.appThreadId === child.id);
+      assert.equal(own?.providerThread.contextUsage?.cost?.amount, 0.25);
+    }),
+  );
+});
+
 describe("OmpAdapter stop", () => {
   ompTest("takes queued input back and runs the next turn", () =>
     Effect.gen(function* () {

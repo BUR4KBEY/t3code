@@ -1,5 +1,6 @@
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import {
   type McpProviderSessionConfig,
   MCP_TOOL_EXPOSURE_HEADER,
@@ -29,7 +30,131 @@ const APPROVAL_MODES: Record<RuntimeMode, string> = {
   "full-access": "yolo",
 };
 
-function extensionSource(mcpSession: McpProviderSessionConfig): string {
+/** The status line entry that carries usage reports from T3's extension. */
+export const OMP_USAGE_STATUS_KEY = "t3-usage";
+
+/**
+ * One agent's context, spend and prompt cache, in omp's own numbers. `usage.lastModelRequest` is
+ * missing until the agent's first reply in this process.
+ */
+export const decodeOmpUsageReport = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      /** The subagent's id. Absent for the thread's own agent. */
+      agent: Schema.optional(Schema.String),
+      /** The session file the numbers are about. */
+      file: Schema.optional(Schema.String),
+      /** The history was just replaced by a summary, so nothing measured before still holds. */
+      compacted: Schema.optional(Schema.Boolean),
+      usage: ThreadTokenUsageSnapshot,
+    }),
+  ),
+);
+
+/**
+ * RPC has no command for a session's total: `get_session_stats` leaves out background subagents and
+ * everything that was compacted or rewound. So this reads what omp's status line reads.
+ */
+const USAGE_SOURCE = `
+// omp loads this module once and calls it for the main session and for each subagent.
+const agents = new Map();
+const requests = new Map();
+const sent = new Map();
+let main;
+let watched;
+
+function publish(omp, ctx, { replied, compacted } = {}) {
+  const { agent, sessionManager } = ctx;
+  const context = ctx.getContextUsage();
+  if (!main || context?.tokens == null) return;
+  const session = omp.AgentRegistry?.global().get(agent.id)?.session;
+  if (compacted) requests.delete(agent.id);
+  if (replied) {
+    const cache = session?.getPromptCacheStatus?.(Date.now(), context.tokens);
+    // omp assumes five minutes for a model that declares no lifetime, so that one is not a fact.
+    const known =
+      cache?.expiresAt > cache?.touchedAt &&
+      ctx.model?.promptCache?.[cache.tier] > 0 &&
+      (cache.state === "warm" || cache.reason?.kind === "expired");
+    requests.set(agent.id, {
+      reply: replied,
+      usage: {
+        model: replied.model,
+        startedAt: known ? cache.touchedAt : replied.timestamp,
+        promptCacheTtlMs: known ? cache.expiresAt - cache.touchedAt : undefined,
+      },
+    });
+  }
+  const spent = sessionManager.getUsageStatistics();
+  const own = Math.max(0, spent.cost - spent.subagentCost);
+  // A subagent's tree holds the subagent itself; the main session's tree does not.
+  const tree = (session?.getSubagentTreeSpend?.().cost ?? 0) - (agent.kind === "sub" ? own : 0);
+  // \`task\` results repeat spend that the tree already holds, so omp bills the larger.
+  const subagentAmount = Math.max(tree, spent.subagentCost);
+  const amount = own + subagentAmount;
+  const text = JSON.stringify({
+    agent: agent.kind === "sub" ? agent.id : undefined,
+    file: sessionManager.getSessionFile(),
+    compacted,
+    usage: {
+      usedTokens: Math.round(context.tokens),
+      maxTokens: context.contextWindow > 0 ? context.contextWindow : undefined,
+      cost: amount > 0 ? { amount, currency: "USD", subagentAmount } : undefined,
+      lastModelRequest: requests.get(agent.id)?.usage,
+    },
+  });
+  if (sent.get(agent.id) === text) return;
+  sent.set(agent.id, text);
+  // A subagent has no UI of its own.
+  main.ui.setStatus(${JSON.stringify(OMP_USAGE_STATUS_KEY)}, text);
+}
+
+function watchUsage(pi) {
+  // Often runs in a timer, where an error, such as from a session that just closed, would end omp.
+  const report = (ctx, change) => {
+    try {
+      publish(pi.pi, ctx, change);
+      for (let id = ctx.agent.parentId; agents.has(id); id = agents.get(id).agent.parentId)
+        publish(pi.pi, agents.get(id));
+    } catch {}
+  };
+  const track = (ctx) => {
+    agents.set(ctx.agent.id, ctx);
+    if (ctx.agent.kind === "main") main = ctx;
+    return ctx.agent.kind === "main" || ctx.agent.kind === "sub";
+  };
+  const opened = (_event, ctx) => {
+    if (!track(ctx) || ctx.agent.kind !== "main") return;
+    const session = pi.pi.AgentRegistry?.global().get(ctx.agent.id)?.session;
+    requests.clear();
+    // A resumed session does not know what its earlier subagents spent until this ran.
+    Promise.resolve(session?.hydratePersistedSubagents?.()).then(() => report(ctx), () => {});
+    if (!session || session === watched) return;
+    watched = session;
+    session.subscribe?.((event) => {
+      const compacted = /^(auto|manual)_compaction_end$/.test(event.type) && !!event.result;
+      if (!compacted && event.type !== "cache_warming_end") return;
+      const replied = compacted ? undefined : requests.get(ctx.agent.id)?.reply;
+      setTimeout(() => report(ctx, { compacted: compacted || undefined, replied }), 0);
+    });
+  };
+  for (const event of ["session_start", "session_switch", "session_branch", "session_tree"])
+    pi.on(event, opened);
+  const replied = ({ message }) =>
+    message.role === "assistant" && !["error", "aborted"].includes(message.stopReason)
+      ? { replied: message }
+      : undefined;
+  // omp books a reply after this event, and ends the turn only once the reply's tools are done.
+  pi.on("message_end", (event, ctx) => {
+    if (event.message.role === "assistant" && track(ctx))
+      setTimeout(() => report(ctx, replied(event)), 0);
+  });
+  pi.on("turn_end", (event, ctx) => void (track(ctx) && report(ctx, replied(event))));
+  pi.on("agent_end", (_event, ctx) => void (track(ctx) && report(ctx)));
+}
+`;
+
+function instructionsSource(mcpSession: McpProviderSessionConfig): string {
   const instructions = [
     t3OrchestrationSystemPrompt(
       true,
@@ -40,15 +165,18 @@ function extensionSource(mcpSession: McpProviderSessionConfig): string {
     PULL_REQUEST_LINKING_INSTRUCTIONS,
   ].join("\n\n");
   // omp also loads this into every subagent session; only the thread's own agent orchestrates.
-  return `const instructions = ${JSON.stringify(instructions)};
-
-export default function t3Code(pi) {
+  return `
+  const instructions = ${JSON.stringify(instructions)};
   pi.on("before_agent_start", (event, ctx) =>
     ctx.agent.kind === "main" ? { systemPrompt: [...event.systemPrompt, instructions] } : undefined,
-  );
+  );`;
+}
+
+const extensionSource = (mcpSession: McpProviderSessionConfig | undefined) => `${USAGE_SOURCE}
+export default function t3Code(pi) {
+  watchUsage(pi);${mcpSession === undefined ? "" : instructionsSource(mcpSession)}
 }
 `;
-}
 
 /**
  * omp reads MCP strings as templates: `${VAR}` anywhere, and in variables and headers also a leading
@@ -103,8 +231,9 @@ function mcpConfig(mcpSession: McpProviderSessionConfig, env: NodeJS.ProcessEnv)
 }
 
 /**
- * The arguments and environment that give one omp process its thread's permission mode, T3 tools and
- * instructions. Append `args` after the user's own. The mode is fixed for the life of the process.
+ * The arguments and environment that give one omp process its thread's permission mode, usage
+ * reports, T3 tools and instructions. Append `args` after the user's own. The mode is fixed for the
+ * life of the process.
  */
 export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function* (input: {
   readonly cacheDir: string;
@@ -118,9 +247,6 @@ export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function
   for (const name of Object.keys(env)) {
     if (/^T3_(ACP_|OMP_)?MCP_/.test(name)) delete env[name];
   }
-  const args = ["--approval-mode", APPROVAL_MODES[input.runtimeMode]];
-  if (mcpSession === undefined) return { args, env };
-
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(input.cacheDir, { recursive: true });
@@ -136,6 +262,9 @@ export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function
     encodeConfig({ name: "t3-code", type: "module", omp: { extensions: ["./index.js"] } }),
   );
   yield* write("index.js", extensionSource(mcpSession));
-  yield* write(".mcp.json", encodeConfig(mcpConfig(mcpSession, env)));
-  return { args: [...args, "--extension", directory], env };
+  if (mcpSession !== undefined) yield* write(".mcp.json", encodeConfig(mcpConfig(mcpSession, env)));
+  return {
+    args: ["--approval-mode", APPROVAL_MODES[input.runtimeMode], "--extension", directory],
+    env,
+  };
 });

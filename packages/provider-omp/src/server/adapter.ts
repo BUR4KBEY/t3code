@@ -1,4 +1,5 @@
 import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderSession,
@@ -40,6 +41,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -51,7 +53,11 @@ import { makeOmpActivity, type OmpActivity } from "./activity.ts";
 import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from "./capabilities.ts";
 import { makeOmpDialogs } from "./dialogs.ts";
 import { firstDiscarded, nativeRef, readBranch, readSnapshot } from "./history.ts";
-import { prepareOmpIntegration } from "./integration.ts";
+import {
+  decodeOmpUsageReport,
+  OMP_USAGE_STATUS_KEY,
+  prepareOmpIntegration,
+} from "./integration.ts";
 import { applyOmpModel, ompLaunchArgs } from "./launch.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { parseOmpCommands } from "./status.ts";
@@ -107,6 +113,16 @@ const hasReply = (messages: ReadonlyArray<{ readonly role: string }>) =>
 /** The run T3 starts to show what omp already did by itself. */
 const isContinuation = ({ message }: Adapter.ProviderAdapterTurnInput) =>
   message.createdBy === "agent" && message.creationSource === "provider";
+
+/** A subagent's model call, which adds to the usage of the turn that started the subagent. */
+const isSubagentReply = (event: Frame) => {
+  const inner = field(event["payload"], "event");
+  return (
+    event["type"] === "subagent_event" &&
+    str(inner, "type") === "message_end" &&
+    str(field(inner, "message"), "role") === "assistant"
+  );
+};
 
 const protocolError = (detail: string, cause?: unknown) =>
   new Adapter.ProviderAdapterProtocolError({ driver, detail, cause });
@@ -232,6 +248,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       };
       let active: ActiveTurn | null = null;
       let last: ActiveTurn | null = null;
+      /** omp's last report on the session in `file`. */
+      let usage: { readonly file: string; readonly snapshot: ThreadTokenUsageSnapshot } | undefined;
       /** Finished turns whose jobs or subagents still run. */
       const lingering = new Set<ActiveTurn>();
       /** What a run omp started by itself did before its T3 turn began. */
@@ -261,13 +279,59 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
       const roster = () =>
         [...lingering].flatMap(({ activity }) => activity.pendingBackgroundTasks());
-      const updateThread = Effect.fn("Omp.updateThread")(function* (thread: Thread) {
+      const updateThread = Effect.fn("Omp.updateThread")(function* (
+        thread: Thread,
+        sessionScoped = false,
+      ) {
         loaded = {
           ...thread,
+          ...(usage && usage.file === thread.nativeThreadRef?.nativeId
+            ? { contextUsage: usage.snapshot }
+            : {}),
           pendingBackgroundTasks: roster(),
-          updatedAt: yield* DateTime.now,
+          // The server keeps the usage of the newer of two updates, and a report can follow the
+          // turn's last one within a millisecond.
+          updatedAt: DateTime.max(
+            yield* DateTime.now,
+            DateTime.add(loaded?.updatedAt ?? thread.updatedAt, { milliseconds: 1 }),
+          ),
         };
-        yield* emit({ type: "provider_thread.updated", driver, providerThread: loaded });
+        yield* emit({
+          type: "provider_thread.updated",
+          driver,
+          providerThread: loaded,
+          ...(sessionScoped ? { sessionScoped } : {}),
+        });
+      });
+      const updateTurn = ({ input: { threadId }, turn }: ActiveTurn) =>
+        emit({ type: "provider_turn.updated", driver, threadId, providerTurn: turn });
+      const recordUsage = Effect.fnUntraced(function* (event: Frame) {
+        const report = Option.getOrUndefined(decodeOmpUsageReport(event["statusText"]));
+        if (!report) return;
+        const { agent, file, compacted = false } = report;
+        if (agent !== undefined) {
+          for (const turn of new Set([active, ...[...lingering].reverse(), last]))
+            if (turn && (yield* turn.activity.reportAgentUsage(agent, report.usage))) return;
+          return;
+        }
+        if (file === undefined) return;
+        const isLoaded = file === loaded?.nativeThreadRef?.nativeId;
+        const previous =
+          usage?.file === file ? usage.snapshot : isLoaded ? loaded?.contextUsage : undefined;
+        const lastModelRequest =
+          report.usage.lastModelRequest ?? (compacted ? undefined : previous?.lastModelRequest);
+        usage = {
+          file,
+          snapshot: { ...report.usage, ...(lastModelRequest ? { lastModelRequest } : {}) },
+        };
+        if (active) {
+          yield* active.activity.measureContext(report.usage, compacted);
+          active.turn = { ...active.turn, ...active.activity.usage() };
+          yield* updateTurn(active);
+        }
+        // Before a thread's first turn here, and while a run of omp's own waits for its turn, the
+        // server is writing this thread. The start of that turn sends the report.
+        if (loaded && isLoaded && (active || (last && !wake))) yield* updateThread(loaded, !active);
       });
       const releaseIfDone = (turn: ActiveTurn) =>
         turn.activity.pendingBackgroundTasks().length === 0 && lingering.delete(turn)
@@ -314,6 +378,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return yield* protocolError("omp cancelled the session change");
         // What omp reports from here on is not about a turn of the conversation it left.
         last = null;
+        usage = undefined;
         // omp ends the jobs of a session it leaves, without a frame for each.
         if (record["type"] !== "navigate_tree") {
           wake = null;
@@ -401,30 +466,26 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const first = sameFile
           ? branch?.messages.find((message) => current.adopted || message.role === "user")
           : undefined;
-        const usage = activity.usage();
+        const turnUsage = activity.usage();
         const maxTokens =
           num(field(live, "contextUsage"), "contextWindow") ??
           num(field(live, "model"), "contextWindow");
-        yield* emit({
-          type: "provider_turn.updated",
-          driver,
-          threadId: turnInput.threadId,
-          providerTurn: {
-            ...turn,
-            ...usage,
-            ...(usage.tokenUsage && maxTokens
-              ? { tokenUsage: { ...usage.tokenUsage, maxTokens } }
-              : {}),
-            ...(nativeThreadRef ? { nativeThreadRef } : {}),
-            nativeTurnRef: first
-              ? nativeRef(first.id)
-              : branch && !branch.messages.length
-                ? null
-                : turn.nativeTurnRef,
-            status,
-            completedAt,
-          },
-        });
+        current.turn = {
+          ...turn,
+          ...turnUsage,
+          ...(turnUsage.tokenUsage && maxTokens
+            ? { tokenUsage: { ...turnUsage.tokenUsage, maxTokens } }
+            : {}),
+          ...(nativeThreadRef ? { nativeThreadRef } : {}),
+          nativeTurnRef: first
+            ? nativeRef(first.id)
+            : branch && !branch.messages.length
+              ? null
+              : turn.nativeTurnRef,
+          status,
+          completedAt,
+        };
+        yield* updateTurn(current);
         yield* updateThread({
           ...thread,
           status: broken ? "error" : "idle",
@@ -530,6 +591,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (!turn.activity.owns(event)) continue;
           owned = true;
           yield* turn.activity.handle(event);
+          if (isSubagentReply(event)) {
+            const { turnTokenUsage } = turn.activity.usage();
+            turn.turn = { ...turn.turn, ...(turnTokenUsage ? { turnTokenUsage } : {}) };
+            yield* updateTurn(turn);
+          }
           yield* releaseIfDone(turn);
         }
         if (owned) yield* publishRoster();
@@ -546,7 +612,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         else if (type === "command_output" && ignoredOutputs > 0) {
           ignoredOutputs -= 1;
           return;
-        }
+        } else if (
+          type === "extension_ui_request" &&
+          event["method"] === "setStatus" &&
+          event["statusKey"] === OMP_USAGE_STATUS_KEY
+        )
+          return yield* recordUsage(event);
         // One message can report jobs of several turns, the active one included.
         if (type !== "message_update" && (yield* handleOwned(event)) && type !== "message_end")
           return;
@@ -766,12 +837,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           active = current;
           wake = null;
           const agentDevenv = readAgentDevenv(connection.pid);
-          yield* emit({
-            type: "provider_turn.updated",
-            threadId: turnInput.threadId,
-            driver,
-            providerTurn: turn,
-          });
+          yield* updateTurn(current);
           yield* updateThread({
             ...thread,
             status: "active",
