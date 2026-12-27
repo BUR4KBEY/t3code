@@ -25,6 +25,7 @@ import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import { EVENT_STREAM_OPENING } from "./StdioMcp.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -375,9 +376,18 @@ const makeHandler = Effect.gen(function* () {
       if (value === undefined || !isForwardedResponseHeader(header)) continue;
       if (!app || header !== SESSION_HEADER) headers[header] = value;
     }
+    const listens =
+      method === "GET" &&
+      response.status === 200 &&
+      /^text\/event-stream\s*(?:;|$)/iu.test(headers["content-type"] ?? "");
     return HttpServerResponse.stream(
-      // Revoking the credential or changing settings ends a stream already open.
-      response.stream.pipe(Stream.interruptWhen(route.ended)),
+      (listens
+        ? Stream.concat(Stream.make(EVENT_STREAM_OPENING), response.stream)
+        : response.stream
+      ).pipe(
+        // Revoking the credential or changing settings ends a stream already open.
+        Stream.interruptWhen(route.ended),
+      ),
       {
         status: response.status,
         headers,

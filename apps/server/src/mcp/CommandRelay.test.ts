@@ -201,7 +201,8 @@ it.effect("stops the server of a client that left without ending its session", (
     yield* TestClock.adjust("25 minutes");
     assert.include([...running], 3);
     yield* Effect.promise(() => reader.cancel());
-    yield* Effect.promise(() => reading);
+    // The client got its headers and a first line while the server had nothing to say.
+    assert.equal(new TextDecoder().decode((yield* Effect.promise(() => reading)).value), ":\n\n");
     yield* TestClock.adjust("1 minute");
     assert.notInclude([...running], 3);
 
