@@ -6062,6 +6062,7 @@
   "a61dc7b731090016": "En ejecución",
   "dea79f0b74adaf77": "Detenido",
   "32906eedaf3f26c6": ["Detener ", ["name"]],
+  "3814317f8b077a35": "No se pudo detener el comando",
   "933754876d6ccd32": "Detener",
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "c85769280573010d": ["Iniciar ", ["name"]],

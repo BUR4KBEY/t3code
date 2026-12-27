@@ -314,10 +314,50 @@ function CommandOutput(props: {
   );
 }
 
+/** Ends one command of the list; the others run on. The list drops it once the provider reports it. */
+function StopCommandButton(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly taskId: string;
+  readonly label: string;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { environmentId, threadId } = props.threadRef;
+  const canStop = useAtomValue(
+    orchestrationEnvironment.stopBackgroundTask.permissionAtom(environmentId),
+  );
+  const [stopping, setStopping] = useState(false);
+  if (!canStop) return null;
+  const stop = async () => {
+    setStopping(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      orchestrationEnvironment.stopBackgroundTask,
+      { environmentId, input: { threadId, taskId: props.taskId } },
+    );
+    setStopping(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+      void showAlert(mNow(msg("Could not stop the command")), "");
+  };
+  return (
+    <Pressable
+      disabled={stopping}
+      accessibilityTitle={m(msg`Stop ${{ name: props.label }}`)}
+      onPress={() => void stop()}
+      layout={{ minWidth: 44, minHeight: 32, alignItems: "flex-end", justifyContent: "center" }}
+    >
+      <Text fontSize={12} fontWeight="medium" color={stopping ? theme.muted : theme.primaryText}>
+        {m(msg({ context: "verb, stops background work" })`Stop`)}
+      </Text>
+    </Pressable>
+  );
+}
+
 function WorkRow(props: {
   readonly row: Sections["work"][number];
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly streams: boolean;
+  readonly stops: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -328,7 +368,14 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? <Elapsed timing={execution} /> : null;
+  const elapsed = (
+    <>
+      {execution ? <Elapsed timing={execution} /> : null}
+      {props.stops && item.kind === "command" ? (
+        <StopCommandButton threadRef={props.threadRef} taskId={item.taskId} label={item.label} />
+      ) : null}
+    </>
+  );
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
   const mono = monoFont === undefined ? {} : { font: monoFont };
@@ -398,7 +445,7 @@ function WorkRow(props: {
           ) : null}
           {props.streams && execution?.status === "running" ? (
             <CommandOutput
-              environmentId={props.environmentId}
+              environmentId={props.threadRef.environmentId}
               threadId={pending?.sourceThreadId ?? execution.threadId}
               itemId={execution.id}
             />
@@ -567,6 +614,13 @@ export function ThreadBackgroundWorkScreen() {
     (configs) =>
       configs.get(environmentId)?.environment.capabilities.commandOutputStreaming === true,
   );
+  const instanceId = useAtomValue(shellAtom, (shell) => shell?.modelSelection.instanceId);
+  const stops = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(environmentId)?.providers.find((provider) => provider.instanceId === instanceId)
+        ?.supportsBackgroundTaskStop === true,
+  );
   const { empty, agents, work, watches, showRepository } = useMemo(() => {
     const items = presentPendingBackgroundWork(tasks, m)?.items;
     return {
@@ -664,8 +718,9 @@ export function ThreadBackgroundWorkScreen() {
               <WorkRow
                 key={row.item.taskId}
                 row={row}
-                environmentId={environmentId}
+                threadRef={threadRef}
                 streams={streams}
+                stops={stops}
               />
             ))}
           </View>

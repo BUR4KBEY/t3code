@@ -20,6 +20,7 @@ import {
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StopBackgroundTaskInput,
   type OrchestrationV2StopWorkflowInput,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
@@ -41,6 +42,7 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  OrchestrationV2StopBackgroundTaskError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
@@ -646,6 +648,10 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  /** Ends one background command and leaves the others. Succeeds when it already ended. */
+  readonly stopBackgroundTask: (
+    input: OrchestrationV2StopBackgroundTaskInput,
+  ) => Effect.Effect<void, OrchestrationV2StopBackgroundTaskError>;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -2471,6 +2477,39 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  const stopBackgroundTask: ThreadManagementServiceShape["stopBackgroundTask"] = Effect.fn(
+    "ThreadManagementService.stopBackgroundTask",
+  )(function* (input) {
+    const unavailable = (cause?: unknown) =>
+      new OrchestrationV2StopBackgroundTaskError({ ...input, reason: "unavailable", cause });
+    const { thread, providerThreads } = yield* orchestrator
+      .getThreadRecords(input.threadId, ["providerThreads"], {
+        providerThreadsWithPendingBackgroundTasksOnly: true,
+      })
+      .pipe(Effect.mapError(unavailable));
+    if (thread.deletedAt !== null) return yield* unavailable();
+    // The read brings the thread's children too, whose tasks can have the same ids.
+    const providerThread = providerThreads.find(
+      (candidate) =>
+        candidate.appThreadId === input.threadId &&
+        candidate.pendingBackgroundTasks?.some(({ taskId }) => taskId === input.taskId),
+    );
+    if (providerThread?.providerSessionId == null) return;
+    const runtime = Option.getOrUndefined(
+      yield* sessions.get(providerThread.providerSessionId).pipe(Effect.mapError(unavailable)),
+    );
+    if (runtime === undefined) return;
+    if (runtime.stopTask === undefined)
+      return yield* new OrchestrationV2StopBackgroundTaskError({ ...input, reason: "unsupported" });
+    yield* runtime.stopTask({ providerThread, taskId: input.taskId }).pipe(
+      Effect.timeout("15 seconds"),
+      Effect.mapError(
+        (cause) =>
+          new OrchestrationV2StopBackgroundTaskError({ ...input, reason: "stop-failed", cause }),
+      ),
+    );
+  });
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -2851,6 +2890,7 @@ const make = Effect.gen(function* () {
     interruptThread,
     stopDelegatedTasks,
     stopWorkflow,
+    stopBackgroundTask,
     forceStopThread,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,

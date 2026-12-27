@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -21,16 +22,19 @@ import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useChildThreadInputs } from "../../state/entities";
+import { useChildThreadInputs, useServerConfigs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -54,6 +58,40 @@ function AgentElapsed({ subagent }: { subagent: Parameters<typeof useSubagentEla
 
 type BackgroundWorkTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
+/** Ends one command of the list; the others run on. The list drops it once the provider reports it. */
+function StopCommandButton(props: BackgroundWorkTarget & { taskId: string; label: string }) {
+  const gt = useGT();
+  const { environmentId, threadId, taskId, label } = props;
+  const stop = useAtomCommand(orchestrationEnvironment.stopBackgroundTask);
+  const canStop = useAtomValue(
+    orchestrationEnvironment.stopBackgroundTask.permissionAtom(environmentId),
+  );
+  const [stopping, setStopping] = useState(false);
+  if (!canStop) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Stop ${{ name: label }}`}
+      accessibilityState={{ disabled: stopping }}
+      disabled={stopping}
+      hitSlop={14}
+      className="active:opacity-60 disabled:opacity-50"
+      onPress={() => {
+        setStopping(true);
+        void stop({ environmentId, input: { threadId, taskId } }).then((result) => {
+          setStopping(false);
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+            Dialog.alert(gt`Could not stop the command`);
+        });
+      }}
+    >
+      <Text className="font-t3-medium text-xs text-primary-text">
+        {gt({ context: "verb, stops background work" })`Stop`}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<BackgroundWorkTarget>) {
   const navigation = useNavigation();
   const openLinkedRead = useOpenLinkedThreadRead();
@@ -69,6 +107,11 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
   const requests = useChildThreadInputs(threadRef);
   const streams = useCommandOutputStreaming(target.environmentId);
+  const stopsCommands =
+    useServerConfigs()
+      .get(target.environmentId)
+      ?.providers.find(({ instanceId }) => instanceId === thread?.modelSelection.instanceId)
+      ?.supportsBackgroundTaskStop === true;
   const { themeAppearance } = useAppearancePreferences();
   const openPr = useOpenPullRequest({ replace: true, context: thread ?? undefined });
   const links = useReconciledThreadPullRequests(target.environmentId, thread?.pullRequests ?? []);
@@ -212,7 +255,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
-                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
+                const elapsed = (
+                  <>
+                    {execution?.startedAt ? <AgentElapsed subagent={execution} /> : null}
+                    {stopsCommands && item.kind === "command" ? (
+                      <StopCommandButton {...target} taskId={item.taskId} label={item.label} />
+                    ) : null}
+                  </>
+                );
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
                 return (

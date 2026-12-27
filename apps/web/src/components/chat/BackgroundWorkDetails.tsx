@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
@@ -19,7 +21,10 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -28,6 +33,45 @@ import { useThreadNowDisclosure } from "./ThreadNow";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { SubagentTurnItemLink } from "./V2LifecycleRow";
 import { WatchedPullRequests } from "./WatchedPullRequests";
+
+/** Ends one command of the list; the others run on. The list drops it once the provider reports it. */
+function StopCommandButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly taskId: string;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const { environmentId, threadId, taskId, label } = props;
+  const stop = useAtomCommand(orchestrationEnvironment.stopBackgroundTask);
+  const canStop = useAtomValue(
+    orchestrationEnvironment.stopBackgroundTask.permissionAtom(environmentId),
+  );
+  const [stopping, setStopping] = useState(false);
+  const instanceId = useQuietThreadShell(scopeThreadRef(environmentId, threadId))?.modelSelection
+    .instanceId;
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(environmentId))?.find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  if (!canStop || provider?.supportsBackgroundTaskStop !== true) return null;
+  return (
+    <InlineButton
+      className="shrink-0"
+      disabled={stopping}
+      aria-label={gt`Stop ${{ name: label }}`}
+      onClick={() => {
+        setStopping(true);
+        void stop({ environmentId, input: { threadId, taskId } }).then((result) => {
+          setStopping(false);
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+            toastManager.add({ type: "error", title: gt`Could not stop the command` });
+        });
+      }}
+    >
+      <T context="verb, stops background work">Stop</T>
+    </InlineButton>
+  );
+}
 
 interface BackgroundWorkCommonProps {
   readonly environmentId: EnvironmentId;
@@ -320,22 +364,33 @@ function BackgroundWorkDetailsContent(
                 const isLast = index === other.length - 1 && watches.length === 0;
                 const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
-                  <BackgroundWorkStatus
-                    label={
-                      waiting
-                        ? gt({ context: "status of background work" })`Waiting`
-                        : gt({ context: "status of background work" })`Running`
-                    }
-                    timing={
-                      item?.startedAt
-                        ? {
-                            status: waiting && item.status === "running" ? "waiting" : item.status,
-                            startedAt: DateTime.formatIso(item.startedAt),
-                            completedAt: null,
-                          }
-                        : null
-                    }
-                  />
+                  <>
+                    <BackgroundWorkStatus
+                      label={
+                        waiting
+                          ? gt({ context: "status of background work" })`Waiting`
+                          : gt({ context: "status of background work" })`Running`
+                      }
+                      timing={
+                        item?.startedAt
+                          ? {
+                              status:
+                                waiting && item.status === "running" ? "waiting" : item.status,
+                              startedAt: DateTime.formatIso(item.startedAt),
+                              completedAt: null,
+                            }
+                          : null
+                      }
+                    />
+                    {task.kind === "command" ? (
+                      <StopCommandButton
+                        environmentId={props.environmentId}
+                        threadId={props.threadId}
+                        taskId={task.taskId}
+                        label={commandAsTitle && command ? commandDisplayText(command) : title}
+                      />
+                    ) : null}
+                  </>
                 );
                 return (
                   <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
