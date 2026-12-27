@@ -1008,8 +1008,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               detail: "The previous omp turn is still running",
             });
           const thread = turnInput.providerThread;
-          if (loaded?.id !== thread.id || thread.nativeThreadRef?.nativeId !== liveFile)
+          if (!loaded || thread.nativeThreadRef?.nativeId !== liveFile)
             return yield* protocolError("The requested omp session is not loaded");
+          // The server keeps the id it reserved for a fork.
+          loaded = { ...loaded, id: thread.id };
           if (turnInput.runtimePolicy.runtimeMode !== runtimePolicy.runtimeMode)
             return yield* protocolError("Changing omp permissions requires a new session");
           const continuation = isContinuation(turnInput);
