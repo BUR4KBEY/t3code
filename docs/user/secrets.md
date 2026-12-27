@@ -37,6 +37,7 @@ Expiry stops new mentions in T3. The server removes the value from omp on its ne
 When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
+- With oh-my-pi, the card has no time limit: the agent does nothing else until you save, decline, stop it or send another message. If T3 Code or oh-my-pi restarts meanwhile, the agent asks again in a new card. Other agents stop waiting after a while.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
 ## When you paste API keys
