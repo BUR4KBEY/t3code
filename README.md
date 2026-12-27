@@ -16,13 +16,19 @@ When the agent process runs inside a [devenv](https://devenv.sh) shell, T3 shows
 - the sidebar row: the devenv logo next to the provider icon
 - the thread hover card: `devenv · DEVSHELL_NAME`, or `devenv` when the shell sets no name
 
-The server reads `DEVENV_ROOT` and `DEVSHELL_NAME` from `/proc/<pid>/environ` of the ACP agent at the start of every turn. That is the environment the agent was started with, not something derived from the project folder, so the indicator only appears when the launcher really entered the shell. If the launcher fails, the indicator disappears on the next turn. Linux only; on other systems it never shows.
+The server reads `DEVENV_ROOT` and `DEVSHELL_NAME` from `/proc/<pid>/environ` of the agent process at the start of every turn. That is the environment the agent was started with, not something derived from the project folder, so the indicator only appears when the launcher really entered the shell. If the launcher fails, the indicator disappears on the next turn. Linux only; on other systems it never shows.
 
-The agent has to be started inside the shell. For omp, the package installs [`omp-devenv`](./packaging/fork/omp-devenv) to `/usr/bin`; set the OMP provider's command to `omp-devenv` with arguments `acp` (Settings → Providers → OMP). In a project with `devenv.nix` or `devenv.yaml` it runs omp inside `devenv shell`. In a linked git worktree it uses the main checkout's devenv, or the worktree's own when the main checkout has no devenv files. Anywhere else it runs plain omp. `OMP_DEVENV_DEBUG=1` logs its decisions to `~/.local/state/omp-devenv/debug.log`.
+The agent has to be started inside the shell. For omp, the package installs [`omp-devenv`](./packaging/fork/omp-devenv) to `/usr/bin`; set the native oh-my-pi provider's command to `omp-devenv` without an `acp` argument (Settings → Providers → oh-my-pi). In a project with `devenv.nix` or `devenv.yaml` it runs omp inside `devenv shell`. In a linked git worktree it uses the main checkout's devenv, or the worktree's own when the main checkout has no devenv files. Anywhere else it runs plain omp. `OMP_DEVENV_DEBUG=1` logs its decisions to `~/.local/state/omp-devenv/debug.log`.
 
-A different wrapper works too, as long as it keeps stdout clean: ACP clients end the session on the first line that isn't JSON-RPC, and devenv `enterShell` hooks print to stdout. `omp-devenv` sends their output to stderr.
+A different wrapper works too, as long as it keeps stdout clean: RPC and ACP clients end the session on the first line that isn't JSON, and devenv `enterShell` hooks print to stdout. `omp-devenv` sends their output to stderr.
 
 Existing threads pick up the indicator on their next message.
+
+### Native oh-my-pi
+
+In **Settings → Providers**, enable **oh-my-pi** and select it for a new thread. T3 starts `omp` directly. Use the command field for an executable or wrapper, and launch arguments for options such as `--profile work`. Don't add `acp` or `--mode`. Existing ACP threads keep their original provider and history.
+
+Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which also approves MCP calls. Full access uses `yolo`. Your omp approval rules still apply. Approving a `task` lets its children work without further prompts. Approving `tool_call` for the session covers all T3 tools it dispatches.
 
 ### omp usage history
 
@@ -34,11 +40,11 @@ Enable **Session** in **Settings → Appearance → Thread details** on web or d
 
 For totals across threads, the fork adds an `omp` usage provider that reads omp's session files from `~/.omp/agent/sessions`. Each assistant message in those files records its tokens and `cost.total`, so the cost on Usage is omp's own number, not an estimate.
 
-omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. The reader is attached to the `acpRegistry` driver in `apps/server/src/provider/builtInDrivers.ts`.
+omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. Native omp instances use the dedicated `omp` driver; old ACP Registry instances remain readable through the compatibility path.
 
-Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the omp instance there. The reader only runs for an ACP Registry instance whose command is `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
+Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the native oh-my-pi instance there. The legacy ACP Registry reader still limits itself to commands named `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
 
-Usage distinguishes omp from other ACP Registry agents by the configured command. Hiding omp on web or desktop leaves other agents' limits visible. This doesn't add a quota feed: a session total isn't a subscription limit.
+Usage distinguishes native omp from legacy ACP Registry agents by driver identity. Hiding omp on web or desktop leaves other agents' limits visible. This doesn't add a quota feed: a session total isn't a subscription limit.
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
 
@@ -84,16 +90,16 @@ A text or number input's `placeholder` shows as the grey placeholder of the answ
 
 ### omp subagents and background jobs
 
-Upstream runs omp through the generic ACP Registry adapter, which shows a `task` call as a plain tool row and never shows background jobs. The fork gives omp the same subagent and background-work views Claude gets:
+Native oh-my-pi streams child threads and waits for background results over RPC. A job can wake omp after its first reply, within the same turn. The legacy ACP Registry path keeps the bridge behavior below:
 
 - every child of a `task` call gets its own subagent card with live status, prompt, name, model and result, and a read-only child thread that streams its messages and tool calls
 - **Stop** on a running omp subagent cancels it, and **Stop** on the parent turn also cancels its still-running subagents (ACP cancel alone leaves them running in omp)
 - async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish; T3 does not close an idle omp while they run
 - when a job finishes after omp's turn ended, T3 sends omp a short follow-up message so it reads the result
 
-omp is detected by its command name: `omp`, or a wrapper named `omp-*` such as `omp-devenv`. Nothing changes in omp itself.
+New instances select the native `oh-my-pi` provider explicitly. The legacy ACP Registry path detects omp by its command name: `omp`, or a wrapper named `omp-*` such as `omp-devenv`.
 
-Over ACP alone omp reports subagent progress only while a prompt is open, sends nothing about background jobs, and never starts a turn on its own when a job finishes. So the server carries a small omp extension ([`ompBridgeExtension.ts`](./packages/provider-acp-registry/src/server/ompBridgeExtension.ts)). For each omp process T3 writes it to a temporary directory next to a Unix socket and launches omp with `--extension <file>` and `T3_OMP_BRIDGE_SOCKET=<socket>`. omp loads the extension into the main session and into every subagent session, and it reports child messages, child tool calls, child ends and the job list over the socket; T3 sends `cancel` back for Stop. The flavor that maps all this onto threads is [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts). The protocol is versioned; if the extension does not connect, cards still appear from the ACP data, without transcripts or Stop, and subagents still running when the turn ends settle as idle.
+The legacy ACP path cannot observe omp's post-turn state, so it carries a small bridge extension ([`ompBridgeExtension.ts`](./packages/provider-acp-registry/src/server/ompBridgeExtension.ts)). For each legacy ACP process T3 writes it to a temporary directory next to a Unix socket and launches omp with `--extension <file>` and `T3_OMP_BRIDGE_SOCKET=<socket>`. The extension reports child messages, child tool calls, child ends and the job list over the socket; T3 sends `cancel` back for Stop. The flavor that maps all this onto threads is [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts). If the extension does not connect, cards still appear from the ACP data, without transcripts or Stop.
 
 Behavior worth knowing:
 

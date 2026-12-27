@@ -116,22 +116,13 @@ Traps that have broken multiple adapters:
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
 
-omp over ACP never starts a turn on its own: when no `session/prompt` is open it only queues a
-finished background job's result for the next prompt, and it sends no updates for jobs or
-subagents after a prompt returns. ACP has no channel for that state, so T3 ships an omp extension
-inside the server ([source](../../packages/provider-acp-registry/src/server/ompBridgeExtension.ts))
-and writes it next to a per-process socket at launch. The
-[flavor](../../packages/provider-acp-registry/src/server/ompAcp.ts) holds the run while bridged
-subagents run, lists running jobs as `pendingBackgroundTasks`, and sends a wake prompt when a job
-ends after omp's main turn ended, judged by omp's own clock (`idleSince` and job `endTime`), since
-T3's prompt timing cannot see omp's post-turn result drain. A user Stop also cancels live children
-over the bridge, because ACP `session/cancel` leaves omp's async children running. Without a
-connected bridge it falls back to ACP data alone, so it must never hold a run or offer Stop that
-only the bridge could finish.
+## oh-my-pi
 
-ACP has no rewind either, so rollback and forks from an older turn move omp's session over the same
-bridge, to just before the prompt that opened the first dropped turn. omp reopens a session at its
-last written entry, not at its current position, so the bridge writes a marker entry after each
-move; without it a restart brings the dropped turns back. The ACP capabilities still declare that
-the provider cannot roll back its conversation, because any single rewind can fall back to a fresh
-session. Whether the kept turns need replaying is therefore judged by comparing native session ids.
+Use `--mode rpc-ui` for threads: `rpc` alone has no tool UI for `ask`. A prompt acknowledgement
+does not mean completion, except for a local command that explicitly reports `agentInvoked: false`.
+Match `prompt_result` by id, including steers. A yield can leave background work that starts another
+agent run without a new prompt. Wait for `session_settled` in that case, but ignore a late settlement
+from a previous turn while a prompt ticket is outstanding.
+
+Keep existing ACP Registry instances separate. Their saved session references and driver identity
+are not interchangeable with an `omp` RPC session, even though both read the same usage files.
