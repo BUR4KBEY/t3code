@@ -329,6 +329,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let applied: unknown;
       /** A retry moved omp to another model for now. */
       let fellBack = false;
+      /** When the usage limit omp works past resets, until the thread hears how that ended. */
+      let limitResetsAt: number | undefined;
       let sessionName: string | undefined;
       /** A session another process kept through the whole wait. The server retries the turn itself. */
       let heldFile: string | undefined;
@@ -690,6 +692,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           ? undefined
           : yield* state().pipe(Effect.orElseSucceed(() => undefined));
         if (live) yield* followSelection(turnInput.threadId, live);
+        limitResetsAt = num(field(live, "usageLimit"), "resetsAtSec") ?? limitResetsAt;
         const file = str(live, "sessionFile") ?? thread.nativeThreadRef?.nativeId;
         const nativeThreadRef = file ? nativeRef(file) : thread.nativeThreadRef;
         if (file) liveFile = file;
@@ -902,6 +905,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const type = event["type"];
         // The summary can have dropped them.
         if (type === "auto_compaction_end" || type === "manual_compaction_end") readNotes.clear();
+        // omp tells when such a stage starts, and mostly when it ends, but not that its time ran out.
+        if (type === "notice" && event["source"] === "anthropic-slow-mode")
+          limitResetsAt = undefined;
         if (type === "agent_start") settled = false;
         else if (type === "session_settled") {
           settled = true;
@@ -1275,6 +1281,18 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
               : { nativeMetadata: { ...thread.nativeMetadata, agentDevenv } }),
           });
           yield* updateSession("running");
+          if (
+            limitResetsAt !== undefined &&
+            limitResetsAt * 1000 <= DateTime.toEpochMillis(startedAt) &&
+            !continuation &&
+            field(applied, "usageLimit") === undefined
+          ) {
+            limitResetsAt = undefined;
+            yield* activity.handle({
+              type: "notice",
+              message: "The usage limit has reset. Replies run at normal speed again.",
+            });
+          }
           yield* Effect.gen(function* () {
             for (const frame of held?.frames ?? []) yield* handle(frame);
             // Another turn already showed that run.

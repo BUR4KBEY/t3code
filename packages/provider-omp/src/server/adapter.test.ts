@@ -799,6 +799,52 @@ describe("OmpAdapter commands", () => {
   );
 });
 
+describe("OmpAdapter usage limits", () => {
+  ompTest("tells once that a limit omp worked past has reset", () =>
+    Effect.gen(function* () {
+      let usageLimit: object | undefined;
+      const { harness, thread } = yield* openThread({
+        respond: (record) =>
+          record.type === "get_state"
+            ? {
+                id: record.id,
+                type: "response",
+                command: "get_state",
+                success: true,
+                data: { sessionFile: "/fake/session.jsonl", usageLimit },
+              }
+            : undefined,
+        onPrompt: (record, process) =>
+          Effect.gen(function* () {
+            if (record.message === "Limited") {
+              usageLimit = { stage: "low_priority", resetsAtSec: 60 };
+              const source = "anthropic-slow-mode";
+              yield* process.emit({
+                type: "notice",
+                level: "info",
+                message: "Low priority",
+                source,
+              });
+            }
+            yield* process.endRun();
+          }),
+      });
+      const notices = () =>
+        harness.turnItems().flatMap((item) => (item.type === "system_notice" ? item.message : []));
+      yield* thread.turn("Limited");
+      assert.deepEqual(notices(), ["Low priority"]);
+      usageLimit = undefined;
+      yield* TestClock.adjust("2 minutes");
+      yield* thread.turn("Again");
+      yield* thread.turn("And again");
+      assert.deepEqual(notices(), [
+        "Low priority",
+        "The usage limit has reset. Replies run at normal speed again.",
+      ]);
+    }),
+  );
+});
+
 describe("OmpAdapter steers", () => {
   const running: FakeOmpOptions = {
     onPrompt: (_record, process) => process.say("Working"),
