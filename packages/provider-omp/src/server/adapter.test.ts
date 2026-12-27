@@ -913,6 +913,40 @@ describe("OmpAdapter sessions", () => {
     }),
   );
 
+  ompTest("rewinds past a turn in which omp died", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp({
+        onPrompt: (record, process) =>
+          process
+            .say(`Reply to: ${String(record.message)}`)
+            .pipe(Effect.andThen(record.message === "Crashed" ? process.crash : process.endRun())),
+      });
+      const adapter = yield* makeFakeOmpAdapter(fake);
+      const before = yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+        const thread = yield* harness.ensureThread();
+        yield* thread.turn("Kept");
+        yield* TestClock.adjust("1 second");
+        yield* thread.turn("Crashed");
+        return { saved: thread.currentProviderThread(), turns: harness.providerTurns() };
+      }).pipe(Effect.scoped);
+
+      const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+      const thread = yield* harness.ensureThread({ existingProviderThread: before.saved });
+      yield* harness.session.rollbackThread({
+        providerThread: thread.currentProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:1"),
+          appRunOrdinal: 1,
+          providerTurn: before.turns[0]!,
+        },
+        providerThreadTurns: before.turns,
+      });
+      assert.deepEqual(fake.userTexts(), [["Kept"]]);
+    }),
+  );
+
   ompTest("forks a session its own process still writes, and refuses to open it twice", () =>
     Effect.gen(function* () {
       const { adapter, fake, harness, thread } = yield* openThread({
