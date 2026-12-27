@@ -144,6 +144,14 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 - **The RPC `compact` command blocks the command queue**, Stop included. Send `/compact` as a prompt.
 - **Abort a running turn before closing omp.** Killed inside a tool call, it saves half a turn, and
   the next request can fail with a 400.
+- **omp runs MCP tools inside its bash**, which goes on without a slow answer after a minute and later
+  ends the call. A tool that waits for the user must be one of T3's extension tools. While it waits,
+  omp still refreshes its prompt cache with model requests unless the extension stops that.
+- **omp hides values that match a secret**, also when that is the project's folder name. Codes that
+  stand for a part of the thread's path are put back where frames enter. Never restore any other:
+  T3 stores and syncs what it shows.
+- **A process started without tools loads no extensions**, so a check misses the skills and commands
+  they bring. Only a real session knows them all.
 
 Keep existing ACP Registry instances separate. Their saved session references and driver identity
 are not interchangeable with an `omp` RPC session, even though both read the same usage files.
