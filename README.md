@@ -44,7 +44,7 @@ Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usa
 
 ### Wrapped costs and Instagram Stories
 
-[Wrapped](./docs/user/usage.md#see-your-year-in-wrapped) shows the last 365 days of estimated API costs from Usage, including the three most expensive public models. The final card includes the same breakdown. Turn off **Show costs** for a price-free card, or choose **Portrait** for a 1080 × 1920 Instagram Story.
+[Wrapped](./docs/user/usage.md#see-your-year-in-wrapped) shows the last 365 days of estimated API costs from Usage, the three most expensive public models, processed tokens and estimated cache savings. The final card includes the same breakdown. Turn off **Show costs** to hide it, or choose **Portrait** for a 1080 × 1920 Instagram Story.
 
 ### Usage limits for agents
 
