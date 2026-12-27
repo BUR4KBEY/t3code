@@ -44,6 +44,7 @@ import { OmpSettings } from "../settings.ts";
 import type { OmpAdapterDriverEnv } from "./adapter.ts";
 import { makeOmpAuth } from "./auth.ts";
 import { OMP_PROVIDER, OmpProviderCapabilities } from "./capabilities.ts";
+import { makeOmpFolderCommands } from "./folderCommands.ts";
 import {
   buildInitialOmpProviderSnapshot,
   checkOmpProviderStatus,
@@ -146,6 +147,12 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
       ),
     );
 
+    const folderCommands = yield* makeOmpFolderCommands(
+      pathService.join(
+        host.paths.providerStatusCacheDir,
+        `omp-commands-${encodeURIComponent(instanceId)}.json`,
+      ),
+    );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: OMP_PROVIDER,
@@ -160,6 +167,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
           environment,
           enabled,
           config: effectiveConfig,
+          onCommands: folderCommands.report,
         }),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
@@ -276,10 +284,11 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
             ]).pipe(
               Effect.map(([machine, commands]) => ({
                 ...machine,
-                ...commands,
+                ...folderCommands.complete(cwd, commands),
                 slashCommandsPending: false,
               })),
             ),
+      workspaceRescans: folderCommands.changes,
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,

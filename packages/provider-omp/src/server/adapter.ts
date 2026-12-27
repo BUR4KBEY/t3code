@@ -70,7 +70,7 @@ import {
   selectedModel,
 } from "./launch.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
-import { parseOmpCommands } from "./status.ts";
+import { type OmpCommands, parseOmpCommands } from "./status.ts";
 
 export type OmpAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -184,7 +184,10 @@ const promptFailure = (error: unknown, now: DateTime.Utc) => {
 };
 
 const create = Effect.fn("OmpAdapterDriver.create")(function* (
-  options: ProviderAdapterDriverCreateInput<OmpSettings>,
+  options: ProviderAdapterDriverCreateInput<OmpSettings> & {
+    /** Called with every list of commands and skills a session in `cwd` reports. */
+    readonly onCommands?: (cwd: string, commands: OmpCommands) => Effect.Effect<void>;
+  },
 ) {
   const { instanceId, config } = options;
   const host = yield* ProviderHost.ProviderHost;
@@ -825,9 +828,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             delivering = [];
             yield* publishRoster();
           }
-        } else if (type === "available_commands_update")
-          skills = new Set(parseOmpCommands(event).skills.map((s) => s.name));
-        else if (type === "command_output" && ignoredOutputs > 0) {
+        } else if (type === "available_commands_update") {
+          const commands = parseOmpCommands(event);
+          skills = new Set(commands.skills.map((s) => s.name));
+          if (options.onCommands) yield* options.onCommands(cwd, commands);
+        } else if (type === "command_output" && ignoredOutputs > 0) {
           ignoredOutputs -= 1;
           return;
         } else if (
@@ -1466,4 +1471,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
   });
 });
 
-export const OmpAdapterDriver: ProviderAdapterDriver<OmpSettings, OmpAdapterDriverEnv> = { create };
+export const OmpAdapterDriver = { create } satisfies ProviderAdapterDriver<
+  OmpSettings,
+  OmpAdapterDriverEnv
+>;
