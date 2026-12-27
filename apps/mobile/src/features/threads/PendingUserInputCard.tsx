@@ -11,7 +11,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -25,10 +25,18 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { ListSection } from "../../components/ui/ListSection";
 import { cn } from "../../lib/cn";
-import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
-import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import {
+  normalizeNativeMarkdownUrl,
+  resolveMarkdownLinkPresentation,
+} from "../../lib/markdownLinks";
+import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
+import {
+  type MarkdownImageRenderer,
+  SelectableMarkdownText,
+} from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import {
@@ -44,6 +52,7 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
+import { ThreadMarkdownImage, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -96,6 +105,33 @@ function QuestionText(props: {
   const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
+  const [expandedImage, setExpandedImage] = useState<FilePreviewSource | null>(null);
+  const renderImage: MarkdownImageRenderer = (image) => {
+    const media = resolveMobileMarkdownMediaSource(image.href, {
+      threadId: props.threadId,
+      workspaceRoot: props.workspaceRoot,
+      imageEmbed: true,
+    });
+    if (media?.kind !== "image" || media.access === "unavailable") return null;
+    return media.access === "direct" ? (
+      <ThreadMarkdownImageView
+        uri={normalizeNativeMarkdownUrl(media.uri)}
+        sourceKey={media.uri}
+        unavailable={false}
+        alt={image.alt}
+        format={media.mimeType === "image/svg+xml" ? "svg" : undefined}
+        onPressPreview={setExpandedImage}
+      />
+    ) : (
+      <ThreadMarkdownImage
+        environmentId={props.environmentId}
+        resource={media.resource}
+        alt={image.alt}
+        srcFragment={media.srcFragment}
+        onPressPreview={setExpandedImage}
+      />
+    );
+  };
   const openLink = (href: string) => {
     const link = resolveMarkdownLinkPresentation(href);
     if (link.kind !== "file") {
@@ -118,17 +154,21 @@ function QuestionText(props: {
     });
   };
   return (
-    <SelectableMarkdownText
-      markdown={markdown}
-      textStyle={styles.nativeTextStyle}
-      writingDirection={markdownProseDirection(markdown)}
-      // Android's renderer aligns relative to each paragraph's direction.
-      textAlign={
-        Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
-      }
-      onLinkPress={openLink}
-      preserveSoftBreaks={props.preserveSoftBreaks}
-    />
+    <>
+      <SelectableMarkdownText
+        markdown={markdown}
+        textStyle={styles.nativeTextStyle}
+        writingDirection={markdownProseDirection(markdown)}
+        // Android's renderer aligns relative to each paragraph's direction.
+        textAlign={
+          Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
+        }
+        onLinkPress={openLink}
+        renderImage={renderImage}
+        preserveSoftBreaks={props.preserveSoftBreaks}
+      />
+      <FilePreviewModal source={expandedImage} onRequestClose={() => setExpandedImage(null)} />
+    </>
   );
 }
 

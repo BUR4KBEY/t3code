@@ -34,6 +34,10 @@ describe("omp ask forms", () => {
         ["Question 5", "Use TLS"],
       ],
     );
+    assert.deepEqual(
+      form.questions[4]?.options.map((option) => option.label),
+      ["Yes"],
+    );
     assert.deepEqual(form.questions[0]?.options, [
       { label: "Postgres", description: "Postgres", value: "pg", recommended: true },
       { label: "SQLite", description: "SQLite", value: "sqlite" },
@@ -44,6 +48,49 @@ describe("omp ask forms", () => {
     );
     // omp fails the whole call on a value the control does not offer.
     assert.deepEqual(form.data({ q3: "mars", q5: [] }), { features: [] });
+  });
+
+  it("keeps the question when a picture or diagram sits between it and the options", () => {
+    const form = ask(`<form>
+      <p>Which layout?</p><img src="shots/new [2].png" alt="New layout">
+      <label><input type="radio" name="l" value="a"> A</label>
+      <label><input type="radio" name="l" value="b"> B</label>
+      <p>About the flow.</p>
+      <fieldset><legend>Which flow?</legend><pre class="mermaid">graph TD
+  A--&gt;B</pre>
+        <label><input type="radio" name="f" value="a"> A</label>
+        <label><input type="radio" name="f" value="b"> B</label>
+      </fieldset>
+      <img src="data:image/svg+xml,<svg a='1'/>"><input name="n">
+    </form>`);
+    assert.deepEqual(
+      form.questions.map(({ question }) => question),
+      [
+        "Which layout?\n\n![New layout](<shots/new [2].png>)",
+        "About the flow.\n\nWhich flow?\n\n```mermaid\ngraph TD\n  A-->B\n```",
+        "![](<data:image/svg+xml,%3Csvg%20a='1'/%3E>)",
+      ],
+    );
+    assert.deepEqual(
+      ask(`<form><input name="only"></form>`).questions.map(({ question }) => question),
+      ["only"],
+    );
+  });
+
+  it("turns inline SVG into a standalone image, never into markup", () => {
+    const [question] = ask(`<form><svg viewBox="0 0 9 9"><title>Plan</title>
+      <path stroke="var(--border)" d="M0 0"/><text>a&nbsp;b</text></svg><input name="n"></form>`).questions;
+    const [, encoded = ""] =
+      /^!\[Plan\]\(<data:image\/svg\+xml;base64,([\w+/=]+)>\)$/.exec(question?.question ?? "") ??
+      [];
+    const svg = Buffer.from(encoded, "base64").toString();
+    assert.include(svg, 'xmlns="http://www.w3.org/2000/svg"');
+    assert.include(svg, "a&#160;b");
+    assert.notInclude(svg, "var(");
+    const large = ask(
+      `<form><svg><title>Plan</title><text>${"x".repeat(65_536)}</text></svg><input name="n"></form>`,
+    );
+    assert.strictEqual(large.questions[0]?.question, "[Plan]");
   });
 
   it("names matrix options by column and one-per-row options by row", () => {
@@ -72,13 +119,14 @@ describe("omp ask forms", () => {
   it("answers swipe cards with booleans and omits skipped ones", () => {
     const deck = ask(`<form><p>What should I fix?</p><booldeck yes="Fix" no="Ignore">
       <card name="n1"><p>N+1 queries</p></card>
-      <card name="badge"><p>Stale badge</p></card>
+      <card name="badge"><img src="badge.png" alt="Badge"><p>Stale badge</p></card>
       <card name="toast"><p>Slow toast</p></card>
     </booldeck></form>`);
     assert.deepEqual(
       deck.questions[1]?.options.map((option) => option.label),
       ["Fix", "Ignore"],
     );
+    assert.strictEqual(deck.questions[1]?.question, "Stale badge\n\n![Badge](<badge.png>)");
     assert.deepEqual(deck.data({ q1: "true", q2: "false" }), { n1: true, badge: false });
   });
 

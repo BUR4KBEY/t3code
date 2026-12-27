@@ -1,6 +1,8 @@
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
-import { type DefaultTreeAdapterTypes, parseFragment } from "parse5";
+import { generatedMediaEmbed } from "@t3tools/shared/generatedImageMarkdown";
+import * as Base64 from "effect/encoding/Base64";
+import { type DefaultTreeAdapterTypes, parseFragment, serializeOuter } from "parse5";
 
 type Node = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -8,9 +10,16 @@ type Parent = DefaultTreeAdapterTypes.ParentNode;
 
 interface Option {
   readonly value: string;
+  /** Empty when the form gives none. */
   readonly label: string;
   readonly checked: boolean;
   readonly disabled: boolean;
+}
+
+interface Block {
+  readonly text: string;
+  /** A plain line that can ask the question of the field after it, unlike a list or a picture. */
+  readonly asks: boolean;
 }
 
 interface Field {
@@ -18,10 +27,10 @@ interface Field {
   readonly kind: "radio" | "checkbox" | "select" | "text" | "card";
   readonly label: string;
   readonly legend: string;
+  /** Where the legend stands in `context`: ahead of what its fieldset says, after what came before. */
+  readonly legendAt: number;
   /** What the form says around the field, as Markdown. */
-  readonly context: string[];
-  /** Whether the last context block, a plain line right before the field, asks its question. */
-  readonly captioned: boolean;
+  readonly context: Block[];
   readonly options: Option[];
   readonly multiple: boolean;
   required: boolean;
@@ -71,7 +80,10 @@ function rawText(node: Node, markdown: boolean): string {
   if (!isElement(node) || SKIPPED.has(node.tagName) || CONTROLS.has(node.tagName)) return "";
   if (node.tagName === "br") return "\n";
   if (node.tagName === "img") return attribute(node, "alt") ?? "";
-  if (node.tagName === "svg") return attribute(node, "aria-label") ?? "";
+  if (node.tagName === "svg") {
+    const title = node.childNodes.find((child) => isElement(child) && child.tagName === "title");
+    return attribute(node, "aria-label") ?? (title === undefined ? "" : sourceText(title));
+  }
   const inner = node.childNodes.map((child) => rawText(child, markdown)).join("");
   if (markdown && inner.trim() !== "") {
     if (node.tagName === "code") return `\`${inner}\``;
@@ -81,6 +93,53 @@ function rawText(node: Node, markdown: boolean): string {
 }
 
 const textOf = (node: Node, markdown = false) => collapse(rawText(node, markdown));
+
+/** omp tells its model to draw with these theme variables, which an image cannot read. Mid-tones show on any theme. */
+const SVG_COLORS: Record<string, string> = {
+  surface: "none",
+  accent: "#388bfd",
+  success: "#2da44e",
+  warning: "#bf8700",
+  error: "#e5534b",
+  c1: "#388bfd",
+  c2: "#2da44e",
+  c3: "#bf8700",
+  c4: "#e5534b",
+  c5: "#a371f7",
+  c6: "#1b9e9e",
+};
+const SVG_TEXT = "#848d97";
+/** The question is stored and sent to every client, drawing included. */
+const MAX_SVG_BYTES = 64 * 1024;
+
+/** An inline `<svg>` as an image source, empty when too large: model markup never becomes part of the page. */
+function svgSource(svg: Element): string {
+  const has = (name: string) => svg.attrs.some((candidate) => candidate.name === name);
+  const markup = serializeOuter(svg)
+    // The HTML serializer writes an entity XML does not know.
+    .replaceAll("&nbsp;", "&#160;")
+    .replace(/var\(\s*--([\w-]+)[^)]*\)/g, (_, name: string) => SVG_COLORS[name] ?? SVG_TEXT);
+  if (Buffer.byteLength(markup) > MAX_SVG_BYTES) return "";
+  const added = [
+    has("xmlns") ? "" : ' xmlns="http://www.w3.org/2000/svg"',
+    markup.includes("xlink:") && !has("xlink") ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : "",
+    has("color") ? "" : ` color="${SVG_TEXT}"`,
+    has("font-family") ? "" : ' font-family="sans-serif"',
+  ].join("");
+  return `data:image/svg+xml;base64,${Base64.encode(markup.replace("<svg", `<svg${added}`))}`;
+}
+
+function picture(node: Element): string {
+  const alt = textOf(node).replace(/\s+/g, " ");
+  const source = node.tagName === "svg" ? svgSource(node) : (attribute(node, "src") ?? "").trim();
+  if (source === "") {
+    return alt ? `[${alt}]` : node.tagName === "svg" ? "[Picture too large to show]" : "";
+  }
+  // Clients load a path through the asset route their chat images use, relative to the workspace.
+  if (!/^(?:https?|data|file):/i.test(source)) return generatedMediaEmbed(source, alt);
+  const unsafe = /^data:/i.test(source) ? /[<>\s\\&]/g : /[<>\s\\]/g;
+  return `![${alt.replace(/[\\[\]]/g, "\\$&")}](<${source.replace(unsafe, encodeURIComponent)}>)`;
+}
 
 function sourceText(node: Node): string {
   if ("value" in node) return node.value;
@@ -101,21 +160,22 @@ function readFields(root: Parent): Field[] {
       return target !== undefined && controlIds.has(target) ? [[target, label] as const] : [];
     }),
   );
-  let context: string[] = [];
-  let captioned = false;
+  let context: Block[] = [];
   let inline = "";
   let legend = "";
+  let legendAt = 0;
 
   /** Text among or after a field's options joins its context, ahead of the line that asks its question. */
   const surround = (field: Field) => {
-    field.context.splice(field.captioned ? -1 : field.context.length, 0, ...context);
+    field.context.splice(
+      field.context.at(-1)?.asks ? -1 : field.context.length,
+      0,
+      ...context.map(({ text }) => ({ text, asks: false })),
+    );
     context = [];
-    captioned = false;
   };
-  const push = (block: string, asks: boolean) => {
-    if (block === "") return;
-    context.push(block);
-    captioned = asks;
+  const push = (text: string, asks: boolean) => {
+    if (text !== "") context.push({ text, asks });
   };
   const flush = () => {
     push(collapse(inline), true);
@@ -125,8 +185,8 @@ function readFields(root: Parent): Field[] {
     const added: Field = {
       label: "",
       legend,
+      legendAt,
       context,
-      captioned,
       options: [],
       multiple: false,
       required: false,
@@ -136,7 +196,7 @@ function readFields(root: Parent): Field[] {
     };
     fields.push(added);
     context = [];
-    captioned = false;
+    legendAt = 0;
     return added;
   };
 
@@ -189,7 +249,7 @@ function readFields(root: Parent): Field[] {
     group.required ||= required;
     group.options.push({
       value: value ?? "on",
-      label: label || (value ?? name),
+      label,
       checked: attribute(element, "checked") !== undefined,
       disabled: attribute(element, "disabled") !== undefined,
     });
@@ -267,7 +327,12 @@ function readFields(root: Parent): Field[] {
         );
         if (title !== undefined) {
           if (outer !== "") push(textOf(title), true);
-          else legend = textOf(title);
+          else {
+            legend = textOf(title);
+            legendAt = context.length;
+            // The legend asks now, not a line above the fieldset.
+            context = context.map(({ text }) => ({ text, asks: false }));
+          }
         }
         for (const child of node.childNodes) if (child !== title) walk(child);
         flush();
@@ -277,8 +342,14 @@ function readFields(root: Parent): Field[] {
       case "booldeck": {
         flush();
         for (const card of descendants(node, (child) => child.tagName === "card")) {
+          const start = context.length;
           card.childNodes.forEach(walk);
           flush();
+          // The card's first line is its question, even below a picture that would push it out of view.
+          const line = context.findIndex((block, at) => at > start && block.asks);
+          if (line !== -1 && !context[start]?.asks) {
+            context.splice(start, 0, ...context.splice(line, 1));
+          }
           const name = attribute(card, "name") ?? "";
           if (name === "") continue;
           const side = (key: "yes" | "no", fallback: string) => ({
@@ -291,10 +362,15 @@ function readFields(root: Parent): Field[] {
         }
         return;
       }
-      case "pre":
+      case "pre": {
         flush();
-        push(`\`\`\`\n${sourceText(node).replace(/^\n/, "").trimEnd()}\n\`\`\``, false);
+        const classes = [node, ...node.childNodes.filter(isElement)]
+          .map((element) => attribute(element, "class") ?? "")
+          .join(" ");
+        const language = /(?:^|\s)(?:language-)?mermaid(?:\s|$)/i.test(classes) ? "mermaid" : "";
+        push(`\`\`\`${language}\n${sourceText(node).replace(/^\n/, "").trimEnd()}\n\`\`\``, false);
         return;
+      }
       case "table":
         flush();
         table(node);
@@ -312,13 +388,10 @@ function readFields(root: Parent): Field[] {
         );
         return;
       case "img":
-      case "svg": {
+      case "svg":
         flush();
-        const alt = textOf(node);
-        const source = attribute(node, "src") ?? "";
-        push(/^https?:/.test(source) ? `![${alt}](${source})` : alt && `[${alt}]`, false);
+        push(picture(node), false);
         return;
-      }
     }
     if (INLINE.has(tag) || tag === "br") {
       if (hasControls(node)) node.childNodes.forEach(walk);
@@ -341,22 +414,42 @@ function readFields(root: Parent): Field[] {
 const takesOther = (field: Field) =>
   (field.kind === "radio" || field.kind === "checkbox") &&
   field.options.length > 1 &&
-  !field.options.some((option) => /^\s*other\b/i.test(option.label));
+  !field.options.some((option) => /^\s*other\b/i.test(option.label || option.value));
 
-function toQuestion(field: Field, index: number): OrchestrationV2UserInputQuestion {
-  const lone = field.options.length === 1 ? field.options[0]?.label : undefined;
-  const caption = field.captioned || field.kind === "card" ? field.context.at(-1) : undefined;
-  const question = field.label || caption || field.legend || lone || field.name;
-  const context = question === caption ? field.context.slice(0, -1) : field.context;
+const hasText = (field: Field) =>
+  field.label !== "" ||
+  field.legend !== "" ||
+  field.context.length > 0 ||
+  field.options.some((option) => option.label !== "");
+
+function toQuestion(
+  field: Field,
+  index: number,
+  fields: ReadonlyArray<Field>,
+): OrchestrationV2UserInputQuestion {
+  const lone =
+    field.options.length === 1 && (field.kind === "radio" || field.kind === "checkbox")
+      ? field.options[0]
+      : undefined;
+  const asked = field.context.some((block) => block.asks);
+  // A lone option that asks its own question is answered with "Yes", not with its label again.
+  const ownQuestion = asked ? "" : (lone?.label ?? "");
+  const title = field.label || ownQuestion || (asked ? "" : field.legend);
+  const blocks = field.context.map((block) => block.text);
+  blocks.splice(title === field.legend ? field.legendAt : blocks.length, 0, title);
+  const question = blocks.filter(Boolean).join("\n\n");
   const other = takesOther(field);
   return {
     id: `q${index + 1}`,
-    header: (question === field.legend ? "" : field.legend) || `Question ${index + 1}`,
-    question: [...context, question].join("\n\n").trim() || `Question ${index + 1}`,
+    header: (title === field.legend ? "" : field.legend) || `Question ${index + 1}`,
+    question: question || (fields.some(hasText) ? `Question ${index + 1}` : field.name),
     options: field.options
       .filter((option) => !option.disabled)
       .map((option) => {
-        const label = option.label.trim() || option.value.trim() || "No answer";
+        const label =
+          option === lone
+            ? (ownQuestion === "" && option.label) || "Yes"
+            : option.label.trim() || option.value.trim() || "No answer";
         return {
           label,
           description: label,
