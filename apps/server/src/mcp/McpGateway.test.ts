@@ -125,6 +125,10 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
+            if (request.method === "GET") {
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              return response.end("event: message\ndata: {}\n\n");
+            }
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
@@ -577,8 +581,21 @@ it.live("relays a routed session to its upstream with T3's token added only ther
     });
     assert.strictEqual(called.headers.get("content-type"), "text/event-stream");
     const events = yield* Effect.promise(() => called.text());
+    assert.isTrue(events.startsWith("event: message\n"));
     assert.include(events, "notifications/progress");
     assert.include(events, '"text":"done"');
+    // A listener's headers leave with its first bytes, so those do not wait for the server.
+    const listening = yield* Effect.promise(() =>
+      handler(
+        new Request("http://t3.local/mcp/up/logs", {
+          headers: { authorization: "Bearer session-a", "mcp-session-id": "upstream-session" },
+        }),
+      ),
+    );
+    assert.strictEqual(
+      yield* Effect.promise(() => listening.text()),
+      ":\n\nevent: message\ndata: {}\n\n",
+    );
     assert.strictEqual(upstream.hits[1]?.headers["mcp-session-id"], "upstream-session");
 
     // Events arrive as the upstream sends them, before it finishes.

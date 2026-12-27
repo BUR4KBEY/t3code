@@ -48,6 +48,9 @@ const parseCatalog = Schema.decodeUnknownOption(Catalog);
 type Catalog = typeof Catalog.Type;
 const pageKey = (message: Message) => JSON.stringify([message.method, message.params?.cursor]);
 
+/** An SSE comment. Node sends a response's headers with its first bytes, and a listener can stay quiet. */
+export const EVENT_STREAM_OPENING = new TextEncoder().encode(":\n\n");
+
 export function connectStdio(
   child: ReturnType<LaunchedChild.Spawn | typeof SpawnWorker.spawnPiped>,
   push: (message: Message) => void,
@@ -426,7 +429,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       Effect.sync(() => {
         listeners++;
         listened = true;
-        return listen.pipe(
+        return Stream.make(EVENT_STREAM_OPENING).pipe(
+          Stream.concat(listen),
           Stream.ensuring(
             Effect.sync(() => {
               listeners--;
