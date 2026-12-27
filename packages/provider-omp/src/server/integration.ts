@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { FOLDER_NAMES_SOURCE } from "./folderNames.ts";
 import { secretToolSource } from "./secretTool.ts";
 
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -131,6 +132,7 @@ function watchUsage(pi) {
   };
   const opened = (_event, ctx) => {
     if (!track(ctx) || ctx.agent.kind !== "main") return;
+    publishFolderNames(pi.pi, ctx);
     const session = pi.pi.AgentRegistry?.global().get(ctx.agent.id)?.session;
     requests.clear();
     // A resumed session does not know what its earlier subagents spent until this ran.
@@ -181,6 +183,8 @@ function instructionsSource(
   const instructions = ${JSON.stringify(instructions)};
   pi.on("before_agent_start", (event, ctx) => {
     if (ctx.agent.kind !== "main") return;
+    // The prompt can name a saved secret that equals a folder's name.
+    publishFolderNames(pi.pi, ctx);
     // The folders can change while omp runs.
     const added = [instructions, readFileSync(${JSON.stringify(foldersFile)}, "utf8")].filter(Boolean);
     return added.length ? { systemPrompt: [...event.systemPrompt, ...added] } : undefined;
@@ -191,7 +195,7 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   foldersFile: string,
 ) => `import { readFileSync } from "node:fs";
-${USAGE_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, foldersFile)}
 }

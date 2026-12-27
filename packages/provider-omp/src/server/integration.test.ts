@@ -132,6 +132,45 @@ describe("prepareOmpIntegration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("names hidden values from the folder's path and no others", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
+      });
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+      const statuses: Array<string> = [];
+      const values: Record<string, string> = { "$$A1:L$$": "zebra", "$$B2:M$$": "real-Secret" };
+      const obfuscator = {
+        // A value omp cannot tell from the path's text must not be named either.
+        obfuscate: (text: string) => `${text.replace("zebra", "$$$$A1:L$$$$")}$$B2:M$$`,
+        deobfuscate: (code: string) => values[code] ?? code,
+      };
+      extension.default({
+        on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
+          handlers.set(event, handler),
+        pi: { AgentRegistry: { global: () => ({ get: () => ({ session: { obfuscator } }) }) } },
+      });
+      const ctx = {
+        agent: { kind: "main", id: "Main" },
+        cwd: "/work/zebra",
+        ui: { setStatus: (_key: string, text: string) => statuses.push(text) },
+      };
+      handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
+      handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
+      assert.deepEqual(statuses, ['{"A1:L":"zebra"}']);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("asks in modes omp cannot enforce, also without T3 tools", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
