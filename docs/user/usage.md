@@ -14,7 +14,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **History**: Choose **1 year** (**1y** on mobile) to see daily cost or tokens for the last 365 days, including today. Each server keeps scanned usage for 365 days by default. Older history can be filled in if the provider still has it. If both the provider and T3 Code have already removed it, it can't be recovered.
 - **Storage**: T3 Code compresses saved usage. After 90 days it saves most transcript times in 15-minute intervals, keeping exact times where needed for billing. This doesn't change your agent's own files. To change how long a server keeps scanned history, set `usageHistoryRetentionDays` in `<t3-home>/userdata/settings.json` to a positive number of days or `"unlimited"`.
 - **Legacy Grok Build ACP**: Usage history stays visible for instances previously granted usage access.
-- **omp**: Runs through the ACP registry; reads `~/.omp/agent/sessions` and honors the Pi directory variables. When they point omp and Pi at one directory, its sessions count once, under Pi.
+- **omp**: Reads `~/.omp/agent/sessions` and honors the Pi directory variables. When they point omp and Pi at one directory, its sessions count once, under Pi.
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
@@ -32,7 +32,7 @@ On web and desktop, turn on **Session** in **Settings → Appearance → Thread 
 
 - **Open it**: Click the gift in the sidebar, run **Open Wrapped 2026** from the command palette, or type `/wrapped` in the composer. On mobile, it is at the top of **Usage**.
 - **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older T3 Code is read from its threads, so some numbers are missing.
-- **omp**: Wrapped credits prompts to omp when the configured command identifies it. Models still appear under their own names. Removing or repurposing the provider can change how older prompts are counted.
+- **omp**: Wrapped credits prompts to omp, including older threads that ran it over ACP. Models still appear under their own names. Removing or repurposing the provider can change how older prompts are counted.
 - **Other tools**: Wrapped can compare T3 Code with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
 - **Prices** are API-equivalent estimates, not what you paid. The T3 Code total starts when T3 Code began storing token counts. The separate estimate across tools covers the last 365 days including today, like **Usage → 1 year**. The two totals overlap, so don't add them.
 - **Share your year**: The final card shows the annual estimate, up to three public models ranked by cost, processed tokens and estimated cache savings. Partial savings cover only cached input with known rates. Turn off **Show costs** to omit the entire breakdown. Select **Portrait** for a 1080 × 1920 Instagram Story, then save or share the picture.

@@ -154,5 +154,9 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 - **A process started without tools loads no extensions**, so a check misses the skills and commands
   they bring. Only a real session knows them all.
 
-Keep existing ACP Registry instances separate. Their saved session references and driver identity
-are not interchangeable with an `omp` RPC session, even though both read the same usage files.
+The server also lists `acpRegistry_omp`, the instance that ran omp over ACP, as switched off and
+superseded by `omp`. It is computed, never saved, and exists only so that old threads keep their name
+and go on. Those threads store omp's session id where native ones store the session file.
+`supersededBy` is explicit because switching accounts on its own would be wrong for other providers:
+two instances that share history can still bill different accounts. An ACP Registry instance the user
+configured stays separate, and its threads move to `omp` with T3's history.
