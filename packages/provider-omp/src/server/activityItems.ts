@@ -1,4 +1,7 @@
-import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterMcpCallToolResult,
+  ProviderAdapterTurnInput,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import type {
   OrchestrationV2PlanStep,
   OrchestrationV2TurnItem,
@@ -54,6 +57,8 @@ export interface OmpMcpCall {
   readonly tool: string;
   readonly input: unknown;
   readonly output: unknown;
+  /** The whole result, which an app panel gets. */
+  readonly result: ProviderAdapterMcpCallToolResult;
   readonly failed: boolean;
 }
 
@@ -90,9 +95,12 @@ export function ompMcpCall(
   }
   // `tool_call` runs any other T3 tool by name.
   const proxied = server === T3_SERVER && tool === "tool_call" ? str(args, "name") : undefined;
+  const content = field(details, "rawContent");
+  const structuredContent = field(details, "structuredContent");
+  const meta = field(details, "mcpMeta");
   const result = {
-    content: field(details, "rawContent"),
-    structuredContent: field(details, "structuredContent"),
+    content: Array.isArray(content) ? content : [],
+    ...(structuredContent === undefined ? {} : { structuredContent }),
   };
   const output = failed ? { ...result, isError: true } : mcpToolResultOutput(result);
   return {
@@ -104,6 +112,7 @@ export function ompMcpCall(
       server !== T3_SERVER && compactDynamicToolOutput(output)?.[MCP_APP_OUTPUT_KEY] !== undefined
         ? { result: output }
         : output,
+    result: { ...result, ...(meta === undefined ? {} : { _meta: meta }) },
     failed,
   };
 }

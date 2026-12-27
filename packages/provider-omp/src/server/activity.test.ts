@@ -22,7 +22,9 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -68,9 +70,21 @@ const setup = Effect.gen(function* () {
   };
   const events: Array<ProviderAdapterEvent> = [];
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  /** App servers answer once this is open. */
+  const appServer = yield* Deferred.make<void>();
+  const panels = yield* Queue.unbounded<ProviderAdapterEvent>();
   const activity = yield* makeOmpActivity({
     mcpSessions,
     shownPages: new Set(),
+    captureApp: ({ server, tool }) =>
+      Deferred.await(appServer).pipe(
+        Effect.as(
+          server === "board"
+            ? { attachmentId: `${tool}-html`, server, tool, resourceUri: "ui://board/app" }
+            : undefined,
+        ),
+      ),
+    panelScope: yield* Effect.scope,
     input: {
       appThread: AdapterHarness.appThread({ threadId, modelSelection, now }),
       threadId,
@@ -89,6 +103,12 @@ const setup = Effect.gen(function* () {
       Effect.sync(() => {
         expect(isAdapterEvent(event), `invalid ${event.type}`).toBe(true);
         events.push(event);
+        if (
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          mcpAppFromToolItem(event.turnItem) !== undefined
+        )
+          Queue.offerUnsafe(panels, event);
       }),
   });
   /** The last version of every row, as a client ends up showing it. */
@@ -101,7 +121,7 @@ const setup = Effect.gen(function* () {
   };
   const send = (...frames: ReadonlyArray<Record<string, unknown>>) =>
     Effect.forEach(frames, activity.handle, { discard: true });
-  return { activity, events, mcpSessions, rows, send, threadId };
+  return { activity, appServer, events, mcpSessions, panels, rows, send, threadId };
 });
 
 const live = (name: string, body: Effect.Effect<void, never, AdapterHarness.TestServices>) =>
@@ -345,6 +365,43 @@ live(
         "t3.code_html_render completed",
         "mcp:t3_code.send_to_user completed",
       ]);
+    }),
+  ),
+);
+
+live(
+  "adds an app panel to the call that opened it, after the turn when its server is slow",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, appServer, panels, rows, send } = yield* setup;
+      const open = (id: string, command: string) => {
+        const calls = { toolCommands: [toolCommand("open", { n: 1 }, { serverName: "board" })] };
+        return [{ ...bashStart(id), args: { command } }, bashEnd(id, calls)];
+      };
+      yield* send(
+        ...open("c1", `mcp__board_open --title 'a; b' "c | d"`),
+        ...open("c2", `mcp__board_open "$(make)"`),
+        lifecycle("Anna", "started"),
+        ...open("c3", "mcp__board_open").map((event) => child("Anna", event)),
+      );
+      yield* activity.finish("completed");
+      const main = () =>
+        rows().filter((row) => row.threadId === "thread:omp" && row.type !== "subagent");
+      expect(main().map(shown)).toEqual(["command_execution", "command_execution"]);
+      yield* Deferred.succeed(appServer, undefined);
+      // No run listens any more, so the session has to store them.
+      expect(yield* Queue.takeN(panels, 2)).toMatchObject([
+        { sessionScoped: true },
+        { sessionScoped: true },
+      ]);
+      const panel = { attachmentId: "open-html", server: "board", tool: "open" };
+      expect(main().map(shown)).toMatchObject([panel, "command_execution", panel]);
+      expect(main()[0]).toMatchObject({ output: { result: { structuredContent: { n: 1 } } } });
+      expect(
+        rows()
+          .filter((row) => row.threadId !== "thread:omp")
+          .map(shown),
+      ).toEqual(["command_execution"]);
     }),
   ),
 );

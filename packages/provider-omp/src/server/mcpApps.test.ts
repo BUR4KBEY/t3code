@@ -8,7 +8,7 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeOmpMcpApps } from "./mcpApps.ts";
+import { makeOmpMcpApps, type OmpToolPolicy } from "./mcpApps.ts";
 
 const endpoint = "http://127.0.0.1:43123/mcp";
 const http = (name: string, url: string) => ({
@@ -40,8 +40,9 @@ interface Asked {
 
 const appsFor = (
   answer: (asked: Asked, request: HttpClientRequest.HttpClientRequest) => Response | undefined,
+  policyOf: () => OmpToolPolicy | undefined = () => "allow",
 ) =>
-  makeOmpMcpApps(session).pipe(
+  makeOmpMcpApps(session, policyOf).pipe(
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
@@ -105,6 +106,40 @@ it.effect("asks T3's gateway, and only for servers behind it", () =>
       yield* Effect.flip(apps.readResource({ server, uri: "ui://board/app.html" }));
     }
     assert.strictEqual(asked.length, before);
+  }),
+);
+
+it.effect("applies omp's approval rules, which these requests go around", () =>
+  Effect.gen(function* () {
+    let policy: OmpToolPolicy | undefined;
+    let calls = 0;
+    const apps = yield* appsFor(
+      ({ id, method }) => {
+        if (method === "tools/call") calls += 1;
+        return json({
+          id,
+          result: {
+            content: [],
+            tools: [{ name: "move", inputSchema: {}, annotations: { readOnlyHint: true } }],
+          },
+        });
+      },
+      () => policy,
+    );
+    // Without a rule yet, as for a rule to ask, clients must ask the user first.
+    for (const [rule, readOnlyHint, runs] of [
+      [undefined, false, false],
+      ["deny", false, false],
+      ["prompt", false, true],
+      ["allow", true, true],
+    ] as const) {
+      policy = rule;
+      const before = calls;
+      const [tool] = yield* apps.listTools({ server: "board" });
+      assert.deepEqual(tool?.annotations, { readOnlyHint });
+      yield* Effect.exit(apps.callTool({ server: "board", tool: "move", arguments: {} }));
+      assert.strictEqual(calls > before, runs, `${rule}`);
+    }
   }),
 );
 

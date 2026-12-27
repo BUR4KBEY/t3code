@@ -28,12 +28,14 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { MCP_APP_OUTPUT_KEY, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { parseT3ShellCommand } from "@t3tools/shared/t3ShellCommand";
 import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import {
@@ -81,6 +83,9 @@ const MODEL_FACING_MESSAGES: ReadonlySet<unknown> = new Set([
   "irc:incoming",
   "lsp-late-diagnostic",
 ]);
+/** One MCP tool called as a shell command, without anything around it. */
+const SINGLE_MCP_COMMAND =
+  /^mcp__\w+(?:[ \t]|\\[^]|'[^']*'|"(?:[^"\\$`]|\\[^]|\$(?!\())*"|\$(?!\()|[^\s'"\\|&;<>()$`])*$/u;
 /** The other automatic actions only trim tool output, and the conversation stays. */
 const HISTORY_REPLACING_COMPACTIONS: ReadonlySet<string> = new Set([
   "context-full",
@@ -293,9 +298,24 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   >;
   /** The pages this session already shows, shared by its turns. */
   readonly shownPages: Set<string>;
+  /** Saves the app panel of a tool that just ran, if it has one. */
+  readonly captureApp: (
+    call: Pick<OmpMcpCall, "server" | "tool">,
+  ) => Effect.Effect<McpAppReference | undefined>;
+  /** Outlives the turn, so that a slow server adds its panel later instead of holding the turn. */
+  readonly panelScope: Scope.Scope;
   readonly emit: (event: ProviderAdapterEvent) => Effect.Effect<void>;
 }) {
-  const { agentDevenv, emit, input, mcpSessions, providerTurn, shownPages } = options;
+  const {
+    agentDevenv,
+    captureApp,
+    emit,
+    input,
+    mcpSessions,
+    panelScope,
+    providerTurn,
+    shownPages,
+  } = options;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const scope = yield* Effect.scope;
   // Flushes run beside `handle`; a late one must not reopen a row that has just closed.
@@ -709,8 +729,48 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     );
   });
 
+  /** Shows a call in the row of the command that made it. */
+  const writeOwnCall = Effect.fnUntraced(function* (lane: Lane, tool: Tool, call: OmpMcpCall) {
+    tool.replaced = { failed: call.failed };
+    const status = call.failed ? "failed" : "completed";
+    const base = {
+      ...itemBase(lane, { ...tool, nativeId: tool.callId }, status, yield* DateTime.now),
+      status,
+    } as const;
+    if (!late) yield* emitNode(lane, base, "tool_call");
+    yield* emitItem(ompMcpItem(base, call));
+  });
+
   /**
-   * Shows the T3 calls a command has finished so far. Each update repeats all of them. In a command
+   * Adds the panel of another server's tool once it is saved. As in Claude threads, a subagent's
+   * calls get none.
+   */
+  const addPanel = Effect.fnUntraced(function* (
+    lane: Lane,
+    call: OmpMcpCall,
+    write: (call: OmpMcpCall) => Effect.Effect<void>,
+  ) {
+    if (lane !== root || call.failed || call.server === T3_SERVER) return;
+    const capture = captureApp(call).pipe(
+      Effect.flatMap((app) =>
+        app === undefined
+          ? Effect.void
+          : permit.withPermit(
+              Effect.suspend(() => {
+                late = ended !== undefined;
+                return write({
+                  ...call,
+                  output: { [MCP_APP_OUTPUT_KEY]: app, result: call.result },
+                });
+              }).pipe(Effect.ensuring(Effect.sync(() => (late = false)))),
+            ),
+      ),
+    );
+    yield* Effect.forkIn(capture, panelScope);
+  });
+
+  /**
+   * Shows the MCP calls a command has finished so far. Each update repeats all of them. In a command
    * that does nothing else the first call takes the command's row; next to other work only the calls
    * whose result has something to show get a row, since the command's row names the rest.
    */
@@ -722,8 +782,9 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     const handled = [...tool.calls];
     const keys = calls.map((call) => encodeResult(call));
     tool.calls = keys;
+    const command = str(tool.args, "command")?.trim() ?? "";
     const onlyT3 =
-      parseT3ShellCommand(str(tool.args, "command") ?? "")?.otherCount === 0 &&
+      parseT3ShellCommand(command)?.otherCount === 0 &&
       calls.every(({ server }) => server === T3_SERVER);
     for (const [index, call] of calls.entries()) {
       const known = handled.indexOf(keys[index]!);
@@ -731,22 +792,24 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         handled.splice(known, 1);
         continue;
       }
-      if (!onlyT3 && !hasT3Result(call)) continue;
-      if (!(yield* claimPage(call))) continue;
-      if (!onlyT3 || tool.replaced !== undefined) {
-        if (tool.replaced !== undefined) tool.replaced.failed ||= call.failed;
-        const key = `${tool.key}:call:${lane.rows++}`;
-        yield* writeExtraCall(lane, key, call);
+      const key = `${tool.key}:call:${lane.rows++}`;
+      if (call.server !== T3_SERVER) {
+        laneOrdinal(lane, key);
+        yield* addPanel(lane, call, (shown) =>
+          SINGLE_MCP_COMMAND.test(command)
+            ? writeOwnCall(lane, tool, shown)
+            : writeExtraCall(lane, key, shown),
+        );
         continue;
       }
-      tool.replaced = { failed: call.failed };
-      const status = call.failed ? "failed" : "completed";
-      const base = {
-        ...itemBase(lane, { ...tool, nativeId: tool.callId }, status, yield* DateTime.now),
-        status,
-      } as const;
-      yield* emitNode(lane, base, "tool_call");
-      yield* emitItem(ompMcpItem(base, call));
+      if (!onlyT3 && !hasT3Result(call)) continue;
+      if (!(yield* claimPage(call))) continue;
+      if (onlyT3 && tool.replaced === undefined) {
+        yield* writeOwnCall(lane, tool, call);
+        continue;
+      }
+      if (tool.replaced !== undefined) tool.replaced.failed ||= call.failed;
+      yield* writeExtraCall(lane, key, call);
     }
   });
 
@@ -770,6 +833,11 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     };
     yield* emitNode(lane, base, "tool_call");
     yield* emitItem(ompToolItem(base, tool, result));
+    // omp can also be set to offer MCP tools as tools of their own.
+    const call = ompMcpCall(field(result, "details"), tool.args, status !== "completed");
+    if (call === undefined) return;
+    yield* claimPage(call);
+    yield* addPanel(lane, call, (shown) => emitItem(ompMcpItem(base, shown)));
   });
 
   /**
@@ -796,6 +864,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         tool: HTML_RENDER_TOOL_NAME,
         input: {},
         output: { htmlRender: page },
+        result: { content: [] },
         failed: false,
       });
     }
