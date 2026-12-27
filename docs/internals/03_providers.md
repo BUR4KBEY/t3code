@@ -134,7 +134,8 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 - **A steer is read when omp records it as a user message**, long before its `prompt_result`. Frames
   name no prompt there, and the text can be rewritten, so match in send order.
 - **An abort leaves background jobs running**, and RPC has no command to end them. Stop also sends
-  `/jobs kill all`, because T3's Stop ends the thread's background work.
+  `/jobs kill all`, because T3's Stop ends the thread's background work. Neither that nor
+  `/jobs kill <id>` tells the agent that a job is gone.
 - **`switch_session` reports success for a missing file** and opens an empty session. Check the file
   first. omp writes it with the first reply, so an earlier thread has a valid path and no file.
 - **One process at a time writes a session.** Another that opens it goes on in a full copy without
