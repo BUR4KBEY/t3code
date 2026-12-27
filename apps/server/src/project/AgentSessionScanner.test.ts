@@ -1339,6 +1339,110 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect(
+      "imports omp sessions from the instance's profile, without subagents or T3's own",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const ompHome = yield* makeTempDir("t3code-omp-home-");
+          const flatDir = yield* makeTempDir("t3code-omp-flat-");
+          const workspace = yield* makeTempDir("t3code-workspace-");
+          const session = (id: string, title: string, entries: ReadonlyArray<unknown>) =>
+            [
+              { type: "title", v: 1, title, updatedAt: "2026-08-24T10:00:00.000Z", pad: "  " },
+              { type: "session", version: 3, id, cwd: workspace },
+              ...entries,
+            ]
+              .map((entry) => encodeTranscriptRecord(entry))
+              .join("\n");
+          const message = (id: string, parentId: string | null, role: string, text: string) => ({
+            type: "message",
+            id,
+            parentId,
+            message: { role, content: [{ type: "text", text }] },
+          });
+          const profileDir = path.join(ompHome, ".omp", "profiles", "work", "agent", "sessions");
+          yield* writeTranscript({
+            filePath: path.join(profileDir, "-project", "2026-08-24_branched.jsonl"),
+            contents: session("omp-branched", "Named in omp", [
+              {
+                type: "custom_message",
+                customType: "skill-prompt",
+                id: "a1",
+                parentId: null,
+                content: "Expanded skill body",
+                details: { name: "review", prompt: "/skill:review the parser" },
+              },
+              message("a2", "a1", "assistant", "Abandoned answer"),
+              message("b1", "a1", "assistant", "Active answer"),
+              // Usage of the abandoned branch, saved after the active one.
+              { type: "model_usage", id: "a3", parentId: "a2", activeLeafId: "b1" },
+            ]),
+            mtimeMs: nowMs - 60_000,
+          });
+          yield* writeTranscript({
+            filePath: path.join(profileDir, "-project", "2026-08-24_t3.jsonl"),
+            contents: session("omp-t3-acp", "", [
+              message("a1", null, "user", "<t3_code_instructions>\nRules\n</t3_code_instructions>"),
+              message("a2", "a1", "assistant", "Done"),
+            ]),
+            mtimeMs: nowMs - 120_000,
+          });
+          const plain = [
+            message("a1", null, "user", "Fix the flat one"),
+            message("a2", "a1", "assistant", "Fixed"),
+          ];
+          yield* writeTranscript({
+            filePath: path.join(flatDir, "2026-08-24_flat.jsonl"),
+            contents: session("omp-flat", "", plain),
+            mtimeMs: nowMs - 180_000,
+          });
+          yield* writeTranscript({
+            filePath: path.join(flatDir, "2026-08-24_flat", "Explore.jsonl"),
+            contents: session("omp-subagent", "", plain),
+            mtimeMs: nowMs - 180_000,
+          });
+
+          const ompInstance = (launchArgs: string, sessionDir: string) => ({
+            driver: ProviderDriverKind.make("omp"),
+            enabled: true,
+            environment: [
+              { name: "HOME", value: ompHome, sensitive: false },
+              { name: "USERPROFILE", value: ompHome, sensitive: false },
+              { name: "XDG_DATA_HOME", value: "", sensitive: false },
+              { name: "PI_CONFIG_DIR", value: "", sensitive: false },
+              { name: "PI_CODING_AGENT_SESSION_DIR", value: sessionDir, sensitive: false },
+            ],
+            config: { launchArgs },
+          });
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            workspaceRoot: workspace,
+            providerInstances: {
+              [ProviderInstanceId.make("omp")]: ompInstance("--profile work", ""),
+              [ProviderInstanceId.make("omp-flat")]: ompInstance("", flatDir),
+            },
+          });
+
+          expect(
+            threads.map((thread) => [
+              thread.providerInstanceId,
+              thread.providerSessionId,
+              thread.title,
+              thread.messages.map(({ text }) => text),
+            ]),
+          ).toEqual([
+            ["omp", "omp-branched", "Named in omp", ["/skill:review the parser", "Active answer"]],
+            ["omp-flat", "omp-flat", "Fix the flat one", ["Fix the flat one", "Fixed"]],
+          ]);
+        }),
+    );
+
     it.effect("keeps the provider instance that owns a custom session home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
