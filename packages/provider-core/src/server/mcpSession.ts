@@ -18,6 +18,12 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
+/**
+ * Sent with `request_secret` by a client whose agent stands still while it waits: `unlimited` keeps
+ * the card open until the user acts on it. Not a tool argument, or the agent could set it.
+ */
+export const MCP_SECRET_WAIT_HEADER = "t3-secret-wait";
+
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
 export function parseMcpToolExposureMode(

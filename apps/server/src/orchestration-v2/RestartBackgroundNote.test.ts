@@ -28,6 +28,7 @@ import {
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartContinuationBlockReason,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
@@ -57,6 +58,29 @@ const turnFor = (source: OrchestrationV2Run) => ({
   runAttemptId: source.activeAttemptId,
   providerThreadId: source.providerThreadId!,
   status: "completed" as const,
+});
+
+it("resumes a turn cut off at a secret card only when its agent held for the answer", () => {
+  const now = DateTime.makeUnsafe("2026-12-27T08:00:00.000Z");
+  const source = { ...run(1, codexThread), completedAt: now };
+  const reason = (card: object) =>
+    restartContinuationBlockReason(
+      {
+        thread: { archivedAt: null, deletedAt: null, settledOverride: null, snoozedUntil: null },
+        runtimeRequests: [],
+        providerTurns: [],
+        turnItems: [
+          { type: "secret_request", runId: source.id, completedAt: now, ...card },
+        ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>,
+      },
+      source,
+      now,
+      false,
+    );
+  for (const secretStatus of ["pending", "cancelled"]) {
+    assert.equal(reason({ secretStatus }), "secret-request");
+    assert.isUndefined(reason({ secretStatus, untilAnswered: true }));
+  }
 });
 
 it("keeps the note for the provider thread that lost the work across a provider switch", () => {

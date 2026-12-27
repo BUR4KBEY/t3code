@@ -20,6 +20,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { secretToolSource } from "./secretTool.ts";
+
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /**
@@ -189,9 +191,9 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   foldersFile: string,
 ) => `import { readFileSync } from "node:fs";
-${USAGE_SOURCE}
+${USAGE_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
-  watchUsage(pi);${instructionsSource(mcpSession, foldersFile)}
+  watchUsage(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, foldersFile)}
 }
 `;
 

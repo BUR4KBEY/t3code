@@ -288,12 +288,24 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
+    const unanswered = projection.turnItems.flatMap((item) =>
+      item.type === "secret_request" &&
+      item.runId === source.id &&
+      item.untilAnswered === true &&
+      (item.secretStatus === "pending" || item.secretStatus === "cancelled")
+        ? [JSON.stringify(item.label)]
+        : [],
+    );
+    const prompt =
+      unanswered.length === 0
+        ? CONTINUE_PROMPT
+        : `The restart closed your request_secret card (${unanswered.join(", ")}) before the user could answer it. Your next step must be to call request_secret again with the same arguments. Do nothing else before the answer. Then continue where you left off.`;
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
-        : note.settled
+        ? prompt
+        : note.settled && unanswered.length === 0
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${prompt}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",

@@ -757,6 +757,7 @@ export function restartContinuationBlockReason(
     (item) =>
       item.type === "secret_request" &&
       item.runId === source.id &&
+      item.untilAnswered !== true &&
       (item.secretStatus === "pending" ||
         (item.secretStatus === "cancelled" &&
           item.completedAt !== null &&
