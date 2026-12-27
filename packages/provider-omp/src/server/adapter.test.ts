@@ -47,13 +47,20 @@ const promptsOf = (fake: { requestsOf: (type: string) => ReadonlyArray<object> }
 const steerStatuses = (harness: AdapterHarness.AdapterHarness) =>
   harness.eventsOf("steer.updated").map(({ messageId, status }) => [messageId, status]);
 
-const awaitRoster = (harness: AdapterHarness.AdapterHarness, taskIds: ReadonlyArray<string>) =>
+const awaitRoster = (
+  harness: AdapterHarness.AdapterHarness,
+  taskIds: ReadonlyArray<string>,
+  awaited = true,
+) =>
   harness.awaitMatchingEvent(
     (event) =>
       event.type === "provider_thread.updated" &&
       event.providerThread.status === "idle" &&
       JSON.stringify(event.providerThread.pendingBackgroundTasks?.map((task) => task.taskId)) ===
-        JSON.stringify(taskIds),
+        JSON.stringify(taskIds) &&
+      event.providerThread.pendingBackgroundTasks!.every(
+        (task) => (task.awaited === true) === awaited,
+      ),
     `idle roster ${taskIds.join()}`,
   );
 
@@ -95,9 +102,13 @@ describe("OmpAdapter turn completion", () => {
       );
       assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
 
+      yield* awaitRoster(harness, ["job-1"]);
+
       const process = fake.process();
       yield* process.emit(omp.jobEnd("call-1", "job-1", "built"));
-      yield* awaitRoster(harness, []);
+      yield* harness.awaitMatchingEvent(
+        (event) => event.type === "background_work.updated" && !event.pending,
+      );
       const command = harness.turnItems().findLast((item) => item.type === "command_execution");
       assert.deepInclude(command, {
         status: "completed",
@@ -112,14 +123,40 @@ describe("OmpAdapter turn completion", () => {
       assert.equal(offer.notification?.summary, 'Command "make" finished');
       assert.isTrue(yield* isCurrent(offer));
 
+      // The thread waits until omp's next turn has taken over.
+      const roster = () =>
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.awaited);
+      assert.deepEqual(roster(), [true]);
       const wake = yield* thread.startTurn("Background activity", CONTINUATION);
       yield* awaitText(harness, "The job finished");
+      assert.isEmpty(roster());
       assert.lengthOf(harness.terminals(), 1);
       yield* process.endRun();
       assert.equal((yield* wake.awaitTerminal()).status, "completed");
       assert.equal(harness.assistantText(wake), "The job finished");
       assert.deepEqual(promptsOf(fake), ["Run it in the background"]);
       yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("stops waiting for a job omp will not wake up for", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({ onPrompt: yieldToBackground });
+      yield* thread.turn("Run it in the background");
+      const awaitTasks = (awaited: boolean, taskId = "job-1") =>
+        harness.session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [taskId],
+          awaited,
+        });
+      assert.deepEqual(yield* awaitTasks(true, "dev-server"), { matched: [] });
+      assert.deepEqual(yield* awaitTasks(false), { matched: ["job-1"] });
+      yield* awaitRoster(harness, ["job-1"], false);
+      yield* awaitTasks(true);
+
+      yield* fake.process().emit(omp.jobEnd("call-1", "job-1", "killed"), omp.sessionSettled);
+      yield* awaitRoster(harness, []);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
     }),
   );
 
@@ -425,6 +462,7 @@ describe("OmpAdapter usage", () => {
         },
         omp.usage({ agent: "Anna", usage: { usedTokens: 14, cost: spent(0.25) } }),
         lifecycle("completed"),
+        omp.sessionSettled,
       );
       yield* awaitRoster(harness, []);
       const [finished, ...others] = harness.providerTurns();
