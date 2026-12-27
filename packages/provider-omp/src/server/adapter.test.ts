@@ -609,6 +609,129 @@ describe("OmpAdapter stop", () => {
   );
 });
 
+describe("OmpAdapter goals and loops", () => {
+  const goalAt = (status: string, more = {}) => ({
+    objective: "Ship it",
+    status,
+    tokensUsed: 10,
+    timeUsedSeconds: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    ...more,
+  });
+  const updated = (status: string, more = {}) => ({
+    type: "goal_updated",
+    goal: goalAt(status, more),
+  });
+  /** An omp that keeps `live` as its goal and loop, and answers commands without its agent. */
+  const autonomous = (live: { goal: object | null; loop: object | null }) => {
+    const respond: FakeOmpOptions["respond"] = (record) => {
+      const base = { id: record.id, type: "response", command: record.type, success: true };
+      if (record.type === "get_state")
+        return {
+          ...base,
+          data: {
+            sessionFile: "/fake/.omp/agent/sessions/workspace/session-2.jsonl",
+            goal: live.goal && { goal: live.goal },
+            loop: live.loop,
+          },
+        };
+      if (record.type === "goal" && record.op === "pause") live.goal = goalAt("paused");
+      if (record.type === "goal") return { ...base, data: { goal: live.goal } };
+      return /^\/(?:goal (?!set )|loop off)/.test(String(record.message))
+        ? { ...base, data: { agentInvoked: false } }
+        : undefined;
+    };
+    return respond;
+  };
+
+  ompTest("gives the run that continues a goal a turn of its own", () =>
+    Effect.gen(function* () {
+      const live = { goal: null, loop: null };
+      const { fake, harness, offers, thread } = yield* openThread({
+        respond: autonomous(live),
+        // omp starts the next run before it reports the result of the prompt.
+        onPrompt: (_record, process) =>
+          process
+            .emit(updated("active", { tokenBudget: 500 }))
+            .pipe(
+              Effect.andThen(process.say("Step one")),
+              Effect.andThen(process.emit(omp.agentEnd, omp.agentStart)),
+              Effect.andThen(process.say("Step two")),
+            ),
+      });
+      const first = yield* thread.turn("/goal Ship it");
+      assert.equal(first.terminal.status, "completed");
+      assert.equal(harness.assistantText(first.turn), "Step one");
+      assert.deepEqual(promptsOf(fake), ["/goal set Ship it"]);
+      assert.deepInclude(thread.currentProviderThread().goal, {
+        objective: "Ship it",
+        status: "active",
+        tokenBudget: 500,
+      });
+
+      assert.equal((yield* Queue.take(offers)).notification?.summary, "Continuing with the goal");
+      const second = yield* thread.startTurn("Background activity", CONTINUATION);
+      yield* fake.process().emit(updated("complete"));
+      yield* fake.process().endRun();
+      assert.equal((yield* second.awaitTerminal()).status, "completed");
+      assert.equal(harness.assistantText(second), "Step two");
+      assert.equal(thread.currentProviderThread().goal?.status, "complete");
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("Stop ends a loop and pauses a goal", () =>
+    Effect.gen(function* () {
+      const live = { goal: goalAt("active"), loop: { state: "paused" } };
+      const { fake, harness, thread } = yield* openThread({
+        respond: autonomous(live),
+        onPrompt: (_record, process) => process.say("Working"),
+      });
+      const turn = yield* thread.startTurn("Long task");
+      yield* awaitText(harness, "Working");
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.include(promptsOf(fake), "/loop off");
+      assert.lengthOf(fake.requestsOf("goal"), 1);
+      assert.equal(thread.currentProviderThread().goal?.status, "paused");
+    }),
+  );
+
+  ompTest("sends goal commands omp accepts in the state its goal is in", () =>
+    Effect.gen(function* () {
+      const live: Parameters<typeof autonomous>[0] = { goal: null, loop: null };
+      const { fake, thread } = yield* openThread({ respond: autonomous(live) });
+      const sent = Effect.fn(function* (goal: object | null, text: string) {
+        live.goal = goal;
+        const before = fake.requestsOf("goal").length;
+        yield* thread.turn(text);
+        return [
+          ...fake
+            .requestsOf("goal")
+            .slice(before)
+            .map((record) => Reflect.get(record, "op")),
+          promptsOf(fake).at(-1),
+        ];
+      });
+      const paused = goalAt("paused");
+      const active = goalAt("active");
+      assert.deepEqual(yield* sent(null, "/goal"), ["/goal show"]);
+      assert.deepEqual(yield* sent(null, "/goal clear"), ["/goal show"]);
+      assert.deepEqual(yield* sent(paused, "/goal clear"), ["/goal drop"]);
+      assert.deepEqual(yield* sent(active, "/goal pause"), ["/goal pause"]);
+      // T3 stopped the turn to send these, and that paused the goal.
+      assert.deepEqual(yield* sent(paused, "/goal pause"), ["/goal show"]);
+      assert.deepEqual(yield* sent(paused, "/goal budget 900"), ["resume", "/goal budget 900"]);
+      assert.deepEqual(yield* sent(paused, "/goal show it works"), [
+        "drop",
+        "/goal set show it works",
+      ]);
+      assert.deepEqual(yield* sent(paused, "/goal resume"), ["/goal resume"]);
+    }),
+  );
+});
+
 describe("OmpAdapter commands", () => {
   const compacting = () => {
     const state = { isCompacting: false, contextUsage: { tokens: 40, contextWindow: 100 } };

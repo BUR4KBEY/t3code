@@ -247,6 +247,23 @@ function watchApprovals(pi) {
 }
 `;
 
+/**
+ * Outside its terminal omp goes on with a goal by itself only if this setting names RPC. It would also
+ * do so on opening a session with an active goal, such as a fork's copy, so this waits until T3 has
+ * paused that goal or a turn starts. A value the user set stays.
+ */
+const GOALS_SOURCE = `
+function continueGoals(pi) {
+  const setting = registry?.lookup("goal.continuationModes");
+  if (!setting || setting.isConfigured(pi.pi.settings)) return;
+  const enable = () => setting.override(pi.pi.settings, ["rpc"]);
+  pi.on("before_agent_start", enable);
+  pi.on("goal_updated", ({ goal }) => {
+    if (goal?.status !== "active") enable();
+  });
+}
+`;
+
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
@@ -280,11 +297,12 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${MCP_SIGN_IN_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${GOALS_SOURCE}${MCP_SIGN_IN_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);
   watchCalls(pi);
   watchApprovals(pi);
+  continueGoals(pi);
   watchMcpServers(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
