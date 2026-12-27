@@ -42,34 +42,13 @@ File reads and searches never wait for approval. Devin runs commands in T3 Code 
 
 ## omp
 
-Add omp as a local command: executable `omp` (or a wrapper whose name starts with `omp-`) with the
-argument `acp`. T3 Code loads a small extension into omp, so omp's `task` subagents get their own
-cards and read-only child threads with live transcripts. **Stop** cancels a running subagent, and
-stopping the parent turn also cancels the subagents it still has running.
+Use the **oh-my-pi** provider in **Settings → Providers** instead of adding omp here. omp as a local ACP
+command works like any other agent on this page, without its subagents, background jobs, secrets or
+**Fast Mode**.
 
-omp's background jobs (`bash`, `eval`, or a `task` it did not wait for) appear under background
-work, and the thread stays **Working** until they finish. omp does not resume on its own when a job
-ends after its turn, so T3 Code sends it a short follow-up message to read the result. Rarely that
-follow-up arrives after omp already read the result and produces a short turn with nothing new.
-Stopping a subagent also ends the background commands it started. Stopping the parent after its
-turn ends cancels its subagents and suppresses follow-ups. The main agent's own `bash` and `eval`
-jobs keep running unless T3 Code must restart omp because the bridge is unavailable or a prompt
-is still open. Services started with a name keep running without holding the thread. If the
-extension cannot load, cards still appear from what omp reports over ACP, without transcripts
-or **Stop**.
-
-When a provider request fails and omp retries it, the thread shows the error, the attempt number, and
-the wait. It also shows when omp compacts the conversation on its own.
-
-omp can keep secrets such as API keys. Type `@s:` in a message to pick one: omp can use the value, but
-it does not appear in the chat and the model does not see it. If you paste something that looks like a
-known kind of key into a message, T3 Code offers to save it as a secret first. Manage saved secrets in
-**Settings -> Providers -> OMP -> Secrets**. This needs omp's `secrets.enabled` setting to be on or
-`auto`, its default.
-
-omp's skills are in the `$` menu. For models with a faster paid tier, **Fast Mode** is next to the
-thinking level; it is off until you turn it on for a thread. Use it instead of `/fast`, which T3 Code
-can override.
+Threads of a removed omp agent with the instance ID `acpRegistry_omp` continue in oh-my-pi when you
+send a message, on the same model and with their earlier context. Turn on the **oh-my-pi** provider
+first. If omp no longer offers the model, it shows as **Unavailable** and you choose another one.
 
 ## Token usage
 
@@ -77,6 +56,4 @@ T3 Code records per-turn token usage from any ACP agent that returns standard `P
 
 ## Checkpoints
 
-Checkpoint rollback restores workspace files as usual. omp goes back to that point in its own session and keeps its real context, and you can fork an omp thread from an older message the same way. Messages sent before this version of T3 Code cannot be rewound to.
-
-Other ACP agents cannot rewind their own conversation, so their next turn starts a fresh session with the kept conversation history. omp does the same when it cannot rewind.
+Checkpoint rollback restores workspace files as usual. ACP agents cannot rewind their own conversation, so their next turn starts a fresh session with the kept conversation history.

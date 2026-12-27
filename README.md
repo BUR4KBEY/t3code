@@ -26,7 +26,11 @@ Existing threads pick up the indicator on their next message.
 
 ### Native oh-my-pi
 
-In **Settings → Providers**, enable **oh-my-pi** and select it for a new thread. T3 starts `omp` directly. Use the command field for an executable or wrapper, and launch arguments for options such as `--profile work`. Don't add `acp` or `--mode`. Existing ACP threads keep their original provider and history.
+In **Settings → Providers**, enable **oh-my-pi** and select it for a new thread. T3 starts `omp` directly. Use the command field for an executable or wrapper, and launch arguments for options such as `--profile work`. Don't add `acp` or `--mode`.
+
+Threads from when the fork ran omp over ACP, as the `acpRegistry_omp` instance, keep their history, name and icon after that instance is removed. Send a message in one and it continues in native omp, on the same model. omp reopens its own session. If omp no longer has that session, T3 starts a new one with the thread's history. This needs the default `omp` instance to be on, because another omp instance can have a profile with its own sessions. It takes over nothing while your settings still have an `acpRegistry_omp` of their own. The entry is `RETIRED_OMP_INSTANCE_ID` in [`ProviderInstanceRegistryHydration.ts`](./apps/server/src/provider/ProviderInstanceRegistryHydration.ts).
+
+omp added as a local ACP command works like any other ACP agent. The sections below are about native omp.
 
 To sign in, open the provider's page and choose **Sign in**, then a model provider. omp has more providers than the menu shows: **Another provider** finds the rest by name. If you use T3 from another computer or a phone, the browser can end on a `localhost` page that doesn't load. Paste that page's full address into T3 to finish. API keys go into the masked field on the same page, never into a chat. A few sign-ins, such as GitHub Copilot, only work in a terminal, and T3 shows the command to run there. Signing in to another provider keeps the ones you have, and running threads continue.
 
@@ -40,17 +44,17 @@ Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which a
 
 Select **1 year** in [Usage](./docs/user/usage.md) to see daily token counts and costs over the last 365 days. The server now keeps a year of scanned usage by default, compressing the history and saving older transcript times at lower resolution. Existing retention settings still apply.
 
-Enable **Session** in **Settings → Appearance → Thread details** on web or desktop to see context, session cost and the cache window together. With the omp bridge, the card updates after each model reply, even while tools are running, and the cache window uses omp’s own cache lifetime for the model and your retention setting. Cost is the provider’s session total, not subscription credits. When no cache timing is reported, `~` marks an estimate from the last model output: five minutes for Claude or 30 minutes for GPT-6.3 Astra. Reuse isn’t guaranteed.
+Enable **Session** in **Settings → Appearance → Thread details** on web or desktop to see context, session cost and the cache window together. With omp, the card updates after each model reply, even while tools are running, and the cache window uses omp’s own cache lifetime for the model and your retention setting. Cost is the provider’s session total, not subscription credits. When no cache timing is reported, `~` marks an estimate from the last model output: five minutes for Claude or 30 minutes for GPT-6.3 Astra. Reuse isn’t guaranteed.
 
 **Session cost** shows the main agent’s cost followed by subagent spend in parentheses, rounded down to cents. This includes delegated threads and their nested subagents in the same currency without counting provider-native work twice. Older sessions may lack a breakdown.
 
 For totals across threads, the fork adds an `omp` usage provider that reads omp's session files from `~/.omp/agent/sessions`. Each assistant message in those files records its tokens and `cost.total`, so the cost on Usage is omp's own number, not an estimate.
 
-omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. Native omp instances use the dedicated `omp` driver; old ACP Registry instances remain readable through the compatibility path.
+omp writes the same JSONL format as Pi, so the reader is Pi's reader (`packages/provider-pi/src/server/usage.ts`) with a different default directory. omp also honors `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`. If those point omp and Pi at one directory, the sessions count once, under Pi. Native omp instances use the dedicated `omp` driver.
 
-Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the native oh-my-pi instance there. The legacy ACP Registry reader still limits itself to commands named `omp` or `omp-*` (`omp-devenv` included); other ACP Registry agents read nothing.
+Upstream reads an agent's history only for instances you allow under [usage access](./docs/user/usage.md), so allow the native oh-my-pi instance there. An ACP Registry instance is read only when its command is named `omp` or `omp-*`. Threads of the removed `acpRegistry_omp` instance count under omp, once.
 
-Usage distinguishes native omp from legacy ACP Registry agents by driver identity. Hiding omp on web or desktop leaves other agents' limits visible. Subscription limits for native omp come from `omp usage`, with separate bars for each account omp is signed in to; accounts behind a proxy or an API key report none.
+Hiding omp on web or desktop leaves other agents' limits visible. Subscription limits for native omp come from `omp usage`, with separate bars for each account omp is signed in to; accounts behind a proxy or an API key report none.
 
 Upstream status (checked 2026-11-01): no issue, PR, or discussion covers omp usage. The closest are discussions [#27535](https://github.com/pingdotgg/t3code/discussions/27535) (Devin history through the ACP Registry) and [#24407](https://github.com/pingdotgg/t3code/discussions/24407) (Usage for ACP Registry agents in general). Upstream treats a new Usage source as a feature that needs an approved Ideas discussion before a PR. It closed [#26728](https://github.com/pingdotgg/t3code/pull/26728) (ACP plan limits in Usage) on those grounds, and it has closed every omp provider PR (#8985, #10893, and others) because omp is not a supported provider. Propose the general ACP Registry approach in an Ideas discussion before sending this upstream.
 
@@ -70,7 +74,7 @@ The tool lives in `apps/server/src/mcp/toolkits/environment/`, next to `t3_envir
 
 ### Pause agents at a usage threshold
 
-Upstream reacts only when a limit is already hit (auto-resume and snooze after a usage-limit failure). In the fork that also covers omp over ACP: omp passes a provider's 429 on as a generic error, and T3 now reads its `retry-after-ms` as the reset time, so the thread is snoozed and resumed like any other usage-limit failure. The fork can stop agents earlier, so some usage is left for your own work. Turn on **Pause agents at a usage threshold** in Settings → Threads → Usage limits, on web or mobile. It is off by default and set separately on each server. The threshold is the percent of usage left, 20% by default. You can also pick which windows count (session, weekly, monthly, other), whether a provider's accounts are pooled or counted one by one, and which providers and accounts to watch. Nothing picked means all.
+Upstream reacts only when a limit is already hit (auto-resume and snooze after a usage-limit failure). In the fork that also covers omp: T3 reads the `retry-after-ms` in a provider's 429 as the reset time, so the thread is snoozed and resumed like any other usage-limit failure. The fork can stop agents earlier, so some usage is left for your own work. Turn on **Pause agents at a usage threshold** in Settings → Threads → Usage limits, on web or mobile. It is off by default and set separately on each server. The threshold is the percent of usage left, 20% by default. You can also pick which windows count (session, weekly, monthly, other), whether a provider's accounts are pooled or counted one by one, and which providers and accounts to watch. Nothing picked means all.
 
 When a watched window drops from above the threshold to it, the server stops every agent then running on that provider, delegated agents included, and holds their queued messages. This happens once per window: anything you start afterwards runs freely, and it can fire again only after the window resets above the threshold. When the window resets, each stopped thread is continued the way **Resume** would, and its queue is released. A banner in the thread says when it continues and offers **Don't continue automatically**; **Resume** continues it early.
 
@@ -90,60 +94,39 @@ The worker is [`UsageThresholdPauseWorker.ts`](./apps/server/src/orchestration-v
 
 ### omp `ask` cards
 
-omp's `ask` tool sends an HTML form, one `<fieldset>` per question. The generic ACP form mapping showed each legend as the card's small header and "Fill in the form" as every question. The fork's omp mapping in [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts) shows the legend as the question, numbers the questions, and uses the form's intro text as the header when there is one. Options and the typed "Other" answer work as before. The older `qN` / `qN__other` askDialog form is still mapped the same way.
+omp's `ask` tool sends an HTML form, one `<fieldset>` per question. [`askForm.ts`](./packages/provider-omp/src/server/askForm.ts) shows each legend as the question, numbers the questions, and uses the form's intro text as the header when there is one.
 
 A text or number input's `placeholder` shows as the grey placeholder of the answer box, not as the question, and its `value` opens as the answer (for any ACP agent, when the value is valid). A checkbox group with an "Other" box is one step: the typed text is sent beside the checked boxes, and the server splits it back into the `<id>__other` field. That rides on a fork-only question flag, `customAnswerWithSelections`, so Claude, Codex and other multi-selects keep replacing the checked boxes with typed text.
 
 ### omp subagents and background jobs
 
-Native oh-my-pi streams child threads and waits for background results over RPC. A job can wake omp after its first reply, within the same turn. The legacy ACP Registry path keeps the bridge behavior below:
-
 - every child of a `task` call gets its own subagent card with live status, prompt, name, model and result, and a read-only child thread that streams its messages and tool calls
-- **Stop** on a running omp subagent cancels it, and **Stop** on the parent turn also cancels its still-running subagents (ACP cancel alone leaves them running in omp)
-- async `bash` and `eval` jobs appear under background work and keep the thread Working until they finish; T3 does not close an idle omp while they run
-- when a job finishes after omp's turn ended, T3 sends omp a short follow-up message so it reads the result
+- **Stop** on a running omp subagent cancels it, and **Stop** on the thread also ends its other subagents and background jobs
+- async `bash` and `eval` jobs appear under background work. The turn ends when omp has replied, so a new message starts at once; T3 does not close an idle omp while jobs run
+- when a job finishes after omp's turn ended, omp goes on by itself with the result, as a new run in the thread
 
-New instances select the native `oh-my-pi` provider explicitly. The legacy ACP Registry path detects omp by its command name: `omp`, or a wrapper named `omp-*` such as `omp-devenv`.
-
-The legacy ACP path cannot observe omp's post-turn state, so it carries a small bridge extension ([`ompBridgeExtension.ts`](./packages/provider-acp-registry/src/server/ompBridgeExtension.ts)). For each legacy ACP process T3 writes it to a temporary directory next to a Unix socket and launches omp with `--extension <file>` and `T3_OMP_BRIDGE_SOCKET=<socket>`. The extension reports child messages, child tool calls, child ends and the job list over the socket; T3 sends `cancel` back for Stop. The flavor that maps all this onto threads is [`ompAcp.ts`](./packages/provider-acp-registry/src/server/ompAcp.ts). If the extension does not connect, cards still appear from the ACP data, without transcripts or Stop.
-
-Behavior worth knowing:
-
-- A turn whose subagents are still running stays Working after omp's own reply, because only the extension can report them finishing.
-- The follow-up after background work is a separate run in the thread ("N background tasks finished"), not part of the original run.
-- The follow-up is decided from omp's own timing: a job that ends after omp's turn ended gets one. Rarely omp has already picked that result up right after its turn, and the follow-up is one short extra turn with nothing new.
-- Stopping a subagent also cancels its background jobs, including a long `bash` call omp moved to the background after 60s. To keep other subagents running, use **Stop** on that child's card.
-- **Stop** on the parent cancels its subagents even after the turn ends. The thread goes idle. The main agent's own async `bash` and `eval` jobs can finish without waking omp; it reads the results on its next prompt. If the bridge can't send the cancellations or an ACP prompt is still open after the turn, T3 falls back to [upstream's process restart](https://github.com/pingdotgg/t3code/pull/49409), which can end those jobs too.
-- `bash` services started with a name (`name`/`ready`) are not jobs, so they never hold the thread.
-- Only direct children of the main session get cards. Deeper subagents show up as tool rows in their parent's thread.
-- Linux only: the extension talks to T3 over a Unix socket.
-
-Shared changes outside the omp code: the ACP adapter's `extractSubagentUpdate` hook may return several subagents for one tool call, and subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude. The `t3_background_wait` MCP tool works for omp too, which raised `mcpToolListJsonBytes` in `apps/server/src/provider/agentContextBudget.json`.
+`bash` services started with a name (`name`/`ready`) are not jobs, so they never hold the thread. Subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude, and the `t3_background_wait` MCP tool works for omp too.
 
 ### Steering omp without stopping its work
 
-Upstream steers every ACP Registry agent by stopping its turn and sending the steer as a new prompt, which kills the command omp is running. omp 19.8.4 and newer announce native steering in `initialize` (`_meta.steering.supported`), and the fork then sends a steer with omp's `_session/steering` request instead. omp keeps the turn going, moves a running foreground command to the background, and reads the steer at its next step. Images in the steer go along; other attachments go as file paths in the text, as before. If omp answers that no turn is running (the turn ended just before the steer arrived), T3 sends the message as the next turn. Older omp builds keep the stop-and-restart behavior.
+A message sent while omp works goes into the running turn. omp keeps its command running and reads the message at its next step.
 
 ### omp retries, compactions, Fast mode and skills
 
-Upstream ignores what omp reports outside ACP's own updates, so a long provider retry looked like a hang and automatic compactions were invisible. The fork shows both in the thread, adds a **Fast Mode** switch, and lists omp's skills in the `$` menu.
+A long provider retry must not look like a hang, so the thread shows omp's retries and automatic compactions. omp also gets a **Fast Mode** switch, and its skills are in the `$` menu.
 
 - **Retries**: the thread shows the provider's error, the attempt out of omp's maximum, and the wait before the next one.
-- **Compactions**: a compaction that replaces the conversation history gets the same row as in other providers, and T3 resends its own instructions with the next message. omp's lighter passes that only trim old tool output (`shake`, `spotlight`, `smolscan`) get no row. A compaction while the thread is idle gets no row either, but T3 still resends its instructions.
-- **Fast Mode**: the switch next to the thinking level sets omp's priority service tier for that thread, for models that have one. It starts off in every thread and overrides `/fast` whenever T3 applies the thread's model settings, so use the switch instead of the command.
+- **Compactions**: a compaction that replaces the conversation history gets the same row as in other providers. omp's lighter passes that only trim old tool output (`shake`, `spotlight`, `smolscan`) get no row.
+- **Fast Mode**: the switch next to the thinking level sets omp's priority service tier for that thread, for models that have one. It starts off in every thread.
 - **Skills**: `$name` anywhere in a message runs the skill, sent to omp as `/skill:name`. Namespaced skills (`team/name`) stay in the `/` menu.
-
-Fast Mode is temporary. omp has no ACP option for it yet, so the bridge extension sets it. [can1357/oh-my-pi#9080](https://github.com/can1357/oh-my-pi/pull/9080) proposes a native `fast` option; T3 hides its own switch when omp offers that one. omp will offer it only to clients that announce `session.configOptions.boolean`, which T3 does not do yet. When it lands, announce that and delete `withFastMode` and `requestFast` in `ompAcp.ts` and `answerFast` in `ompBridgeExtension.ts`.
 
 ### omp rewind, forks, T3 actions and provider outages
 
-- **Rewind**: **Edit from here** moves omp's own session back to that message, so it keeps its real context. Before, T3 started a fresh omp session and replayed the conversation as text. That is still the fallback when omp cannot rewind, for example for messages sent before this change.
+- **Rewind**: **Edit from here** moves omp's own session back to that message, so it keeps its real context.
 - **Fork from an older message**: works the same way. omp copies its session, and T3 rewinds the copy.
 - **T3 actions**: omp calls T3's tools through its shell. Those rows now say what they do ("Read pull request #45") instead of showing the command. A script that mostly does other work, or that failed, keeps its command.
 - **Less clutter**: successful `todo` calls get no row, because the thread already shows the task list. Neither do `wait` calls, unless the wait returned a finished job's result.
 - **Provider outages**: when omp gives up because its provider is down (502, 503, 504, 529, "server is overloaded", or a reply that broke off), T3 sends "Continue where you left off." after 3 minutes, then waits 10, 30, 60 and 120 minutes between further tries. After the fifth failed try the thread shows that T3 stopped. Refusals, unknown models and threads you stopped are left alone. It is on by default: **Settings → Threads → Continue after provider outages**.
-
-The rewind goes through the bridge extension, because ACP has no request for it.
 
 ### omp saved secrets
 
@@ -160,9 +143,9 @@ T3 passes the value to `omp secrets` on stdin and keeps only names and lifetime 
 
 ### omp hidden folder names
 
-With `secrets.enabled: on`, omp swaps every secret value for a placeholder such as `$$7SYDKS32RNG1:L$$` before the model sees it, and its terminal swaps the value back when it draws. Over ACP the placeholder stays. omp treats the value of any environment variable that looks like a credential, and any password inside a connection URL, as a secret. So a project whose dev password is its own name lost its folder name in every path, which broke file links.
+With `secrets.enabled: on`, omp swaps every secret value for a placeholder such as `$$7SYDKS32RNG1:L$$` before the model sees it, and its terminal swaps the value back when it draws. Other clients get the placeholder. omp treats the value of any environment variable that looks like a credential, and any password inside a connection URL, as a secret. So a project whose dev password is its own name lost its folder name in every path, which broke file links.
 
-The bridge extension now tells T3 which placeholders stand for part of the thread's own folder path, and T3 puts only those names back, in messages, tool rows, approvals, questions and subagent threads. T3 already shows that path. Any other value stays a placeholder, because T3 stores what it shows and syncs it to your other devices. Messages from before this change keep their placeholders.
+T3's omp extension finds which placeholders stand for part of the thread's own folder path, and T3 puts only those names back, in messages, tool rows, approvals, questions and subagent threads. T3 already shows that path. Any other value stays a placeholder, because T3 stores what it shows and syncs it to your other devices. Messages from before this change keep their placeholders.
 
 ### Cite text in Markdown files
 
@@ -183,7 +166,7 @@ T3 shows an `html_render` page only from a tool item it recognizes as that call.
 Behavior worth knowing:
 
 - Such a page appears after the agent's reply, not where the call ran.
-- It covers every ACP agent (ACP Registry including omp, fx, Grok, Kiro, Antigravity). Codex, Claude and OpenCode call T3's tools natively and never had the gap.
+- It covers every ACP agent (ACP Registry agents, fx, Grok, Kiro, Antigravity) and native omp. Codex, Claude and OpenCode call T3's tools natively and never had the gap.
 - `send_to_user` through an unrecognized call is still not shown.
 
 The change is `takeHtmlRenders` in [`McpProviderSessions.ts`](./packages/provider-core/src/server/McpProviderSessions.ts) and the turn-end step in `finalizeTurn` in [`adapter.ts`](./packages/provider-acp/src/server/adapter.ts).
