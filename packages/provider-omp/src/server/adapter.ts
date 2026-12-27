@@ -100,6 +100,10 @@ const recordsUserPrompt = (event: Frame) => {
     : str(message, "customType") === "skill-prompt" && attribution === "user";
 };
 
+/** omp writes a session's file once the session holds a reply. */
+const hasReply = (messages: ReadonlyArray<{ readonly role: string }>) =>
+  messages.some(({ role }) => role === "assistant");
+
 /** The run T3 starts to show what omp already did by itself. */
 const isContinuation = ({ message }: Adapter.ProviderAdapterTurnInput) =>
   message.createdBy === "agent" && message.creationSource === "provider";
@@ -423,7 +427,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           ...thread,
           status: broken ? "error" : "idle",
           nativeThreadRef,
-          nativeConversationHeadRef: branch?.leaf ? nativeRef(branch.leaf) : null,
+          // Unset until omp writes the file, so a lost file can be told from an unwritten one.
+          nativeConversationHeadRef:
+            branch?.leaf && (thread.nativeConversationHeadRef || hasReply(branch.messages))
+              ? nativeRef(branch.leaf)
+              : null,
         });
         yield* updateSession(failure || broken ? "error" : "ready", failure?.message ?? null);
         const base = {
@@ -619,7 +627,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const register = Effect.fn("Omp.register")(function* (
         id: ThreadId,
         existing?: Thread,
-        forceNew = false,
+        { forceNew = false, mustExist = input.requireExistingSession === true } = {},
       ) {
         if (active) return yield* protocolError("Cannot change an active omp session");
         const requested =
@@ -627,14 +635,21 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         if (forceNew || (!requested && loaded && loaded.appThreadId !== id)) {
           liveFile = str(yield* transition({ type: "new_session" }), "sessionFile");
         } else if (requested && requested !== liveFile) {
+          // omp opens a missing file as a new, empty session without saying so.
+          if (
+            (mustExist || existing?.nativeConversationHeadRef) &&
+            !(yield* fs.exists(requested).pipe(Effect.orElseSucceed(() => false)))
+          )
+            return yield* protocolError(`The omp session file is gone: ${requested}`);
           liveFile = str(yield* switchTo(requested), "sessionFile");
         }
         if (!liveFile) return yield* protocolError("omp returned no session file");
         const thread = existing ?? (yield* freshThread(id, liveFile));
-        const head =
+        const branch =
           requested && !thread.nativeConversationHeadRef && !forceNew
-            ? (yield* readBranch(connection)).leaf
-            : null;
+            ? yield* readBranch(connection)
+            : undefined;
+        const head = branch && hasReply(branch.messages) ? branch.leaf : null;
         loaded = {
           ...thread,
           providerSessionId,
@@ -805,14 +820,16 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           () => !settled || wake !== null || lingering.size > 0,
         ),
         ensureThread: ({ threadId: id, existingProviderThread, forceNewNativeThread }) =>
-          register(id, existingProviderThread, forceNewNativeThread).pipe(
+          register(id, existingProviderThread, { forceNew: forceNewNativeThread }).pipe(
             lock.withPermit,
             Effect.mapError((cause) =>
               cause._tag === "OmpRpcError" ? asProtocolError(cause) : cause,
             ),
           ),
-        resumeThread: ({ providerThread, threadId: id }) =>
-          register(id ?? providerThread.appThreadId ?? threadId, providerThread).pipe(
+        resumeThread: ({ providerThread, threadId: id, importedNativeSession }) =>
+          register(id ?? providerThread.appThreadId ?? threadId, providerThread, {
+            mustExist: importedNativeSession || input.requireExistingSession,
+          }).pipe(
             lock.withPermit,
             Effect.mapError(
               (cause) =>
