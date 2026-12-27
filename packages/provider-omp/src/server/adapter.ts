@@ -2,6 +2,7 @@ import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type {
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
@@ -281,6 +282,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let wake: { readonly frames: Array<Frame> } | null = null;
       /** Background work that ended since the last turn, to name in the next continuation. */
       let ended: Array<BackgroundWorkReport> = [];
+      /** The last work that ended after its turn, until omp wakes up with the result. */
+      let delivering: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
+      /** What the agent said about its running work, by task id. */
+      const marks = new Map<string, { awaited: boolean; needsUserAction: boolean }>();
       /** False while omp works, or will on its own once a job reports. */
       let settled = true;
       let ignoredOutputs = 0;
@@ -319,8 +324,18 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         session = { ...session, status, lastError, updatedAt: yield* DateTime.now };
         yield* emit({ type: "provider_session.updated", driver, providerSession: session });
       });
-      const roster = () =>
+      const running = () =>
         [...lingering].flatMap(({ activity }) => activity.pendingBackgroundTasks());
+      /** omp goes on by itself with the result of all of these, for as long as it has not settled. */
+      const roster = () =>
+        [...running(), ...delivering].map((task) => {
+          const mark = marks.get(task.taskId);
+          return {
+            ...task,
+            ...((mark?.awaited ?? (!settled || wake !== null)) ? { awaited: true as const } : {}),
+            ...(mark?.needsUserAction ? { needsUserAction: true as const } : {}),
+          };
+        });
       const updateThread = Effect.fn("Omp.updateThread")(function* (
         thread: Thread,
         sessionScoped = false,
@@ -382,11 +397,26 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const publishRoster = Effect.fnUntraced(function* () {
         if (!loaded) return;
         const tasks = roster();
-        const running = new Set(tasks.map(({ taskId }) => taskId));
         const previous = loaded.pendingBackgroundTasks ?? [];
-        const gone = previous.filter(({ taskId }) => !running.has(taskId));
-        if (gone.length === 0 && tasks.length === previous.length) return;
-        // A running turn reads the result itself, so no later wake is about it.
+        if (
+          tasks.length !== previous.length ||
+          tasks.some(
+            ({ taskId, awaited, needsUserAction }, index) =>
+              taskId !== previous[index]?.taskId ||
+              awaited !== previous[index].awaited ||
+              needsUserAction !== previous[index].needsUserAction,
+          )
+        )
+          yield* updateThread(loaded);
+      });
+      /** Follows the work of finished turns. A running turn reads a result itself. */
+      const publishEnded = Effect.fnUntraced(function* () {
+        const live = new Set([...running(), ...delivering].map(({ taskId }) => taskId));
+        const gone = (loaded?.pendingBackgroundTasks ?? []).filter(
+          ({ taskId }) => !live.has(taskId),
+        );
+        for (const { taskId } of gone) marks.delete(taskId);
+        if (!active && !settled && !roster().some(({ awaited }) => awaited)) delivering = gone;
         for (const task of active ? [] : gone)
           ended.push(
             task.kind === "subagent"
@@ -402,11 +432,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
                   outcome: "unknown",
                 },
           );
-        yield* updateThread(loaded);
+        yield* publishRoster();
       });
       const endBackground = Effect.fn("Omp.endBackground")(function* (
         status: "cancelled" | "interrupted",
       ) {
+        delivering = [];
         for (const turn of lingering) {
           yield* turn.activity.stopBackground(status);
           yield* releaseIfDone(turn);
@@ -688,7 +719,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           (frame) => frame["type"] === "agent_start" || yields(frame),
         );
         wake = null;
-        return edge?.["type"] === "agent_start" ? abort().pipe(Effect.ignore) : Effect.void;
+        delivering = [];
+        return (edge?.["type"] === "agent_start" ? abort().pipe(Effect.ignore) : Effect.void).pipe(
+          Effect.andThen(publishRoster()),
+        );
       });
       const startWake = Effect.fn("Omp.startWake")(function* (event: Frame) {
         // No thread could show this run.
@@ -739,7 +773,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           }
           yield* releaseIfDone(turn);
         }
-        if (owned) yield* publishRoster();
+        if (owned) yield* publishEnded();
         return owned;
       });
 
@@ -783,8 +817,14 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const handle = Effect.fnUntraced(function* (event: Frame) {
         const type = event["type"];
         if (type === "agent_start") settled = false;
-        else if (type === "session_settled") settled = true;
-        else if (type === "available_commands_update")
+        else if (type === "session_settled") {
+          settled = true;
+          // Nothing wakes omp any more. A wake it already had still waits for its turn.
+          if (!wake) {
+            delivering = [];
+            yield* publishRoster();
+          }
+        } else if (type === "available_commands_update")
           skills = new Set(parseOmpCommands(event).skills.map((s) => s.name));
         else if (type === "command_output" && ignoredOutputs > 0) {
           ignoredOutputs -= 1;
@@ -1059,6 +1099,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             Effect.provideService(IdAllocator.IdAllocatorV2, ids),
           );
           const held = wake;
+          delivering = [];
           const current: ActiveTurn = {
             input: turnInput,
             turn,
@@ -1259,6 +1300,22 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             yield* Effect.suspend(() =>
               active === current ? connection.terminate : Effect.void,
             ).pipe(Effect.delay("5 seconds"), Effect.forkIn(current.scope));
+        }, lock.withPermit),
+        awaitBackgroundTasks: Effect.fn("Omp.awaitBackgroundTasks")(function* ({
+          taskIds,
+          awaited,
+          needsUserAction,
+        }) {
+          const listed = new Set(
+            [...running(), ...(active?.activity.pendingBackgroundTasks() ?? [])].map(
+              ({ taskId }) => taskId,
+            ),
+          );
+          const matched = [...new Set(taskIds)].filter((taskId) => listed.has(taskId));
+          for (const taskId of matched)
+            marks.set(taskId, { awaited, needsUserAction: awaited && needsUserAction === true });
+          yield* publishRoster();
+          return { matched };
         }, lock.withPermit),
         stopSubagent: Effect.fn("Omp.stopSubagent")(function* ({ nativeTaskId }) {
           const result = yield* connection.request({
