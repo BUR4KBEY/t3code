@@ -1499,13 +1499,19 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     failure: () => root.failure,
     ordinal: (nativeItemId) => laneOrdinal(root, nativeItemId),
     pendingBackgroundTasks: () => [
-      ...[...root.jobs.values()].map((tool) => ({
-        taskId: tool.jobId ?? tool.callId,
-        itemId: tool.itemId,
-        kind: "command" as const,
-        command: str(tool.args, tool.name === "eval" ? "code" : "command") ?? "",
-        ...(tool.intent?.trim() ? { description: tool.intent.trim() } : {}),
-      })),
+      ...[...root.jobs.values()].map((tool) => {
+        const command = str(tool.args, tool.name === "eval" ? "code" : "command") ?? "";
+        const label = tool.name === "eval" ? str(tool.args, "title") : command;
+        const description = tool.intent?.trim() || label?.trim();
+        return {
+          taskId: tool.jobId ?? tool.callId,
+          itemId: tool.itemId,
+          nativeItemId: tool.callId,
+          kind: "command" as const,
+          command,
+          ...(description ? { description } : {}),
+        };
+      }),
       ...[...agents.values()]
         .filter((agent) => isOrchestrationV2WorkActive(agent.status))
         .map((agent) => ({
