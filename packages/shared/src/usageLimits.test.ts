@@ -1245,6 +1245,30 @@ describe("/usage-limits", () => {
     expect(report?.notices).toEqual([]);
   });
 
+  it("shows only the limits of the model's provider, or all while that is unknown", () => {
+    const several = provider({
+      usageLimits: {
+        ...limits,
+        windows: [
+          { ...window, id: "a", providerIds: ["anthropic"] },
+          { ...window, id: "b", providerIds: ["openai-codex"] },
+          { ...window, id: "c" },
+        ],
+      },
+    });
+    const shown = (model: string | null) =>
+      collectProviderUsageLimits(
+        several.instanceId,
+        [several],
+        [],
+        now,
+        model,
+      )?.accounts[0]?.limits.windows.map(({ id }) => id);
+    expect(shown("anthropic/claude-opus-5-5")).toEqual(["a", "c"]);
+    expect(shown("default")).toEqual(["a", "b", "c"]);
+    expect(shown(null)).toEqual(["a", "b", "c"]);
+  });
+
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
     expect(
       collectProviderUsageLimits(selected.instanceId, [provider({})], sources, now)?.accounts.map(
