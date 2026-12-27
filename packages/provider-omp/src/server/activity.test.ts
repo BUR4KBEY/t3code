@@ -132,6 +132,25 @@ const lifecycle = (id: string, status: string) => ({
 });
 const child = (id: string, event: object) => ({ type: "subagent_event", payload: { id, event } });
 
+/** `states` by subagent id, as omp lists them on the call and on every later update. */
+const taskCall = (type: "update" | "end", states: Record<string, string>) => ({
+  type: `tool_execution_${type}`,
+  toolCallId: "t1",
+  toolName: "task",
+  isError: false,
+  [type === "end" ? "result" : "partialResult"]: {
+    content: text("Spawned"),
+    details: {
+      async: { state: "running", jobId: "Anna", type: "task" },
+      progress: Object.entries(states).map(([id, status]) => ({
+        id,
+        status,
+        assignment: `Do ${id}`,
+      })),
+    },
+  },
+});
+
 live(
   "ends streamed text on the final message, which can hold blocks that were never streamed",
   Effect.scoped(
@@ -266,6 +285,59 @@ live(
       }
       expect([...open.values()]).not.toContain("running");
       expect(activity.runningSubagents.size).toBe(0);
+      expect(events.at(-1)).toMatchObject({ type: "background_work.updated", pending: false });
+    }),
+  ),
+);
+
+live(
+  "shows subagents that start, or are dropped from the queue, after their turn",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, events, rows, send } = yield* setup;
+      const cards = () =>
+        rows().flatMap((row) => (row.type === "subagent" ? [[row.title, row.status]] : []));
+      yield* send(
+        { type: "tool_execution_start", toolCallId: "t1", toolName: "task", args: {} },
+        taskCall("end", { Anna: "pending", Bob: "pending" }),
+      );
+      yield* activity.finish("completed");
+      expect(cards()).toEqual([
+        ["Anna", "pending"],
+        ["Bob", "pending"],
+      ]);
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "background_work.updated", pending: true }),
+      );
+
+      const started = lifecycle("Anna", "started");
+      expect(activity.owns(started)).toBe(true);
+      expect(activity.owns(lifecycle("Zoe", "started"))).toBe(false);
+      yield* send(started);
+      // Anna's own queue has no frames after her end.
+      yield* send(
+        child("Anna", {
+          type: "tool_execution_start",
+          toolCallId: "t2",
+          toolName: "task",
+          args: {},
+        }),
+        child("Anna", { ...taskCall("end", { "Anna.Eve": "pending" }), toolCallId: "t2" }),
+      );
+      const dropped = taskCall("update", { Anna: "running", Bob: "aborted" });
+      expect(activity.owns(dropped)).toBe(true);
+      yield* send(dropped);
+      expect(activity.owns(dropped)).toBe(false);
+      expect(activity.pendingBackgroundTasks().map(({ taskId }) => taskId)).toEqual([
+        "Anna",
+        "Anna.Eve",
+      ]);
+      yield* send(lifecycle("Anna", "aborted"));
+      expect(cards().map(([, status]) => status)).toEqual([
+        "interrupted",
+        "interrupted",
+        "interrupted",
+      ]);
       expect(events.at(-1)).toMatchObject({ type: "background_work.updated", pending: false });
     }),
   ),
