@@ -153,6 +153,11 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 - **omp runs MCP tools inside its bash**, which goes on without a slow answer after a minute and later
   ends the call. A tool that waits for the user must be one of T3's extension tools. While it waits,
   omp still refreshes its prompt cache with model requests unless the extension stops that.
+- **omp leaves plan mode whenever it opens a transcript**, without a frame that says so. The saved
+  thread remembers a `/plan` the user typed, and a turn starts only once omp is back in plan mode.
+  Plan mode that T3 turned on for the thread's own mode is not saved: that mode asks for it again.
+- **A plan file holds the real values of hidden secrets**, and so does the title of its approval.
+  Only omp's own filter can hide them, so T3's extension reads the plan.
 - **omp hides values that match a secret**, also when that is the project's folder name. Codes that
   stand for a part of the thread's path are put back where frames enter. Never restore any other:
   T3 stores and syncs what it shows.
