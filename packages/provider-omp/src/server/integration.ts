@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { FOLDER_NAMES_SOURCE } from "./folderNames.ts";
+import { MCP_SIGN_IN_SOURCE } from "./mcpSignIn.ts";
 import { secretToolSource } from "./secretTool.ts";
 
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -279,11 +280,12 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${MCP_SIGN_IN_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);
   watchCalls(pi);
-  watchApprovals(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
+  watchApprovals(pi);
+  watchMcpServers(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
 
