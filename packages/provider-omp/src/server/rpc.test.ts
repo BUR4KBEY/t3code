@@ -48,6 +48,27 @@ it("reassembles split UTF-8 and preserves frame order across stdout reads", () =
   assert.deepEqual(decode(stream.subarray(11)), [event, { type: "session_settled" }]);
 });
 
+it("shows only the hidden values that T3's extension names as folder names", () => {
+  const decode = makeOmpDecoder();
+  const read = (...frames: ReadonlyArray<unknown>) =>
+    decode(Buffer.from(frames.map((frame) => `${JSON.stringify(frame)}\n`).join("")));
+  const output = {
+    type: "tool_execution_end",
+    result: { content: [{ type: "text", text: "/work/$$FOLDER1:L$$ $$KEY2:M$$" }] },
+  };
+  assert.deepEqual(read(output), [output]);
+  const names = {
+    type: "extension_ui_request",
+    method: "setStatus",
+    statusKey: "t3-folder-names",
+    statusText: JSON.stringify({ "FOLDER1:L": 'my "app"' }),
+  };
+  assert.deepEqual(read(names, output, names, output), [
+    { ...output, result: { content: [{ type: "text", text: '/work/my "app" $$KEY2:M$$' }] } },
+    { ...output, result: { content: [{ type: "text", text: '/work/my "app" $$KEY2:M$$' }] } },
+  ]);
+});
+
 it("rejects interleaving, missing bytes and oversized reassembly before delivering a terminal", () => {
   const first = {
     type: "rpc_chunk",

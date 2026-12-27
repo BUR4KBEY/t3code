@@ -8,7 +8,9 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-type Frame = Record<string, unknown>;
+import { makeFolderNames } from "./folderNames.ts";
+
+export type Frame = Record<string, unknown>;
 export const field = (input: unknown, key: string): unknown =>
   Predicate.isObject(input) ? input[key] : undefined;
 export function str(input: unknown, key: string) {
@@ -43,15 +45,16 @@ const parse = (json: string): Frame => {
 /** v2 chunks are consecutive physical lines of one UTF-8 JSON object, not independent events. */
 export function makeOmpDecoder() {
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  const folderNames = makeFolderNames();
   let partial = "";
   let pending:
     | { id: string; next: number; count: number; buffer: Buffer; offset: number }
     | undefined;
   function accept(line: string): Frame | undefined {
-    const frame = parse(line);
+    const frame = parse(folderNames.restore(line));
     if (frame["type"] !== "rpc_chunk") {
       if (pending) throw new Error("Interrupted omp frame");
-      return frame;
+      return folderNames.learn(frame) ? undefined : frame;
     }
     const id = str(frame, "chunkId");
     const size = num(frame, "byteLength");
@@ -89,7 +92,9 @@ export function makeOmpDecoder() {
     if (++part.next < count) return undefined;
     pending = undefined;
     if (part.offset !== size) throw new Error("Incomplete omp frame");
-    return parse(new TextDecoder("utf-8", { fatal: true }).decode(part.buffer));
+    return parse(
+      folderNames.restore(new TextDecoder("utf-8", { fatal: true }).decode(part.buffer)),
+    );
   }
   return (chunk: Uint8Array) => {
     const frames: Frame[] = [];
