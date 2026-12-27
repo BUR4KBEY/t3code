@@ -1090,9 +1090,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           };
           if (turnInput.onPromptOffer) yield* turnInput.onPromptOffer;
           const turnScope = yield* Scope.fork(scope);
+          const agentDevenv = readAgentDevenv(connection.pid);
           const activity = yield* makeOmpActivity({
             input: turnInput,
             providerTurn: turn,
+            agentDevenv,
             emit,
           }).pipe(
             Effect.provideService(Scope.Scope, turnScope),
@@ -1130,7 +1132,6 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           }
           active = current;
           wake = null;
-          const agentDevenv = readAgentDevenv(connection.pid);
           yield* updateTurn(current);
           yield* updateThread({
             ...thread,
