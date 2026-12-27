@@ -8,6 +8,8 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 
 import { isLocalEditorFileHref, rewriteMarkdownFileUriHref } from "../../markdown-links";
 
+const INLINE_IMAGE = /^data:image\/(?:svg\+xml|png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i;
+
 // react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
 const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
 function safeUrl(value: string): string {
@@ -26,7 +28,9 @@ function safeUrl(value: string): string {
 }
 
 /** The URL ChatMarkdown may load or open for `href`, empty for an unsafe protocol. */
-export function markdownUrlTransform(href: string) {
+export function markdownUrlTransform(href: string, key?: string, node?: { tagName: string }) {
+  // An `<img>` runs no script and loads nothing else, unlike a link that opens the same document.
+  if (key === "src" && node?.tagName === "img" && INLINE_IMAGE.test(href)) return href;
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;

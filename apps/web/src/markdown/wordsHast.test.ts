@@ -1,6 +1,8 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
+import { transformMarkdownUrls } from "../components/chat/markdownRenderer";
+import { markdownUrlTransform } from "../components/chat/markdownUrlTransform";
 import {
   escapeAsterisksOutsideMath,
   markdownMathRanges,
@@ -691,6 +693,25 @@ describe("wordsHast", () => {
       expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
     },
   );
+
+  it("lets a data: URL reach only an image, and only as a base64 picture", () => {
+    const rendered = (markdown: string) => {
+      const tree = wordsHast(markdown, ASSISTANT);
+      transformMarkdownUrls(tree, markdownUrlTransform);
+      return toHtml(tree);
+    };
+    const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    expect(rendered(`![a](${svg})`)).toContain(`src="${svg}"`);
+    for (const blocked of [
+      "![a](data:text/html;base64,PHN2Zy8+)",
+      "![a](data:image/svg+xml,%3Csvg/%3E)",
+      `[a](${svg})`,
+      `<a href="${svg}">a</a>`,
+      `<img src="a.png" data-dark-src="${svg}" data-local-src="data:text/html,a">`,
+    ]) {
+      expect(rendered(blocked)).not.toContain("data:");
+    }
+  });
 
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(
