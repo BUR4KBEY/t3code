@@ -506,7 +506,10 @@ live(
         lifecycle("Anna", "started"),
         {
           type: "subagent_progress",
-          payload: { assignment: "Find it", progress: { id: "Anna", lastIntent: "Reading" } },
+          payload: {
+            assignment: "Find it",
+            progress: { id: "Anna", lastIntent: "Reading", resolvedModel: "acme/one:high" },
+          },
         },
         child("Anna", assistantEnd(text("Looking"))),
         child("Anna", bashStart("c1")),
@@ -518,6 +521,17 @@ live(
         event.type === "app_thread.created" ? [event.appThread] : [],
       );
       expect(threads[1]?.lineage.parentThreadId).toBe(threads[0]?.id);
+      // Clients name the model and its level apart.
+      expect(
+        events.findLast(
+          (event) => event.type === "subagent.updated" && event.subagent.title === "Anna work",
+        ),
+      ).toMatchObject({
+        subagent: {
+          model: "acme/one",
+          modelSelection: { model: "acme/one", options: [{ id: "thinking", value: "high" }] },
+        },
+      });
       expect(rows().flatMap((row) => (row.threadId === threads[0]?.id ? [row.type] : []))).toEqual([
         "user_message",
         "assistant_message",
