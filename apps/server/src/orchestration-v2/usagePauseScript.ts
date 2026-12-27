@@ -20,6 +20,8 @@ export interface ScriptUsageWindow {
   readonly resetsAt: string | null;
   /** CLIProxyAPI routing priority, or null when the account is not on a hub. */
   readonly priority: number | null;
+  /** The model providers this limit is for, when it is not for every model of the agent. */
+  readonly providerIds?: ReadonlyArray<string>;
 }
 
 export interface ScriptRun {
@@ -113,6 +115,7 @@ export function scriptUsage(
               usedPercent: used,
               resetsAt: window.resetsAt ?? null,
               priority: priorities.get(account.id) ?? null,
+              ...(window.providerIds === undefined ? {} : { providerIds: window.providerIds }),
             };
           }),
     ),
