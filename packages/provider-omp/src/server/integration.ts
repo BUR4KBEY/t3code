@@ -10,7 +10,11 @@ import {
   T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
   t3OrchestrationSystemPrompt,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  buildWorkspaceInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -154,27 +158,40 @@ function watchUsage(pi) {
 }
 `;
 
-function instructionsSource(mcpSession: McpProviderSessionConfig): string {
-  const instructions = [
-    t3OrchestrationSystemPrompt(
-      true,
-      mcpSession.capabilities?.has("device") === true,
-      mcpSession.capabilities?.has("preview") === true || mcpSession.browserToolsAvailable,
-    ),
-    T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
-    PULL_REQUEST_LINKING_INSTRUCTIONS,
-  ].join("\n\n");
+function instructionsSource(
+  mcpSession: McpProviderSessionConfig | undefined,
+  foldersFile: string,
+): string {
+  const instructions =
+    mcpSession === undefined
+      ? ""
+      : [
+          t3OrchestrationSystemPrompt(
+            true,
+            mcpSession.capabilities?.has("device") === true,
+            mcpSession.capabilities?.has("preview") === true || mcpSession.browserToolsAvailable,
+          ),
+          T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+          PULL_REQUEST_LINKING_INSTRUCTIONS,
+        ].join("\n\n");
   // omp also loads this into every subagent session; only the thread's own agent orchestrates.
   return `
   const instructions = ${JSON.stringify(instructions)};
-  pi.on("before_agent_start", (event, ctx) =>
-    ctx.agent.kind === "main" ? { systemPrompt: [...event.systemPrompt, instructions] } : undefined,
-  );`;
+  pi.on("before_agent_start", (event, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    // The folders can change while omp runs.
+    const added = [instructions, readFileSync(${JSON.stringify(foldersFile)}, "utf8")].filter(Boolean);
+    return added.length ? { systemPrompt: [...event.systemPrompt, ...added] } : undefined;
+  });`;
 }
 
-const extensionSource = (mcpSession: McpProviderSessionConfig | undefined) => `${USAGE_SOURCE}
+const extensionSource = (
+  mcpSession: McpProviderSessionConfig | undefined,
+  foldersFile: string,
+) => `import { readFileSync } from "node:fs";
+${USAGE_SOURCE}
 export default function t3Code(pi) {
-  watchUsage(pi);${mcpSession === undefined ? "" : instructionsSource(mcpSession)}
+  watchUsage(pi);${instructionsSource(mcpSession, foldersFile)}
 }
 `;
 
@@ -231,15 +248,18 @@ function mcpConfig(mcpSession: McpProviderSessionConfig, env: NodeJS.ProcessEnv)
 }
 
 /**
- * The arguments and environment that give one omp process its thread's permission mode, usage
- * reports, T3 tools and instructions. Append `args` after the user's own. The mode is fixed for the
- * life of the process.
+ * The arguments and environment that give one omp process its thread's permission mode, folders,
+ * usage reports, T3 tools and instructions. Append `args` after the user's own. The mode is fixed for
+ * the life of the process; `writeFolders` updates the folder list omp's agent is told from its next
+ * run on.
  */
 export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function* (input: {
   readonly cacheDir: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | null | undefined;
   readonly runtimeMode: RuntimeMode;
+  /** The thread's folders. */
+  readonly folders: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">;
 }) {
   const mcpSession = input.mcpSession ?? undefined;
   const env = { ...withAgentDeviceEnvironment(input.environment, mcpSession) };
@@ -261,10 +281,22 @@ export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function
     "package.json",
     encodeConfig({ name: "t3-code", type: "module", omp: { extensions: ["./index.js"] } }),
   );
-  yield* write("index.js", extensionSource(mcpSession));
+  const writeFolders = (folders: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">) =>
+    write("folders.txt", buildWorkspaceInstructions(folders));
+  yield* writeFolders(input.folders);
+  yield* write("index.js", extensionSource(mcpSession, path.join(directory, "folders.txt")));
   if (mcpSession !== undefined) yield* write(".mcp.json", encodeConfig(mcpConfig(mcpSession, env)));
   return {
-    args: ["--approval-mode", APPROVAL_MODES[input.runtimeMode], "--extension", directory],
+    args: [
+      "--approval-mode",
+      APPROVAL_MODES[input.runtimeMode],
+      // Loads each folder's AGENTS.md and names it to subagents too. It grants nothing: omp's
+      // permission modes judge the tool, never the path.
+      ...(input.folders.workspace?.extraRoots ?? []).flatMap((root) => ["--add-dir", root]),
+      "--extension",
+      directory,
+    ],
     env,
+    writeFolders,
   };
 });

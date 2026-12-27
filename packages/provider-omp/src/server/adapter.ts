@@ -197,6 +197,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         environment,
         mcpSession,
         runtimeMode: runtimePolicy.runtimeMode,
+        folders: runtimePolicy,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -259,6 +260,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       /** False while omp works, or will on its own once a job reports. */
       let settled = true;
       let ignoredOutputs = 0;
+      /** The extra folders T3 gave the open session. */
+      let folders = runtimePolicy.workspace?.extraRoots ?? [];
       let loaded: Thread | undefined;
       let skills: Set<string> | undefined;
       let sequence = 0;
@@ -372,6 +375,19 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
       let liveFile: string | undefined;
       const state = () => connection.request({ type: "get_state" });
+      const silently = (message: string) =>
+        Effect.suspend(() => {
+          ignoredOutputs += 1;
+          return connection.request({ type: "prompt", message });
+        });
+      const setFolders = Effect.fn("Omp.setFolders")(function* (
+        next: ReadonlyArray<string>,
+        held: ReadonlyArray<string>,
+      ) {
+        for (const root of held) if (!next.includes(root)) yield* silently(`/remove-dir "${root}"`);
+        for (const root of next) if (!held.includes(root)) yield* silently(`/add-dir "${root}"`);
+        folders = next;
+      });
       const transition = Effect.fn("Omp.transition")(function* (record: Frame) {
         const result = yield* connection.request(record);
         if (field(result, "cancelled") !== false || field(result, "aborted") === true)
@@ -384,6 +400,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           wake = null;
           yield* endBackground("cancelled");
           yield* publishRoster();
+          // `--add-dir` reaches only the session omp started with.
+          yield* setFolders(folders, []);
         }
         return yield* state();
       });
@@ -788,7 +806,20 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           // A fork or a missed history read can leave a nonempty session without a saved head.
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
-          if (!continuation) yield* applyOmpModel(connection, turnInput.modelSelection, baseline);
+          if (!continuation) {
+            yield* applyOmpModel(connection, turnInput.modelSelection, baseline);
+            yield* integration.writeFolders(turnInput.runtimePolicy);
+            const next = turnInput.runtimePolicy.workspace?.extraRoots ?? [];
+            // omp refuses this during a run of its own; the next turn tries again.
+            if (
+              next.join("\n") !== folders.join("\n") &&
+              field(yield* state(), "isStreaming") === false
+            ) {
+              yield* setFolders(next, folders);
+              // omp holds the change back while its prompt cache is warm, unless told to reload.
+              yield* silently("/reload");
+            }
+          }
           const startedAt = yield* DateTime.now;
           const synthetic = `${thread.id}:attempt:${turnInput.attemptId}`;
           const turn: OrchestrationV2ProviderTurn = {

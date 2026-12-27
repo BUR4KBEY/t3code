@@ -46,6 +46,7 @@ describe("prepareOmpIntegration", () => {
             environment: { PATH: "/usr/bin", T3_ACP_MCP_AUTHORIZATION: "Bearer parent-token" },
             mcpSession,
             runtimeMode: "approval-required",
+            folders: { cwd: "/work/app" },
           });
           const extension = args.at(-1) ?? "";
           assert.deepEqual(args, ["--approval-mode", "always-ask", "--extension", extension]);
@@ -73,6 +74,7 @@ describe("prepareOmpIntegration", () => {
         environment: {},
         mcpSession: null,
         runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
       });
       const extension: {
         default: (pi: unknown) => void;
@@ -138,10 +140,43 @@ describe("prepareOmpIntegration", () => {
         environment: {},
         mcpSession: null,
         runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
       });
       assert.deepEqual(args.slice(0, 2), ["--approval-mode", "always-ask"]);
       assert.isFalse(yield* fs.exists(`${args.at(-1)}/.mcp.json`));
-      assert.notInclude(yield* fs.readFileString(`${args.at(-1)}/index.js`), "before_agent_start");
+      assert.strictEqual(yield* fs.readFileString(`${args.at(-1)}/folders.txt`), "");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("tells the agent about the thread's folders, also without T3 tools", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto-accept-edits",
+        folders: {
+          cwd: "/work/app",
+          workspace: {
+            folders: [{ name: "API", path: "/work/api", isGitRepository: true }],
+            extraRoots: ["/work/api"],
+          },
+        },
+      });
+      const extension = args.at(-1) ?? "";
+      assert.deepEqual(args.slice(0, -1), [
+        "--approval-mode",
+        "write",
+        "--add-dir",
+        "/work/api",
+        "--extension",
+      ]);
+      assert.include(
+        yield* fs.readFileString(`${extension}/folders.txt`),
+        "- API (Git repository): /work/api",
+      );
+      assert.isFalse(yield* fs.exists(`${extension}/.mcp.json`));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
