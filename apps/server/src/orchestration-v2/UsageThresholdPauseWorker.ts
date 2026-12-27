@@ -1,6 +1,7 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
+  ServerProviderUsageWindow,
   UsageLimitSourceSnapshot,
   UsageLimitsReport,
 } from "@t3tools/contracts/providerUsageLimits";
@@ -20,22 +21,33 @@ import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import {
-  hubAccountKey,
-  runUsagePauseScript,
-  scriptUsage,
-  type ScriptUsageWindow,
-} from "./usagePauseScript.ts";
+import { hubAccountKey, runUsagePauseScript, scriptUsage } from "./usagePauseScript.ts";
 
 /** Floor between hub re-reads a script asks for; the usage endpoint answers 429 when hit often. */
 const HUB_READ_FLOOR_MS = 75_000;
 
-export interface UsageReading {
+/** The models a limit is for; one that names none is for every model of its agent. */
+type LimitScope = Pick<ServerProviderUsageWindow, "providerIds" | "modelIds">;
+
+export interface UsageReading extends LimitScope {
   readonly key: string;
   readonly driver: ProviderDriverKind;
   readonly label: string;
   readonly remainingPercent: number;
   readonly resetsAt: string | null;
+}
+
+/**
+ * The windows that pool together. Codex window ids name slots, so its accounts pool by kind, as the
+ * Usage page does. An agent with several model providers lists each account's windows under their own
+ * ids, so there equal scope and length mark the same allowance.
+ */
+function poolKey(driver: ProviderDriverKind, window: ServerProviderUsageWindow): string {
+  const { id, kind, modelIds, providerIds, windowDurationMins } = window;
+  if (driver === "codex") return `${driver}:${kind}:`;
+  return providerIds?.length && modelIds?.length !== 0 && windowDurationMins !== undefined
+    ? JSON.stringify([driver, kind, providerIds, modelIds, windowDurationMins])
+    : `${driver}:${kind}:${id}`;
 }
 
 /** One reading per account window, or per pooled window of a provider's accounts. */
@@ -55,19 +67,19 @@ export function usageReadings(
         label: window.label,
         remainingPercent: 100 - Math.max(0, Math.min(100, window.usedPercent)),
         resetsAt: window.resetsAt ?? null,
+        ...(window.providerIds === undefined ? {} : { providerIds: window.providerIds }),
+        ...(window.modelIds === undefined ? {} : { modelIds: window.modelIds }),
       };
-      // Codex window ids name slots, so its accounts pool by kind, as the Usage page does.
       const key =
         settings.aggregation === "perAccount"
           ? `${account.id}:${window.id}`
-          : `${account.driver}:${window.kind}:${account.driver === "codex" ? "" : window.id}`;
+          : poolKey(account.driver, window);
       members.set(key, [...(members.get(key) ?? []), { key, ...reading }]);
     }
   }
   return [...members].map(([key, group]) => ({
+    ...group[0]!,
     key,
-    driver: group[0]!.driver,
-    label: group[0]!.label,
     remainingPercent: group.reduce((sum, m) => sum + m.remainingPercent, 0) / group.length,
     // The pool regains capacity at its first member's reset.
     resetsAt: group.reduce<string | null>(
@@ -99,31 +111,27 @@ export function thresholdCrossings(
   return crossed;
 }
 
-/** Continue after the latest reset among a provider's crossed windows, or never if none is known. */
-export function resumeAtByDriver(
-  crossings: ReadonlyArray<UsageReading>,
-): ReadonlyMap<ProviderDriverKind, UsageReading & { readonly resumeAt: string | null }> {
-  const byDriver = new Map<
-    ProviderDriverKind,
-    UsageReading & { readonly resumeAt: string | null }
-  >();
+type StoppingCrossing = UsageReading & { readonly resumeAt: string | null };
+
+/** Continue after the latest reset among the crossed windows, or never if one is unknown. */
+function mergeCrossings(crossings: ReadonlyArray<UsageReading>): StoppingCrossing | undefined {
+  let merged: StoppingCrossing | undefined;
   for (const crossing of crossings) {
-    const previous = byDriver.get(crossing.driver);
     const resumeAt =
-      previous === undefined
+      merged === undefined
         ? crossing.resetsAt
-        : previous.resumeAt === null || crossing.resetsAt === null
+        : merged.resumeAt === null || crossing.resetsAt === null
           ? null
-          : Date.parse(previous.resumeAt) >= Date.parse(crossing.resetsAt)
-            ? previous.resumeAt
+          : Date.parse(merged.resumeAt) >= Date.parse(crossing.resetsAt)
+            ? merged.resumeAt
             : crossing.resetsAt;
     const lowest =
-      previous === undefined || crossing.remainingPercent < previous.remainingPercent
+      merged === undefined || crossing.remainingPercent < merged.remainingPercent
         ? crossing
-        : previous;
-    byDriver.set(crossing.driver, { ...lowest, resumeAt });
+        : merged;
+    merged = { ...lowest, resumeAt };
   }
-  return byDriver;
+  return merged;
 }
 
 const MODEL_VENDOR_DRIVERS: Readonly<Record<string, ProviderDriverKind>> = {
@@ -131,32 +139,55 @@ const MODEL_VENDOR_DRIVERS: Readonly<Record<string, ProviderDriverKind>> = {
   openai: ProviderDriverKind.make("codex"),
 };
 
-/**
- * The crossing that stops a run. Wrapper drivers such as ACP agents report no usage of their own,
- * so a "vendor/model" id falls back to the vendor's subscription limits.
- */
-function crossingForRun<T>(
-  byDriver: ReadonlyMap<ProviderDriverKind, T>,
-  driver: ProviderDriverKind | undefined,
-  model: string | null,
-): T | undefined {
-  const own = driver === undefined ? undefined : byDriver.get(driver);
-  if (own !== undefined) return own;
-  const vendor = model?.split("/", 2);
-  const vendorDriver = vendor?.length === 2 ? MODEL_VENDOR_DRIVERS[vendor[0]!] : undefined;
-  return vendorDriver === undefined ? undefined : byDriver.get(vendorDriver);
+/** The `vendor` of a "vendor/model" id. */
+function modelVendor(model: string | null): string | undefined {
+  const parts = model?.split("/", 2);
+  return parts?.length === 2 ? parts[0] : undefined;
 }
 
-/** The reset of the provider's tightest window, which is what most likely made the script stop. */
+/** Whether a limit names this model or its vendor. */
+function limitNames({ modelIds, providerIds }: LimitScope, model: string | null): boolean {
+  if (modelIds?.length) return model !== null && modelIds.includes(model);
+  const vendor = modelVendor(model);
+  return vendor !== undefined && providerIds?.includes(vendor) === true;
+}
+
+const limitCovers = (scope: LimitScope, model: string | null): boolean =>
+  (!scope.modelIds?.length && !scope.providerIds?.length) || limitNames(scope, model);
+
+/**
+ * The crossing that stops a run. An agent that reports no limit for the model's vendor, such as an
+ * ACP agent, falls back to that vendor's own subscription limits.
+ */
+export function crossingForRun(
+  crossings: ReadonlyArray<UsageReading>,
+  provider: Pick<ServerProvider, "driver" | "usageLimits"> | undefined,
+  model: string | null,
+): StoppingCrossing | undefined {
+  const own = mergeCrossings(
+    crossings.filter(
+      (crossing) => crossing.driver === provider?.driver && limitCovers(crossing, model),
+    ),
+  );
+  if (own || provider?.usageLimits?.windows.some((window) => limitNames(window, model))) return own;
+  const vendorDriver = MODEL_VENDOR_DRIVERS[modelVendor(model) ?? ""];
+  return vendorDriver === undefined
+    ? undefined
+    : mergeCrossings(crossings.filter((crossing) => crossing.driver === vendorDriver));
+}
+
+/** The reset of the run's tightest window, which is what most likely made the script stop. */
 function defaultResumeAt(
-  usage: ReadonlyArray<ScriptUsageWindow>,
+  reports: ReadonlyArray<UsageLimitsReport>,
   driver: ProviderDriverKind | undefined,
+  model: string | null,
 ): string | null {
-  let tightest: ScriptUsageWindow | undefined;
-  for (const window of usage) {
-    if (window.provider !== driver) continue;
-    if (tightest === undefined || window.remainingPercent < tightest.remainingPercent) {
-      tightest = window;
+  let tightest: ServerProviderUsageWindow | undefined;
+  for (const account of reports.flatMap((report) => report.accounts)) {
+    if (account.driver !== driver || limitsNotice(account.limits) !== null) continue;
+    for (const window of account.limits.windows) {
+      if (!limitCovers(window, model)) continue;
+      if (tightest === undefined || window.usedPercent > tightest.usedPercent) tightest = window;
     }
   }
   return tightest?.resetsAt ?? null;
@@ -220,10 +251,9 @@ const makeSweep = Effect.gen(function* () {
     crossings: ReadonlyArray<UsageReading>,
     threshold: number,
   ) {
-    const byDriver = resumeAtByDriver(crossings);
-    const driverOf = new Map(providers.map((provider) => [provider.instanceId, provider.driver]));
+    const providerOf = new Map(providers.map((provider) => [provider.instanceId, provider]));
     for (const run of yield* projections.listLiveRuns()) {
-      const crossing = crossingForRun(byDriver, driverOf.get(run.providerInstanceId), run.model);
+      const crossing = crossingForRun(crossings, providerOf.get(run.providerInstanceId), run.model);
       if (crossing === undefined) continue;
       yield* stopRun(
         run,
@@ -327,7 +357,7 @@ const makeSweep = Effect.gen(function* () {
       if (run === undefined) continue;
       const resumeAt =
         stop.resumeAt === undefined
-          ? defaultResumeAt(usage, driverOf.get(run.providerInstanceId))
+          ? defaultResumeAt(reports, driverOf.get(run.providerInstanceId), run.model)
           : stop.resumeAt;
       yield* stopRun(
         run,

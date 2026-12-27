@@ -26,11 +26,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageThresholdPauseWorker from "./UsageThresholdPauseWorker.ts";
-import {
-  resumeAtByDriver,
-  thresholdCrossings,
-  usageReadings,
-} from "./UsageThresholdPauseWorker.ts";
+import { crossingForRun, thresholdCrossings, usageReadings } from "./UsageThresholdPauseWorker.ts";
 import { runUsagePauseScript, type ScriptRun } from "./usagePauseScript.ts";
 
 const settings = (
@@ -49,6 +45,18 @@ const settings = (
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
+const omp = ProviderDriverKind.make("omp");
+
+/** One account's session window, as an agent with several model providers reports it. */
+const ompWindow = (vendor: string, name: string, usedPercent: number, modelIds?: string[]) => ({
+  id: `${vendor}/5h/${name}`,
+  kind: "session" as const,
+  label: `${vendor} · 5h · ${name}`,
+  providerIds: [vendor],
+  ...(modelIds === undefined ? {} : { modelIds }),
+  usedPercent,
+  windowDurationMins: 300,
+});
 
 const account = (
   id: string,
@@ -115,6 +123,29 @@ describe("usageReadings", () => {
       ["b:five_hour"],
     );
   });
+
+  it("pools one agent's accounts per model provider", () => {
+    const readings = usageReadings(settings(), [
+      report({
+        ...account("omp", omp, []),
+        limits: {
+          checkedAt: "2026-11-16T10:00:00.000Z",
+          windows: [
+            ompWindow("anthropic", "a", 90),
+            ompWindow("anthropic", "b", 50),
+            ompWindow("openai-codex", "a", 95),
+          ],
+        },
+      }),
+    ]);
+    assert.deepStrictEqual(
+      readings.map(({ providerIds, remainingPercent }) => [providerIds, remainingPercent]),
+      [
+        [["anthropic"], 30],
+        [["openai-codex"], 5],
+      ],
+    );
+  });
 });
 
 describe("thresholdCrossings", () => {
@@ -140,23 +171,52 @@ describe("thresholdCrossings", () => {
   });
 });
 
-describe("resumeAtByDriver", () => {
+describe("crossingForRun", () => {
+  const crossing = (resetsAt: string | null) => ({
+    key: resetsAt ?? "none",
+    driver: claude,
+    label: "5h",
+    remainingPercent: 10,
+    resetsAt,
+  });
+
   it("continues after the latest crossed reset, and never when one is unknown", () => {
-    const crossing = (resetsAt: string | null) => ({
-      key: resetsAt ?? "none",
-      driver: claude,
-      label: "5h",
-      remainingPercent: 10,
-      resetsAt,
+    const resumeAt = (...resets: ReadonlyArray<string | null>) =>
+      crossingForRun(resets.map(crossing), { driver: claude }, "claude-opus-5-5")?.resumeAt;
+    assert.equal(resumeAt("2026-11-16T11:00:00Z", "2026-11-20T00:00:00Z"), "2026-11-20T00:00:00Z");
+    assert.isNull(resumeAt("2026-11-16T11:00:00Z", null));
+  });
+
+  it("stops only the models a crossed limit is for", () => {
+    const provider = {
+      driver: omp,
+      usageLimits: {
+        checkedAt: "2026-11-16T10:00:00.000Z",
+        windows: [ompWindow("anthropic", "a", 10), ompWindow("openai-codex", "a", 95)],
+      },
+    };
+    const own = (vendor: string, modelIds?: string[]) => ({
+      ...crossing(null),
+      driver: omp,
+      label: vendor,
+      providerIds: [vendor],
+      ...(modelIds === undefined ? {} : { modelIds }),
     });
+    const label = (crossed: Parameters<typeof crossingForRun>[0], model: string) =>
+      crossingForRun(crossed, provider, model)?.label;
+    const spentCodex = [own("openai-codex")];
+    assert.equal(label(spentCodex, "openai-codex/gpt-6-codex"), "openai-codex");
+    assert.isUndefined(label(spentCodex, "anthropic/claude-opus-5-5"));
+    // "default" could be any provider's model.
+    assert.isUndefined(label(spentCodex, "default"));
+    const spentOpus = [own("anthropic", ["anthropic/claude-opus-5-5"])];
+    assert.equal(label(spentOpus, "anthropic/claude-opus-5-5"), "anthropic");
+    assert.isUndefined(label(spentOpus, "anthropic/claude-sonnet-5-5"));
+    // It has its own Anthropic account with room, so T3's Claude login says nothing about it.
+    assert.isUndefined(label([crossing(null)], "anthropic/claude-opus-5-5"));
     assert.equal(
-      resumeAtByDriver([crossing("2026-11-16T11:00:00Z"), crossing("2026-11-20T00:00:00Z")]).get(
-        claude,
-      )?.resumeAt,
-      "2026-11-20T00:00:00Z",
-    );
-    assert.isNull(
-      resumeAtByDriver([crossing("2026-11-16T11:00:00Z"), crossing(null)]).get(claude)?.resumeAt,
+      crossingForRun([crossing(null)], { driver: omp }, "anthropic/claude-opus-5-5")?.label,
+      "5h",
     );
   });
 });
