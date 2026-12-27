@@ -3,6 +3,7 @@ import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
+import { onCurrentInstance } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
   CommandId,
   EnvironmentId,
@@ -148,13 +149,13 @@ export function resolveQueuedThreadSettings(
   message: QueuedThreadMessage,
   thread: ThreadSettingsSnapshot,
   providers: ReadonlyArray<
-    Pick<ServerProvider, "instanceId" | "showInteractionModeToggle"> & {
+    Pick<ServerProvider, "instanceId" | "showInteractionModeToggle" | "supersededBy"> & {
       readonly driver?: ServerProvider["driver"];
       readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const selection = message.modelSelection ?? thread.modelSelection;
+  const selection = onCurrentInstance(message.modelSelection ?? thread.modelSelection, providers);
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   return {
     modelSelection:

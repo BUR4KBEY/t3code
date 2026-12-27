@@ -3483,7 +3483,7 @@ const make = Effect.gen(function* () {
       const providers = withWorkspaceModels(
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
-      );
+      ).filter((provider) => provider.supersededBy === undefined);
       const inherited = parent?.thread.modelSelection;
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)

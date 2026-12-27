@@ -1,3 +1,4 @@
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   defaultProviderContinuationIdentity,
@@ -40,7 +41,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { OmpSettings } from "../settings.ts";
+import { OmpSettings, RETIRED_OMP_INSTANCE_ID } from "../settings.ts";
 import type { OmpAdapterDriverEnv } from "./adapter.ts";
 import { makeOmpAuth } from "./auth.ts";
 import { OMP_PROVIDER, OmpProviderCapabilities } from "./capabilities.ts";
@@ -74,6 +75,7 @@ const withInstanceIdentity =
     readonly displayName: string | undefined;
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
+    readonly supersededBy: ProviderInstance["instanceId"] | undefined;
   }) =>
   (snapshot: ServerProviderDraft): ServerProvider => ({
     ...snapshot,
@@ -83,6 +85,7 @@ const withInstanceIdentity =
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     setup: { canAuthenticate: true, canInstall: false },
     continuation: { groupKey: input.continuationGroupKey },
+    ...(input.supersededBy ? { supersededBy: input.supersededBy } : {}),
     // Clients offer `@s:` secrets, and hold back a pasted key, only when this is set.
     ...(snapshot.installed ? { savedSecrets: true } : {}),
     supportsSubagentMessages: true,
@@ -122,15 +125,19 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
     // Not the server's folder: omp reads project settings, and a wrapper may start a project's shell.
     const probeCwd = pathService.join(host.paths.providerStatusCacheDir, "omp-status-probe");
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    // omp kept the retired instance's sessions where the default instance looks for them.
+    const supersededBy =
+      instanceId === RETIRED_OMP_INSTANCE_ID ? defaultInstanceIdForDriver(OMP_PROVIDER) : undefined;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: OMP_PROVIDER,
-      instanceId,
+      instanceId: supersededBy ?? instanceId,
     });
     const stampIdentity = withInstanceIdentity({
       instanceId,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+      supersededBy,
     });
     const effectiveConfig = {
       ...config,
@@ -158,6 +165,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: OMP_PROVIDER,
+      supersededBy,
       getCapabilities: () => Effect.succeed(OmpProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./adapter.ts"),

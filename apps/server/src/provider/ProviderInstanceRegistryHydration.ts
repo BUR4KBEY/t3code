@@ -23,6 +23,8 @@ import * as Stream from "effect/Stream";
 
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as Settings from "../serverSettings.ts";
+import { ompClient } from "@t3tools/provider-omp/client";
+import { RETIRED_OMP_INSTANCE_ID } from "@t3tools/provider-omp/settings";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -83,6 +85,22 @@ export const deriveProviderInstanceConfigMap = (
           : {}),
       };
     }
+  }
+
+  // Listed off, and not saved, so its threads keep their name and icon and go on in omp. Only the
+  // default instance takes over: another one can have a profile with sessions of its own.
+  const omp = merged[defaultInstanceIdForDriver(ompClient.driverKind)];
+  if (
+    omp?.driver === ompClient.driverKind &&
+    resolveProviderInstanceEnabled(omp) &&
+    !(RETIRED_OMP_INSTANCE_ID in merged)
+  ) {
+    merged[RETIRED_OMP_INSTANCE_ID] = {
+      driver: ompClient.driverKind,
+      displayName: "omp",
+      ...(omp.accentColor === undefined ? {} : { accentColor: omp.accentColor }),
+      enabled: false,
+    };
   }
 
   return merged as ProviderInstanceConfigMap;

@@ -3607,7 +3607,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {
             ...queuedProviderThread,
             status: activeProviderThread.status,
-            nativeThreadRef: activeProviderThread.nativeThreadRef,
+            nativeThreadRef: {
+              ...activeProviderThread.nativeThreadRef,
+              driver: targetAdapter.driver,
+            },
             nativeConversationHeadRef: activeProviderThread.nativeConversationHeadRef,
             nativeMetadata: activeProviderThread.nativeMetadata,
           }
@@ -9378,6 +9381,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    // Covers senders that repeat a saved selection, such as schedules and other agents.
+    const selectedAdapter = yield* Effect.option(providerAdapters.get(modelSelection.instanceId));
+    const supersededBy = Option.getOrUndefined(selectedAdapter)?.supersededBy;
+    if (supersededBy !== undefined) {
+      modelSelection = { ...modelSelection, instanceId: supersededBy };
+    }
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -11144,6 +11153,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : {
             ...targetProviderThread,
+            // The instance that wrote the session can have run on a driver this one replaced.
+            ...(canResumeAcrossInstances
+              ? {
+                  driver: adapter.driver,
+                  nativeThreadRef: {
+                    ...activeProviderThread.nativeThreadRef,
+                    driver: adapter.driver,
+                  },
+                }
+              : {}),
             providerInstanceId: modelSelection.instanceId,
             providerSessionId,
             updatedAt: now,

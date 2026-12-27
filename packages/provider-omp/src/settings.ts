@@ -1,4 +1,5 @@
 import { CustomModelSetting } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -33,3 +34,9 @@ export const OmpSettings = makeProviderSettingsSchema(
 );
 
 export type OmpSettings = typeof OmpSettings.Type;
+
+/**
+ * The instance that ran omp over ACP before this driver. Its settings are gone, but its threads
+ * still name it, and omp kept their sessions.
+ */
+export const RETIRED_OMP_INSTANCE_ID = ProviderInstanceId.make("acpRegistry_omp");

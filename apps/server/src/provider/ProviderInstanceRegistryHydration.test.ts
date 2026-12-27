@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
+import { RETIRED_OMP_INSTANCE_ID } from "@t3tools/provider-omp/settings";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   deriveProviderInstanceConfigMap,
@@ -55,6 +56,24 @@ describe("deriveProviderInstanceConfigMap", () => {
     const merged = deriveProviderInstanceConfigMap(settings);
 
     expect(merged[instanceId]).toBe(settings.providerInstances[instanceId]);
+  });
+});
+
+describe("threads of omp over ACP", () => {
+  const omp = { driver: ProviderDriverKind.make("omp"), enabled: true };
+  const own = { driver: ProviderDriverKind.make("acpRegistry"), enabled: true };
+
+  it.each([
+    { name: "lists their instance, off, beside omp", instances: { omp }, enabled: false },
+    { name: "leaves out what no omp can take over", instances: {}, enabled: undefined },
+    {
+      name: "keeps the user's own instance",
+      instances: { omp, [RETIRED_OMP_INSTANCE_ID]: own },
+      enabled: true,
+    },
+  ])("$name", ({ instances, enabled }) => {
+    const merged = deriveProviderInstanceConfigMap(settingsWith({ providerInstances: instances }));
+    expect(merged[RETIRED_OMP_INSTANCE_ID]?.enabled).toBe(enabled);
   });
 });
 
