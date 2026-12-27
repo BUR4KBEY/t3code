@@ -1018,9 +1018,7 @@ function QuestionAnswerHistory({
         return (
           <div key={entry.id} className="space-y-1">
             {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[entry.id]}
-              </p>
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.question}</p>
             ) : null}
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>

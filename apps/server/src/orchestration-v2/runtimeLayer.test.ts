@@ -2340,7 +2340,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             updatedAt: now,
             requestId,
             questions: [
-              { id: "color", header: "Color", question: "Which color?", options: [] },
+              {
+                id: "color",
+                header: "Color",
+                question:
+                  "Which color?\n\n![Palette](<data:image/png;base64,AAAA>)\n\n![Logo](<a.png>)",
+                options: [],
+              },
               {
                 id: "sizes",
                 header: "Sizes",
@@ -2478,14 +2484,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           answers: command.answers,
           attachmentsByQuestionId: {},
           questionTextById: {
-            color: "Which color?",
+            color: "Which color?\n\nPalette\n\n![Logo](<a.png>)",
             sizes: "Which sizes?",
             note: "Anything else?",
           },
         });
       }
       assert.equal(answered.messages.length, 1);
-      assert.equal(answered.messages[0]?.text, "Which color?\nBlue\n\nWhich sizes?\nNone selected");
+      // The agent reads this message, so an inline picture's bytes stay out of it.
+      assert.equal(
+        answered.messages[0]?.text,
+        "Which color?\n\nPalette\n\n![Logo](<a.png>)\nBlue\n\nWhich sizes?\nNone selected",
+      );
       assert.equal(answered.messages[0]?.role, "user");
       assert.equal(answered.runs.length, 1);
       assert.deepEqual(
@@ -2603,7 +2613,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const answered = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(answered.runs[0]?.modelSelection, selection);
       assert.equal(answered.messages.length, 1);
-      assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
+      assert.equal(
+        answered.messages[0]?.text,
+        "Which color?\n\nPalette\n\n![Logo](<a.png>)\n\nWhich sizes?\nSmall",
+      );
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

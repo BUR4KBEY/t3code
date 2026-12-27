@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
+import { questionsWithoutInlinePictures } from "@t3tools/shared/questionAnswers";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -356,7 +357,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         const requestId = yield* required(input.requestId, "requestId");
         const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
+        return { requestId, questions: questionsWithoutInlinePictures(item.questions) };
       }),
     ),
     writesThread((input) =>
