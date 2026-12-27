@@ -59,7 +59,14 @@ import {
   OMP_USAGE_STATUS_KEY,
   prepareOmpIntegration,
 } from "./integration.ts";
-import { activeModel, applyOmpModel, ompForkArgs, ompLaunchArgs, selectedModel } from "./launch.ts";
+import {
+  activeModel,
+  applyOmpModel,
+  followedSelection,
+  ompForkArgs,
+  ompLaunchArgs,
+  selectedModel,
+} from "./launch.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { parseOmpCommands } from "./status.ts";
 
@@ -78,10 +85,18 @@ interface ActiveTurn {
   turn: OrchestrationV2ProviderTurn;
   activity: OmpActivity;
   scope: Scope.Closeable;
-  /** Prompts omp has not reported on yet, in send order. `steer` is null for the turn's own. */
-  pending: Map<string, { readonly steer: MessageId | null; read: boolean }>;
+  /**
+   * Requests omp has not reported on yet, in send order. `steer` is null for the turn's own.
+   * `resume` gets no `prompt_result`, so `untilYield` keeps it until the run it started yields.
+   */
+  pending: Map<
+    string,
+    { readonly steer: MessageId | null; read: boolean; readonly untilYield?: true }
+  >;
+  /** `id` is null while a run of omp's own goes on, which the command would abort. */
+  compaction: { readonly body: Frame; id: string | null; started: boolean } | null;
   head: string | null;
-  /** The turn took over a run omp started by itself. */
+  /** The turn's run does not begin with a prompt: omp started it, or it continues the last one. */
   adopted: boolean;
   running: boolean;
   stopping: boolean;
@@ -91,6 +106,9 @@ interface ActiveTurn {
 
 /** The one command that ends omp's background jobs. An abort leaves them running. */
 const KILL_JOBS = "/jobs kill all";
+
+/** omp aborts a running turn for these, and answers them before the compaction ends. */
+const COMPACT_COMMAND = /^\s*\/(?:compact|handoff)(?:\s|$)/u;
 
 /** omp cannot open the session on the model it was asked, or saved, to use. */
 const isModelUnusable = (cause: { readonly _tag: string }) =>
@@ -268,6 +286,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let ignoredOutputs = 0;
       /** The extra folders T3 gave the open session. */
       let folders = runtimePolicy.workspace?.extraRoots ?? [];
+      /** The pick omp runs with, and omp's state right after it took it. */
+      let selection = input.modelSelection;
+      let applied: unknown;
+      /** A retry moved omp to another model for now. */
+      let fellBack = false;
+      let sessionName: string | undefined;
       let loaded: Thread | undefined;
       let skills: Set<string> | undefined;
       let sequence = 0;
@@ -418,6 +442,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         }
         const live = yield* state();
         liveFile = str(live, "sessionFile");
+        sessionName = str(live, "sessionName");
       });
       const switchTo = Effect.fn("Omp.switchTo")(function* (file: string, picked: ModelSelection) {
         const inUse = new Adapter.ProviderAdapterThreadInUseError({
@@ -467,6 +492,40 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return yield* protocolError("The point to go back to is not on this omp branch");
         yield* navigate(target.id, entryId);
       });
+      const applySelection = Effect.fn("Omp.applySelection")(function* (picked: ModelSelection) {
+        applied = yield* applyOmpModel(connection, picked, baseline);
+        selection = picked;
+        fellBack = false;
+      });
+      /** Moves T3's picker along with a change made in omp, such as by `/model`. */
+      const followSelection = Effect.fn("Omp.followSelection")(function* (
+        threadId: ThreadId,
+        live: unknown,
+      ) {
+        if (fellBack || applied === undefined) return;
+        const followed = followedSelection(selection, applied, live);
+        applied = live;
+        if (!followed) return;
+        const { selection: next, ...change } = followed;
+        selection = next;
+        session = { ...session, model: next.model };
+        yield* emit({
+          type: "thread_model_selection.updated",
+          driver,
+          threadId,
+          instanceId,
+          ...change,
+        });
+      });
+      const applyTitle = Effect.fn("Omp.applyTitle")(
+        function* (title: string) {
+          const name = title.trim();
+          if (!name || name === sessionName) return;
+          yield* connection.request({ type: "set_session_name", name });
+          sessionName = name;
+        },
+        Effect.ignore({ log: true }),
+      );
       const freshThread = Effect.fn("Omp.freshThread")(function* (
         appThreadId: ThreadId,
         file: string,
@@ -526,6 +585,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const live = broken
           ? undefined
           : yield* state().pipe(Effect.orElseSucceed(() => undefined));
+        if (live) yield* followSelection(turnInput.threadId, live);
         const file = str(live, "sessionFile") ?? thread.nativeThreadRef?.nativeId;
         const nativeThreadRef = file ? nativeRef(file) : thread.nativeThreadRef;
         if (file) liveFile = file;
@@ -677,6 +737,32 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         return owned;
       });
 
+      const sendPrompt = Effect.fnUntraced(function* (current: ActiveTurn, body: Frame) {
+        const id = `prompt-${++sequence}`;
+        // omp can be in a run of its own that T3 has not seen yet, and refuses a plain prompt then.
+        yield* connection.send({ type: "prompt", id, streamingBehavior: "steer", ...body });
+        current.pending.set(id, { steer: null, read: false });
+        return id;
+      });
+      /** Follows a compaction to its end. False when the frame is not about that. */
+      const handleCompaction = Effect.fnUntraced(function* (current: ActiveTurn, event: Frame) {
+        const id = current.compaction?.id;
+        if (!id) return false;
+        const probe = `${id}:end`;
+        if (event["type"] === "manual_compaction_end") {
+          const error = str(event, "errorMessage");
+          if (error && event["aborted"] !== true && event["skipped"] !== true)
+            current.failure = promptFailure(error, yield* DateTime.now);
+        } else if (event["type"] !== "response" || event["success"] !== true) return false;
+        else if (event["id"] === probe) {
+          if (field(event["data"], "isCompacting") !== true) current.pending.delete(id);
+          return true;
+        } else if (event["id"] !== id) return false;
+        // Not a request: this answer must keep its place behind the frames omp wrote before it.
+        yield* connection.send({ type: "get_state", id: probe });
+        return true;
+      });
+
       // One serial consumer keeps every output row ahead of the terminal that closes it.
       const handle = Effect.fnUntraced(function* (event: Frame) {
         const type = event["type"];
@@ -703,8 +789,16 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return;
         }
         if (type === "extension_ui_request") return yield* dialogs.handle(event);
+        const { compaction } = current;
+        if (compaction?.id) {
+          if (type === "manual_compaction_start") compaction.started = true;
+          // The compaction's own row says it.
+          if (type === "command_output" && compaction.started) return;
+        }
         yield* current.activity.handle(event);
-        if (recordsUserPrompt(event)) {
+        if (yield* handleCompaction(current, event)) {
+          if (current.pending.size > 0) return;
+        } else if (recordsUserPrompt(event)) {
           // omp names no prompt here, but it reads them in the order they were sent.
           const prompt = [...current.pending.values()].find(({ read }) => !read);
           if (prompt) prompt.read = true;
@@ -713,9 +807,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           current.running = true;
         } else if (type === "session_settled" || yields(event)) {
           current.running = false;
+          if (type !== "session_settled")
+            for (const [id, { untilYield }] of current.pending)
+              if (untilYield) current.pending.delete(id);
+        } else if (type === "retry_fallback_applied") {
+          fellBack = true;
+        } else if (type === "config_update") {
+          // The user picked a model or level with a command, which replaces the retry's.
+          fellBack = false;
         } else if (
           type === "prompt_result" ||
-          (type === "response" && event["command"] === "prompt")
+          (type === "response" && (event["command"] === "prompt" || event["command"] === "resume"))
         ) {
           const id = str(event, "id");
           const prompt = id ? current.pending.get(id) : undefined;
@@ -723,7 +825,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (
             type === "response" &&
             event["success"] === true &&
-            field(event["data"], "agentInvoked") !== false
+            field(event["data"], "agentInvoked") !== false &&
+            // A Stop that came first cancelled the run this would start.
+            !(prompt.untilYield && current.interrupted && !current.running)
           )
             return;
           const { steer, read } = prompt;
@@ -733,7 +837,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (steer && !read)
             yield* setSteer(current, steer, aborted || failed ? "cancelled" : "completed");
           if (failed && !steer)
-            current.failure = promptFailure(event["error"], yield* DateTime.now);
+            current.failure = promptFailure(
+              event["error"] === "Nothing to resume"
+                ? "There is nothing to continue: this omp session has no conversation yet."
+                : event["error"],
+              yield* DateTime.now,
+            );
           if (aborted && !steer) current.interrupted = true;
         } else if (type === "rpc_frame_error") {
           return yield* new OmpRpcError({
@@ -741,7 +850,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             detail: "omp output exceeded its transport limit",
           });
         } else return;
-        if (current.pending.size === 0 && !current.running) yield* finish(current);
+        if (current.pending.size > 0 || current.running) return;
+        if (compaction?.id === null && !current.interrupted)
+          compaction.id = yield* sendPrompt(current, compaction.body);
+        else yield* finish(current);
       });
       const disconnect = Effect.fn("Omp.disconnect")(function* (cause: unknown) {
         const current = active;
@@ -772,6 +884,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       yield* connection.request({ type: "set_subagent_subscription", level: "events" });
       const baseline = yield* state();
       liveFile = str(baseline, "sessionFile");
+      sessionName = str(baseline, "sessionName");
       const register = Effect.fn("Omp.register")(function* (
         id: ThreadId,
         existing?: Thread,
@@ -884,19 +997,20 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (turnInput.runtimePolicy.runtimeMode !== runtimePolicy.runtimeMode)
             return yield* protocolError("Changing omp permissions requires a new session");
           const continuation = isContinuation(turnInput);
-          const body = continuation ? undefined : yield* payload(turnInput.message);
+          const resume = turnInput.resume === true;
+          const body = continuation || resume ? undefined : yield* payload(turnInput.message);
           // A fork or a missed history read can leave a nonempty session without a saved head.
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
+          let busy = false;
           if (!continuation) {
-            yield* applyOmpModel(connection, turnInput.modelSelection, baseline);
+            yield* applySelection(turnInput.modelSelection);
+            yield* applyTitle(turnInput.appThread.title);
+            busy = field(applied, "isStreaming") === true;
             yield* integration.writeFolders(turnInput.runtimePolicy);
             const next = turnInput.runtimePolicy.workspace?.extraRoots ?? [];
             // omp refuses this during a run of its own; the next turn tries again.
-            if (
-              next.join("\n") !== folders.join("\n") &&
-              field(yield* state(), "isStreaming") === false
-            ) {
+            if (!busy && next.join("\n") !== folders.join("\n")) {
               yield* setFolders(next, folders);
               // omp holds the change back while its prompt cache is warm, unless told to reload.
               yield* silently("/reload");
@@ -933,17 +1047,25 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             activity,
             scope: turnScope,
             pending: new Map(),
+            compaction:
+              body && COMPACT_COMMAND.test(turnInput.message.text)
+                ? { body, id: null, started: false }
+                : null,
             head,
-            adopted: held !== null,
+            adopted: held !== null || resume,
             running: false,
             stopping: false,
             interrupted: false,
           };
-          if (body) {
-            const id = `prompt-${++sequence}`;
-            // omp can be in a run of its own that T3 has not seen yet, and refuses a plain prompt then.
-            yield* connection.send({ type: "prompt", id, streamingBehavior: "steer", ...body });
-            current.pending.set(id, { steer: null, read: false });
+          if (current.compaction) {
+            if (!busy) current.compaction.id = yield* sendPrompt(current, current.compaction.body);
+          } else if (body) yield* sendPrompt(current, body);
+          else if (resume && !busy) {
+            const id = `resume-${++sequence}`;
+            yield* connection.send({ type: "resume", id });
+            current.pending.set(id, { steer: null, read: true, untilYield: true });
+          }
+          if (!continuation) {
             session = { ...session, model: turnInput.modelSelection.model };
             ended = [];
           }
@@ -1025,16 +1147,42 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             ),
           ),
         startTurn,
+        resumeTurn: (turnInput) => startTurn(Adapter.resumeTurnInput(turnInput)),
+        // The `compact` command would hold up every later one, Stop included, until it is done.
+        compactThread: (turnInput) =>
+          startTurn({ ...turnInput, message: { ...turnInput.message, text: "/compact" } }),
+        applyModelSelection: Effect.fn("Omp.applyModelSelection")(
+          function* ({ providerThread, modelSelection }) {
+            if (loaded?.id !== providerThread.id) return;
+            yield* applySelection(modelSelection);
+            session = { ...session, model: modelSelection.model };
+          },
+          lock.withPermit,
+          Effect.mapError(asProtocolError),
+        ),
+        applyThreadTitle: ({ providerThread, title }) =>
+          lock.withPermit(
+            Effect.suspend(() =>
+              loaded?.id === providerThread.id ? applyTitle(title) : Effect.void,
+            ),
+          ),
         reportsSteerAcceptance: true,
         steerTurn: Effect.fn("Omp.steerTurn")(
           function* (steer) {
             const current = active;
-            if (!current || current.turn.id !== steer.providerTurnId || current.interrupted)
+            if (
+              !current ||
+              current.turn.id !== steer.providerTurnId ||
+              current.interrupted ||
+              current.compaction ||
+              COMPACT_COMMAND.test(steer.message.text)
+            )
               return yield* new Adapter.ProviderAdapterSteerDeclinedError({
                 driver,
                 providerThreadId: steer.providerThread.id,
                 providerTurnId: steer.providerTurnId,
               });
+            if (steer.modelSelection) yield* applySelection(steer.modelSelection);
             const id = `steer-${++sequence}`;
             yield* connection.send({
               type: "prompt",
@@ -1215,6 +1363,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
     driver,
     instanceId,
     getCapabilities: Effect.fn("Omp.getCapabilities")(() => Effect.succeed(capabilities)),
+    needsOwnTurn: Effect.fn("Omp.needsOwnTurn")(({ text }) =>
+      Effect.succeed(COMPACT_COMMAND.test(text)),
+    ),
     planSelectionTransition: Effect.fn("Omp.planSelectionTransition")(() =>
       Effect.succeed(turnScopedSelectionTransition()),
     ),

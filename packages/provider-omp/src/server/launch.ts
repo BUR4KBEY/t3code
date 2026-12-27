@@ -296,6 +296,45 @@ export const selectedModel = (selection: ModelSelection, baseline: unknown) =>
   selection.model === "default" ? activeModel(baseline) : parseModelSlug(selection.model);
 
 /**
+ * How `selection` must change to follow omp from one `get_state` to a later one. Only what omp
+ * changed counts: a level the model does not offer already differs from the selection before.
+ */
+export function followedSelection(selection: ModelSelection, before: unknown, after: unknown) {
+  const from = activeModel(before);
+  const to = activeModel(after);
+  const model =
+    to && (from?.provider !== to.provider || from.modelId !== to.modelId)
+      ? `${to.provider}/${to.modelId}`
+      : selection.model;
+  const level = str(after, "configuredThinkingLevel");
+  const stated = getModelSelectionStringOptionValue(selection, "thinking");
+  const changes =
+    level !== undefined &&
+    stated !== undefined &&
+    level !== stated &&
+    level !== str(before, "configuredThinkingLevel")
+      ? [{ id: "thinking", from: stated, to: level }]
+      : [];
+  if (model === selection.model && changes.length === 0) return undefined;
+  return {
+    ...(model === selection.model ? {} : { modelChange: { from: selection.model, to: model } }),
+    changes,
+    selection: {
+      ...selection,
+      model,
+      ...(selection.options
+        ? {
+            options: selection.options.map((option) => ({
+              ...option,
+              value: changes.find(({ id }) => id === option.id)?.to ?? option.value,
+            })),
+          }
+        : {}),
+    } satisfies ModelSelection,
+  };
+}
+
+/**
  * Puts the session on the selected model, thinking level and speed, and returns omp's state after
  * it. `baseline` is `get_state` from the start of the session: "default" and an unset thinking level
  * go back to it. Compares with the live state, since `/model`, `/effort` and `/fast` change it too
