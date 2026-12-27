@@ -12,7 +12,7 @@ import {
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
-  buildWorkspaceInstructions,
+  buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
@@ -164,7 +164,7 @@ function watchUsage(pi) {
 
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
-  foldersFile: string,
+  runtimeFile: string,
 ): string {
   const instructions =
     mcpSession === undefined
@@ -185,19 +185,19 @@ function instructionsSource(
     if (ctx.agent.kind !== "main") return;
     // The prompt can name a saved secret that equals a folder's name.
     publishFolderNames(pi.pi, ctx);
-    // The folders can change while omp runs.
-    const added = [instructions, readFileSync(${JSON.stringify(foldersFile)}, "utf8")].filter(Boolean);
-    return added.length ? { systemPrompt: [...event.systemPrompt, ...added] } : undefined;
+    // The model and the folders can change while omp runs.
+    const added = [instructions, readFileSync(${JSON.stringify(runtimeFile)}, "utf8")].filter(Boolean);
+    return { systemPrompt: [...event.systemPrompt, ...added] };
   });`;
 }
 
 const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
-  foldersFile: string,
+  runtimeFile: string,
 ) => `import { readFileSync } from "node:fs";
 ${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
-  watchUsage(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, foldersFile)}
+  watchUsage(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
 
@@ -256,8 +256,8 @@ function mcpConfig(mcpSession: McpProviderSessionConfig, env: NodeJS.ProcessEnv)
 /**
  * The arguments and environment that give one omp process its thread's permission mode, folders,
  * usage reports, T3 tools and instructions. Append `args` after the user's own. The mode is fixed for
- * the life of the process; `writeFolders` updates the folder list omp's agent is told from its next
- * run on.
+ * the life of the process; `writeRuntime` updates the model, folders and feedback setting omp's agent
+ * is told from its next run on.
  */
 export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function* (input: {
   readonly cacheDir: string;
@@ -287,10 +287,24 @@ export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function
     "package.json",
     encodeConfig({ name: "t3-code", type: "module", omp: { extensions: ["./index.js"] } }),
   );
-  const writeFolders = (folders: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">) =>
-    write("folders.txt", buildWorkspaceInstructions(folders));
-  yield* writeFolders(input.folders);
-  yield* write("index.js", extensionSource(mcpSession, path.join(directory, "folders.txt")));
+  const writeRuntime = ({
+    agentFeedback,
+    ...runtime
+  }: Pick<
+    Parameters<typeof buildRuntimeInstructions>[0],
+    "agentFeedback" | "model" | "modelName" | "runtimePolicy"
+  >) =>
+    write(
+      "runtime.txt",
+      buildRuntimeInstructions({
+        ...runtime,
+        harness: "oh-my-pi",
+        agentFeedback: mcpSession === undefined ? "off" : (agentFeedback ?? "off"),
+        pullRequestLinking: false,
+      }),
+    );
+  yield* writeRuntime({ runtimePolicy: input.folders });
+  yield* write("index.js", extensionSource(mcpSession, path.join(directory, "runtime.txt")));
   if (mcpSession !== undefined) yield* write(".mcp.json", encodeConfig(mcpConfig(mcpSession, env)));
   return {
     args: [
@@ -303,6 +317,6 @@ export const prepareOmpIntegration = Effect.fn("prepareOmpIntegration")(function
       directory,
     ],
     env,
-    writeFolders,
+    writeRuntime,
   };
 });
