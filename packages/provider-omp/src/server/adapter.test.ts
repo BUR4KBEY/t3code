@@ -569,6 +569,40 @@ describe("OmpAdapter sessions", () => {
     }),
   );
 
+  ompTest("gives a running omp the folders a project gains and takes back the ones it loses", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({
+        respond: ({ id, type, message }) =>
+          /^\/(add-dir|remove-dir|reload)/.test(String(message))
+            ? { id, type: "response", command: type, success: true, data: { agentInvoked: false } }
+            : undefined,
+      });
+      const withFolder = {
+        runtimePolicy: {
+          workspace: {
+            folders: [{ name: "API", path: "/work/my api", isGitRepository: true }],
+            extraRoots: ["/work/my api"],
+          },
+        },
+      };
+      yield* thread.turn("One");
+      yield* thread.turn("Two", withFolder);
+      yield* thread.turn("Three", withFolder);
+      yield* thread.turn("Four");
+      assert.deepEqual(promptsOf(fake), [
+        "One",
+        '/add-dir "/work/my api"',
+        "/reload",
+        "Two",
+        "Three",
+        '/remove-dir "/work/my api"',
+        "/reload",
+        "Four",
+      ]);
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
   ompTest("refuses to go on in a session whose file is gone", () =>
     Effect.gen(function* () {
       const { adapter, fake, thread } = yield* openThread();
