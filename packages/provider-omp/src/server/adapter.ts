@@ -32,6 +32,7 @@ import {
 } from "@t3tools/provider-core/server/notification";
 import * as Adapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
@@ -69,6 +70,7 @@ import {
   ompLaunchArgs,
   selectedModel,
 } from "./launch.ts";
+import { makeOmpFrameLog } from "./nativeLogging.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
 import { type OmpCommands, parseOmpCommands } from "./status.ts";
 
@@ -77,6 +79,7 @@ export type OmpAdapterDriverEnv =
   | FileSystem.FileSystem
   | Path.Path
   | IdAllocator.IdAllocatorV2
+  | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost
   | McpProviderSessions.McpProviderSessions;
 
@@ -190,6 +193,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
   },
 ) {
   const { instanceId, config } = options;
+  const { native: nativeLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
   const host = yield* ProviderHost.ProviderHost;
   const sessions = yield* McpProviderSessions.McpProviderSessions;
   const continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -246,6 +250,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         args: launch.args,
         env: integration.env,
         cwd,
+        ...(nativeLogger ? { log: makeOmpFrameLog(nativeLogger, threadId) } : {}),
         hold: (pid) =>
           unit
             ? agentScope.hold(unit, pid)
@@ -326,6 +331,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         lastError: string | null = null,
       ) {
         session = { ...session, status, lastError, updatedAt: yield* DateTime.now };
+        yield* emit({ type: "provider_session.updated", driver, providerSession: session });
+      });
+      const setStartupPhase = Effect.fn("Omp.setStartupPhase")(function* (phase?: string) {
+        const { startupPhase: _previous, ...rest } = session;
+        session = {
+          ...rest,
+          ...(phase === undefined ? {} : { startupPhase: phase }),
+          updatedAt: yield* DateTime.now,
+        };
         yield* emit({ type: "provider_session.updated", driver, providerSession: session });
       });
       const running = () =>
@@ -512,9 +526,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         const open = (model?: { readonly provider: string; readonly modelId: string }) =>
           transition({ type: "switch_session", sessionPath: file, ...model });
         // omp refuses a session whose saved model is gone. The next turn sets its model anyway.
+        yield* setStartupPhase("resume");
         yield* open().pipe(
           Effect.catchIf(isModelUnusable, () => open(selectedModel(picked, baseline))),
           Effect.catchIf(isModelUnusable, () => open(activeModel(baseline))),
+          Effect.ensuring(setStartupPhase(undefined)),
         );
         if (liveFile !== file) return yield* inUse;
       });
