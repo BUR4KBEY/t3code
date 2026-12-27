@@ -4967,6 +4967,8 @@
   "b929b38be4ab615e": ["Descartar el aviso de ", ["provider"], " listo"],
   "544eb530acf27298": ["Descartar el aviso de ", ["provider"], " desactivado"],
   "4c47bc8dea0162ad": "Abrir la configuración del proveedor",
+  "d9829ff416cd9e16": "No se pudo enviar el mensaje",
+  "7b397af7e7017c61": "Mensaje a este subagente",
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",

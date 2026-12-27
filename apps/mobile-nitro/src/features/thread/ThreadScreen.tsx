@@ -1,3 +1,4 @@
+import { sideThreadComposer } from "@t3tools/client-runtime/side-thread";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -174,7 +175,7 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
-import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
+import { ProviderSubagentBar, SubagentMessageForm } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
@@ -1475,6 +1476,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 providerSubagentProvider?.models,
               )}
               status={providerSubagentStatus}
+              message={
+                canOperate &&
+                sideThreadComposer("provider-subagent", {
+                  provider: providerSubagentProvider,
+                  status: providerSubagentStatus,
+                }) === "subagent-message" ? (
+                  <SubagentMessageForm threadRef={threadRef} />
+                ) : null
+              }
               inspect={
                 providerSubagentProvider?.driver === "antigravity"
                   ? { environmentId, threadId }

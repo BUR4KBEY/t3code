@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   resolveSideThreadOpenTarget,
+  sideThreadComposer,
   sideThreadKindOf,
   sideThreadOpenIntentOf,
 } from "./sideThread.ts";
@@ -37,6 +38,25 @@ describe("sideThreadKindOf", () => {
   ])("classifies %s", (_name, thread, kind) => {
     expect(sideThreadKindOf(thread as Parameters<typeof sideThreadKindOf>[0])).toBe(kind);
   });
+});
+
+describe("sideThreadComposer", () => {
+  it.each([
+    [true, "running", "subagent-message"],
+    [true, "pending", "read-only"],
+    [true, "completed", "read-only"],
+    [undefined, "running", "read-only"],
+  ] as const)(
+    "a provider's subagent, messages supported %s, %s: %s",
+    (supportsSubagentMessages, status, composer) => {
+      expect(
+        sideThreadComposer("provider-subagent", {
+          provider: supportsSubagentMessages ? { supportsSubagentMessages } : {},
+          status: { status },
+        }),
+      ).toBe(composer);
+    },
+  );
 });
 
 describe("resolveSideThreadOpenTarget", () => {

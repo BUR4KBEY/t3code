@@ -1,5 +1,7 @@
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
+import type { ProviderSubagentStatus } from "./state/threadExecution.ts";
 
 /**
  * A thread that opens beside the one you are in. `linked` lives on a linked environment this client
@@ -31,16 +33,31 @@ export type SideThreadComposer =
   | "composer"
   /** A bar that says the thread takes no messages. */
   | "read-only"
+  /** The same bar with a field for a message to the running subagent. Text only. */
+  | "subagent-message"
   /** The same bar, offering to connect to the environment the thread is on. */
   | "read-only-connect";
 
-/** What stands at the bottom of a side thread, in the panel and on the main screen alike. */
-export function sideThreadComposer(kind: SideThreadKind): SideThreadComposer {
+/**
+ * What stands at the bottom of a side thread, in the panel and on the main screen alike.
+ * `subagent` is needed to tell whether a provider's own subagent can be reached now.
+ */
+export function sideThreadComposer(
+  kind: SideThreadKind,
+  subagent?: {
+    readonly provider: Pick<ServerProvider, "supportsSubagentMessages"> | null | undefined;
+    readonly status: Pick<ProviderSubagentStatus, "status"> | null;
+  },
+): SideThreadComposer {
   switch (kind) {
     case "linked":
       return "read-only-connect";
     case "provider-subagent":
-      return "read-only";
+      // A queued one cannot read yet.
+      return subagent?.provider?.supportsSubagentMessages === true &&
+        subagent.status?.status === "running"
+        ? "subagent-message"
+        : "read-only";
     case "side-chat":
     case "subagent":
       return "composer";

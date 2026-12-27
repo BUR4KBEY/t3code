@@ -254,11 +254,14 @@ const OrchestratorMcpThreadReadOnly = Schema.optional(Schema.Literal(true)).anno
     "A subagent its provider runs. Read it, but t3_thread_send refuses it; to change its work, message its parent thread. Absent when the thread takes messages.",
 });
 
-/** `readOnly` for a list or read result: set only on provider-run subagents. */
+/** `readOnly` for a list or read result: set on subagents whose provider takes no messages for them. */
 export const orchestratorMcpThreadReadOnly = (
   thread: Parameters<typeof isProviderNativeSubagentThread>[0],
+  provider?: { readonly supportsSubagentMessages?: boolean | undefined },
 ): { readonly readOnly?: true } =>
-  isProviderNativeSubagentThread(thread) ? { readOnly: true } : {};
+  isProviderNativeSubagentThread(thread) && provider?.supportsSubagentMessages !== true
+    ? { readOnly: true }
+    : {};
 
 const OrchestratorMcpThreadMovedTo = Schema.optional(
   Schema.Struct({ environmentId: EnvironmentId, label: Schema.String, threadId: ThreadId }),

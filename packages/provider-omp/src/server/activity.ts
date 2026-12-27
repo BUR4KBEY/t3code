@@ -1064,11 +1064,16 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     });
   });
 
-  const writeUserMessage = Effect.fnUntraced(function* (agent: Agent, key: string, text: string) {
+  const writeUserMessage = Effect.fnUntraced(function* (
+    agent: Agent,
+    key: string,
+    text: string,
+    createdBy: "agent" | "user" = "agent",
+  ) {
     const { lane } = agent;
     const { message, turnItem } = makeSubagentConversationArtifacts({
       messageId: ids.derive.messageFromProviderItem(derived(key)),
-      senderThreadId: agent.parent.threadId,
+      ...(createdBy === "agent" ? { senderThreadId: agent.parent.threadId } : {}),
       turnItemId: ids.derive.turnItemFromProviderItem(derived(key)),
       threadId: lane.threadId,
       rootNodeId: lane.rootNodeId,
@@ -1080,8 +1085,8 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       ordinal: laneOrdinal(lane, key),
       now: yield* DateTime.now,
     });
-    yield* emit({ type: "message.updated", driver, message });
-    yield* emitItem(turnItem);
+    yield* emit({ type: "message.updated", driver, message: { ...message, createdBy } });
+    yield* emitItem(turnItem.type === "user_message" ? { ...turnItem, createdBy } : turnItem);
   });
 
   const writeAgentThread = Effect.fnUntraced(function* (
@@ -1435,7 +1440,12 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     const agent = [...agents.values()].find((entry) => entry.lane === lane);
     const text = contentText(field(message, "content"));
     if (agent !== undefined && text.trim().length > 0) {
-      yield* writeUserMessage(agent, `${lane.key}:user:${lane.rows++}`, text);
+      yield* writeUserMessage(
+        agent,
+        `${lane.key}:user:${lane.rows++}`,
+        text,
+        str(message, "attribution") === "user" ? "user" : "agent",
+      );
     }
   });
 

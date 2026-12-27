@@ -40,6 +40,7 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
@@ -993,10 +994,83 @@ const make = Effect.gen(function* () {
     }
   };
 
+  /**
+   * Gives a message for a provider's own subagent to the provider, which reports it back as part of
+   * the subagent's conversation. Undefined for any other thread and for a subagent nobody can
+   * reach, which the orchestrator then refuses.
+   */
+  const messageNativeSubagent = Effect.fn("ThreadManagementService.messageNativeSubagent")(
+    function* (command: Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>) {
+      const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+      const parentThreadId = thread.lineage.parentThreadId;
+      if (
+        !isProviderNativeSubagentThread(thread) ||
+        parentThreadId === null ||
+        thread.forkedFrom?.type !== "node" ||
+        command.attachments.length > 0
+      )
+        return undefined;
+      const {
+        thread: parent,
+        subagents: [subagent],
+      } = yield* orchestrator.getThreadRecords(parentThreadId, ["subagents"], {
+        subagentIds: [thread.forkedFrom.nodeId],
+      });
+      // A subagent's own subagents run in the session of the thread that started the first one.
+      let owner = parent;
+      while (isProviderNativeSubagentThread(owner) && owner.lineage.parentThreadId !== null)
+        owner = (yield* orchestrator.getThreadRecords(owner.lineage.parentThreadId, [])).thread;
+      const limit = yield* DispatchModeLimit;
+      const nativeTaskId = subagent?.nativeTaskRef?.nativeId;
+      if (
+        !nativeTaskId ||
+        owner.deletedAt !== null ||
+        owner.activeProviderThreadId === null ||
+        (limit !== undefined &&
+          [thread, owner].some((modes) => exceededDispatchModeLimit(limit, modes) !== undefined))
+      )
+        return undefined;
+      const {
+        providerThreads: [providerThread],
+      } = yield* orchestrator.getThreadRecords(owner.id, ["providerThreads"], {
+        providerThreadIds: [owner.activeProviderThreadId],
+      });
+      if (
+        providerThread?.providerSessionId == null ||
+        providerThread.providerInstanceId !== subagent.providerInstanceId
+      )
+        return undefined;
+      const providerError = (cause: unknown) =>
+        new Orchestrator.OrchestratorProviderAdapterError({
+          commandId: command.commandId,
+          providerInstanceId: subagent.providerInstanceId,
+          cause,
+        });
+      const runtime = Option.getOrUndefined(
+        yield* sessions.get(providerThread.providerSessionId).pipe(Effect.mapError(providerError)),
+      );
+      if (runtime?.steerSubagent === undefined) return undefined;
+      yield* runtime
+        .steerSubagent({ providerThread, nativeTaskId, text: command.text })
+        .pipe(Effect.mapError(providerError));
+      const result: Orchestrator.OrchestratorV2DispatchResult = {
+        sequence: yield* orchestrator.getThreadEventSequence(command.threadId),
+        storedEvents: [],
+      };
+      return result;
+    },
+  );
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(
+        command.type === "message.dispatch" ? messageNativeSubagent(command) : Effect.undefined,
+      ),
+      Effect.filterOrElse(
+        (delivered) => delivered !== undefined,
+        () => orchestrator.dispatch(command),
+      ),
     );
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(

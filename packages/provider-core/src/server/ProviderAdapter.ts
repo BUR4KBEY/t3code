@@ -524,6 +524,20 @@ export class ProviderAdapterSteerDeclinedError extends Schema.TaggedError<Provid
   },
 ) {}
 
+/** The user reads this, and it has no cause: clients show the innermost error, which names the RPC. */
+export class ProviderAdapterSubagentMessageError extends Schema.TaggedError<ProviderAdapterSubagentMessageError>()(
+  "ProviderAdapterSubagentMessageError",
+  {
+    driver: ProviderDriverKind,
+    /** What the provider answered. */
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The subagent did not take the message. ${this.reason}`;
+  }
+}
+
 export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAdapterSteerRunError>()(
   "ProviderAdapterSteerRunError",
   {
@@ -630,6 +644,7 @@ export class ProviderAdapterSessionStoppedError extends Schema.TaggedError<Provi
 
 export const ProviderAdapterError = Schema.Union([
   ProviderAdapterCapabilitiesError,
+  ProviderAdapterSubagentMessageError,
   ProviderAdapterOpenSessionError,
   ProviderAdapterCloseSessionError,
   ProviderAdapterResumeThreadError,
@@ -1130,6 +1145,16 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /**
+   * Gives a running native subagent, at any depth, a message from the user. Returns once it was
+   * taken and fails with the provider's reason if it was not. The adapter shows the message in the
+   * subagent's thread when the provider reports it.
+   */
+  readonly steerSubagent?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly nativeTaskId: string;
+    readonly text: string;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */

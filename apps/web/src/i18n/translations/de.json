@@ -5137,6 +5137,8 @@
   "b929b38be4ab615e": ["Bereitschaftshinweis des Anbieters ", ["provider"], " schließen"],
   "544eb530acf27298": ["Hinweis „", ["provider"], " deaktiviert“ schließen"],
   "4c47bc8dea0162ad": "Anbietereinrichtung öffnen",
+  "d9829ff416cd9e16": "Die Nachricht konnte nicht gesendet werden",
+  "7b397af7e7017c61": "Nachricht an diesen Subagenten",
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Läuft eigenständig",
   "6e213186f9f6f071": "Übergeordnetes Element öffnen",

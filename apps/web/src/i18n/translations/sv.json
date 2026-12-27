@@ -4725,6 +4725,8 @@
   "b929b38be4ab615e": ["Stäng redo-meddelande för leverantören ", ["provider"]],
   "544eb530acf27298": ["Stäng meddelande om att leverantören ", ["provider"], " är inaktiverad"],
   "4c47bc8dea0162ad": "Öppna leverantörskonfiguration",
+  "d9829ff416cd9e16": "Kunde inte skicka meddelandet",
+  "7b397af7e7017c61": "Meddela den här subagenten",
   "cca1b18e73991009": [["model"], "-subagent: ", ["status"]],
   "ae51240f58f43cb1": "Körs på egen hand",
   "6e213186f9f6f071": "Öppna överordnad",

@@ -75,8 +75,10 @@ import {
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -1606,6 +1608,157 @@ it.effect("a background wait does not read the provider threads of the thread's 
                       readonly taskIds: ReadonlyArray<string>;
                     }) => Effect.succeed({ matched: taskIds }),
                   }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+              ),
+          },
+        ],
+      }),
+    ),
+  );
+});
+
+it.effect("gives a message for a provider's own subagent to the session that runs it", () => {
+  const providerSessionId = ProviderSessionId.make("session:owner");
+  const sent: Array<{ readonly nativeTaskId: string; readonly text: string }> = [];
+  const refusal = new ProviderAdapter.ProviderAdapterSubagentMessageError({
+    driver,
+    reason: "Subagent not running: Inner",
+  });
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const ownerId = ThreadId.make("thread:owner");
+    const outerId = ThreadId.make("thread:outer");
+    const innerId = ThreadId.make("thread:inner");
+    const providerThread = makeProviderThread(
+      ownerId,
+      ProviderThreadId.make("provider-thread:owner"),
+      now,
+      { providerSessionId },
+    );
+    const child = (threadId: ThreadId, parentThreadId: ThreadId, name: string) => [
+      threadCreatedEvent(
+        name,
+        makeThread(threadId, now, {
+          createdBy: "agent",
+          creationSource: "provider",
+          forkedFrom: { type: "node", nodeId: NodeId.make(name) },
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: ownerId,
+          },
+        }),
+      ),
+      {
+        id: EventId.make(`subagent:${name}`),
+        type: "subagent.updated" as const,
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make(name),
+          threadId: parentThreadId,
+          runId: null,
+          parentNodeId: NodeId.make("parent-node"),
+          origin: "provider_native" as const,
+          createdBy: "agent" as const,
+          driver,
+          providerInstanceId: codexInstanceId,
+          providerThreadId: null,
+          childThreadId: threadId,
+          nativeTaskRef: { driver, nativeId: name, strength: "strong" as const },
+          prompt: "Look",
+          title: null,
+          model: null,
+          status: "running" as const,
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      },
+    ];
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          "owner",
+          makeThread(ownerId, now, { activeProviderThreadId: providerThread.id }),
+        ),
+        providerThreadUpdatedEvent("owner-provider-thread", providerThread),
+        ...child(outerId, ownerId, "Outer"),
+        ...child(innerId, outerId, "Inner"),
+      ],
+    });
+    const send = (key: string, threadId: ThreadId, text: string) =>
+      threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(key),
+        threadId,
+        messageId: MessageId.make(key),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const isReadOnly = (error: { readonly _tag: string }) =>
+      error._tag === "OrchestratorSubagentThreadReadOnlyError";
+
+    // No process runs it any more.
+    expect(isReadOnly(yield* Effect.flip(send("closed", innerId, "Hello")))).toBe(true);
+    yield* sessions.open({
+      threadId: ownerId,
+      providerSessionId,
+      modelSelection,
+      runtimePolicy: {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    });
+
+    yield* send("outer", outerId, "Go left");
+    yield* send("inner", innerId, "Go right");
+    expect(sent).toEqual([
+      { nativeTaskId: "Outer", text: "Go left" },
+      { nativeTaskId: "Inner", text: "Go right" },
+    ]);
+
+    const refused = yield* Effect.flip(send("refused", innerId, "refuse"));
+    expect(userFacingDispatchErrorMessage(refused)).toBe(refusal.message);
+
+    // The session runs with full access, which this caller may not use.
+    const limited = send("limited", innerId, "Hello").pipe(
+      Effect.provideService(DispatchModeLimit, {
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      }),
+    );
+    yield* Effect.flip(limited);
+    expect(sent).toHaveLength(2);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      makeLayer({
+        adapters: [
+          {
+            ...makeStubAdapter(codexInstanceId),
+            openSession: () =>
+              Effect.map(
+                DateTime.now,
+                (now) =>
+                  ({
+                    instanceId: codexInstanceId,
+                    driver,
+                    providerSessionId,
+                    providerSession: makeProviderSession(providerSessionId, now),
+                    events: Stream.never,
+                    steerSubagent: ({ nativeTaskId, text }) =>
+                      text === "refuse"
+                        ? Effect.fail(refusal)
+                        : Effect.sync(() => void sent.push({ nativeTaskId, text })),
+                  }) satisfies Partial<ProviderAdapter.ProviderAdapterSessionRuntime> as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
               ),
           },
         ],

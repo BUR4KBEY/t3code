@@ -2,6 +2,7 @@ import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { sideThreadComposer } from "@t3tools/client-runtime/side-thread";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
@@ -235,7 +236,7 @@ import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
-import { ProviderSubagentBar } from "./ProviderSubagentBar";
+import { ProviderSubagentBar, SubagentMessageForm } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
@@ -2304,6 +2305,19 @@ function ThreadDetailBody(
                           reportedModelSelection,
                         )}
                         status={props.providerSubagentStatus ?? null}
+                        message={
+                          props.canOperateThread &&
+                          sideThreadComposer("provider-subagent", {
+                            provider: providerSubagentProvider,
+                            status: props.providerSubagentStatus ?? null,
+                          }) === "subagent-message" ? (
+                            <SubagentMessageForm
+                              environmentId={props.environmentId}
+                              threadId={props.selectedThread.id}
+                              onFocusChange={handleOwnedInputFocusChange}
+                            />
+                          ) : null
+                        }
                         inspect={
                           providerSubagentProvider?.driver === "antigravity"
                             ? {

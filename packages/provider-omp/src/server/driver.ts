@@ -85,6 +85,7 @@ const withInstanceIdentity =
     continuation: { groupKey: input.continuationGroupKey },
     // Clients offer `@s:` secrets, and hold back a pasted key, only when this is set.
     ...(snapshot.installed ? { savedSecrets: true } : {}),
+    supportsSubagentMessages: true,
   });
 
 export type OmpDriverEnv =

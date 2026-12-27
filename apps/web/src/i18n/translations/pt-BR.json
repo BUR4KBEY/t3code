@@ -4931,6 +4931,8 @@
   "b929b38be4ab615e": ["Dispensar aviso de provedor ", ["provider"], " pronto"],
   "544eb530acf27298": ["Dispensar aviso de provedor ", ["provider"], " desativado"],
   "4c47bc8dea0162ad": "Abrir a configuração do provedor",
+  "d9829ff416cd9e16": "Não foi possível enviar a mensagem",
+  "7b397af7e7017c61": "Mensagem para este subagente",
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Roda por conta própria",
   "6e213186f9f6f071": "Abrir thread pai",
