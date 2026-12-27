@@ -145,7 +145,76 @@ describe("applyOmpModel", () => {
   );
 });
 
+/** A process that writes `stdout` and ends. */
+const endedProcess = (stdout: string, exitCode: number) =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(999_999_999),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: Stream.make(new TextEncoder().encode(stdout)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+
 describe("omp discovery", () => {
+  it.effect.each([
+    {
+      name: "reports an omp that quits without a model as signed out",
+      models: [],
+      expected: { status: "error", auth: { status: "unauthenticated" } },
+      logins: ["acme"],
+    },
+    {
+      name: "takes no state from the second start of an omp that crashed while signed in",
+      models: [model("openai", "gpt-5")],
+      expected: { status: "ready", auth: { status: "unknown" }, modelsIncomplete: true },
+      logins: [],
+    },
+  ])("$name", ({ models, expected, logins }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeOmp({
+        respond: ({ id, type }) => {
+          const data =
+            type === "get_login_providers"
+              ? { providers: [{ id: "acme", name: "Acme", available: true }] }
+              : type === "get_available_models"
+                ? { models }
+                : undefined;
+          return data && { id, type: "response", command: type, success: true, data };
+        },
+      });
+      const reported: Array<string> = [];
+      const snapshot = yield* checkOmpProviderStatus(
+        { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
+        {},
+        "/",
+        ({ providers }) => Effect.sync(() => void reported.push(...providers.map(({ id }) => id))),
+      ).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+            if (args.includes("--version")) return Effect.succeed(endedProcess("omp/19.8.14\n", 0));
+            return args.includes("--model")
+              ? fake.spawner.spawn(command)
+              : Effect.succeed(endedProcess("", 1));
+          }),
+        ),
+      );
+      assert.containSubset(snapshot, { installed: true, ...expected });
+      assert.deepEqual(
+        snapshot.models.map(({ slug }) => slug),
+        ["default"],
+      );
+      assert.deepEqual(reported, logins);
+    }),
+  );
   it.effect("does not report a failed model listing as a complete one", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeOmp({
@@ -154,30 +223,17 @@ describe("omp discovery", () => {
             ? { id, type: "response", command: type, success: false, error: "catalog is locked" }
             : undefined,
       });
-      const version = ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(999_999_999),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode("omp/19.8.14\n")),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      });
       const snapshot = yield* checkOmpProviderStatus(
         { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
         {},
         "/",
+        () => Effect.void,
       ).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
             ChildProcess.isStandardCommand(command) && command.args.includes("--version")
-              ? Effect.succeed(version)
+              ? Effect.succeed(endedProcess("omp/19.8.14\n", 0))
               : fake.spawner.spawn(command),
           ),
         ),

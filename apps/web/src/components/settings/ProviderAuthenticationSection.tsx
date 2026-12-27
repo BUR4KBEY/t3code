@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -17,6 +18,8 @@ import {
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
+  removeAccountLabel,
+  removeAccountQuestion,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderSnapshotHealthy } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -51,6 +54,9 @@ import {
   MenuItem,
   MenuPopup,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
@@ -62,7 +68,7 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
-type AccountAction = "start" | "open" | "respond" | "callback" | "cancel" | "signOut";
+type AccountAction = "start" | "open" | "respond" | "callback" | "cancel" | "signOut" | "remove";
 
 /** A key the provider can use in place of a sign-in. */
 export interface SignInKeyChoice {
@@ -109,6 +115,10 @@ export function ProviderAuthenticationSection({
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, commands);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, commands);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
+  const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, commands);
+  const canRemoveMethod = useAtomValue(
+    serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
+  );
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<AccountAction | null>(null);
@@ -176,6 +186,7 @@ export function ProviderAuthenticationSection({
         );
   const problem = error ?? query.error ?? (auth?.phase === "failed" ? auth.message : null);
   const disabled = readOnly || pending !== null || query.error !== null || isDiscovering;
+  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -276,6 +287,44 @@ export function ProviderAuthenticationSection({
     }
   }
 
+  async function removeAccount(method: ProviderAuthMethod) {
+    const question = removeAccountQuestion(provider, auth, method.name, environmentLabel);
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      `${m(question.title)} ${m(question.message)}`,
+      { variant: "destructive" },
+    );
+    if (
+      confirmed &&
+      (await run("remove", () =>
+        removeMethod({ environmentId, input: { instanceId, methodId: method.id } }),
+      ))
+    ) {
+      toastManager.add({ type: "success", title: gt`Removed ${{ account: method.name }}` });
+    }
+  }
+  const removable = canRemoveMethod ? methods.filter((method) => method.canRemove) : [];
+  const removal =
+    removable.length === 0 ? null : (
+      <>
+        <MenuSub>
+          <MenuSubTrigger disabled={disabled}>{m(removeAccountLabel(auth))}</MenuSubTrigger>
+          <MenuSubPopup className="max-w-72">
+            {removable.map((method) => (
+              <MenuItem
+                key={method.id}
+                variant="destructive"
+                disabled={disabled}
+                onClick={() => void removeAccount(method)}
+              >
+                {method.name}
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+        <MenuSeparator />
+      </>
+    );
+
   // What went wrong with an action taken here stays, even once the row has nothing else to say.
   if (!providerAccountHasContent(provider, auth) && error === null) return null;
 
@@ -371,7 +420,8 @@ export function ProviderAuthenticationSection({
                 }
                 methods={methods}
                 signInKey={signInKey}
-                pending={pending === "start" || pending === "signOut"}
+                removal={removal}
+                pending={pending === "start" || pending === "signOut" || pending === "remove"}
                 disabled={disabled || !auth}
                 onSwitch={startSignIn}
                 onSignOut={
@@ -405,13 +455,14 @@ export function ProviderAuthenticationSection({
                         : gt`Sign in`
                   }
                   methods={signInMethods}
+                  removal={removal}
                   // Only the next step stands out: not one that waits for another row, or may be done.
                   primary={
                     canStart &&
                     (provider.auth.status === "unauthenticated" ||
                       !isProviderSnapshotHealthy(provider))
                   }
-                  pending={pending === "start"}
+                  pending={pending === "start" || pending === "remove"}
                   disabled={disabled || !canStart || !auth}
                   onStart={startSignIn}
                 />
@@ -529,8 +580,7 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
-                {provider.driver === "claudeAgent" ? (
+                {callbackIsCode ? (
                   gt`Paste the code`
                 ) : (
                   <T>If the final localhost page does not load, paste its full URL here.</T>
@@ -538,7 +588,7 @@ export function ProviderAuthenticationSection({
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type={provider.driver === "claudeAgent" ? "password" : "url"}
+                  type={callbackIsCode ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
@@ -642,6 +692,7 @@ export function CopySignInLinkButton({
 function StartSignInButton({
   label,
   methods,
+  removal,
   primary,
   pending,
   disabled,
@@ -649,6 +700,7 @@ function StartSignInButton({
 }: {
   readonly label: string;
   readonly methods: ReadonlyArray<ProviderAuthMethod>;
+  readonly removal: ReactNode;
   readonly primary: boolean;
   readonly pending: boolean;
   readonly disabled: boolean;
@@ -656,7 +708,7 @@ function StartSignInButton({
 }) {
   const gt = useGT();
   const variant = primary ? "default" : "outline";
-  if (methods.length <= 1) {
+  if (methods.length <= 1 && removal === null) {
     return (
       <Button size="sm" variant={variant} disabled={disabled} onClick={() => onStart()}>
         {pending ? <Spinner aria-hidden /> : null}
@@ -671,6 +723,7 @@ function StartSignInButton({
         {pending ? <Spinner aria-hidden /> : <ChevronDownIcon />}
       </MenuTrigger>
       <MenuPopup align="end" className="max-w-72">
+        {removal}
         <SignInMethodItems label={gt`Sign in with`} methods={methods} onStart={onStart} />
       </MenuPopup>
     </Menu>
@@ -710,6 +763,7 @@ export function ProviderAccountMenu({
   switchLabel,
   methods = [],
   signInKey,
+  removal = null,
   pending,
   disabled,
   signOutDisabled = disabled,
@@ -721,6 +775,8 @@ export function ProviderAccountMenu({
   readonly switchLabel: string | null;
   readonly methods?: ReadonlyArray<ProviderAuthMethod>;
   readonly signInKey?: SignInKeyChoice | undefined;
+  /** Items above the rest that remove one saved account. */
+  readonly removal?: ReactNode;
   readonly pending: boolean;
   readonly disabled: boolean;
   readonly signOutDisabled?: boolean;
@@ -733,7 +789,11 @@ export function ProviderAccountMenu({
   if (switchLabel === null && onSignOut === null) return null;
   if (
     switchLabel === null ||
-    (onSignOut === null && signOutBlocked === null && methods.length <= 1 && !signInKey)
+    (onSignOut === null &&
+      signOutBlocked === null &&
+      methods.length <= 1 &&
+      !signInKey &&
+      removal === null)
   ) {
     return (
       <Button
@@ -757,6 +817,7 @@ export function ProviderAccountMenu({
         {pending ? <Spinner aria-hidden /> : <ChevronDownIcon />}
       </MenuTrigger>
       <MenuPopup align="end" className="max-w-72">
+        {removal}
         {methods.length > 1 ? (
           <SignInMethodItems label={switchLabel} methods={methods} onStart={onSwitch} />
         ) : (

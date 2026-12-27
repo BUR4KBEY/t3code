@@ -2,7 +2,8 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { userEvent } from "vite-plus/test/browser";
+import * as Atom from "effect/reactivity/Atom";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -17,6 +18,7 @@ const setup = vi.hoisted(() => ({
   respondAuth: vi.fn(),
   cancelAuth: vi.fn(),
   logoutAuth: vi.fn(),
+  removeMethod: Object.assign(vi.fn(), { permissionAtom: () => Atom.make(true) }),
   startInstall: vi.fn(),
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
@@ -36,6 +38,7 @@ vi.mock(import("../../state/server"), async (original) => {
       respondProviderAuth: setup.respondAuth as never,
       cancelProviderAuth: setup.cancelAuth as never,
       logoutProviderAuth: setup.logoutAuth as never,
+      removeProviderAuthMethod: setup.removeMethod as never,
       startProviderInstall: setup.startInstall as never,
       cancelProviderInstall: setup.cancelInstall as never,
       removeProviderInstallation: setup.removeInstall as never,
@@ -74,6 +77,7 @@ vi.mock(import("../../localApi"), async (original) => ({
   ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
 }));
 
+import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
 
 const environmentId = EnvironmentId.make("remote-google");
@@ -168,6 +172,7 @@ function resetSetup() {
     setup.completeAuth,
     setup.cancelAuth,
     setup.logoutAuth,
+    setup.removeMethod,
     setup.startInstall,
     setup.cancelInstall,
     setup.removeInstall,
@@ -176,6 +181,69 @@ function resetSetup() {
   }
   setup.confirm.mockReset().mockResolvedValue(false);
 }
+
+it("removes only the chosen saved account, after asking", async () => {
+  resetSetup();
+  const account = (id: string, name: string) => ({
+    id,
+    name,
+    description: null,
+    canRemove: true,
+    type: "agent" as const,
+  });
+  setup.auth = authState({
+    phase: "idle",
+    flowId: null,
+    authorizationUrl: null,
+    credentialOwner: "provider",
+    methods: [
+      account("account:1", "Acme · work@acme.example"),
+      account("account:2", "Acme · home@acme.example"),
+      { id: "acme", name: "Acme", description: null, type: "agent" },
+    ],
+  });
+  await using _screen = await render(
+    <ProviderAuthenticationSection
+      environmentId={environmentId}
+      environmentLabel="Remote device"
+      instanceId={instanceId}
+      provider={{
+        ...provider,
+        driver: ProviderDriverKind.make("omp"),
+        status: "ready",
+        auth: { status: "authenticated", canLogout: false },
+      }}
+      readOnly={false}
+    />,
+  );
+  const removeHome = async () => {
+    await userEvent.click(page.getByRole("button", { name: "Manage account" }));
+    await expect.element(page.getByRole("menuitem", { name: "Sign out" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove account" }));
+    // The sign-in list below has the account too.
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "Remove account" })
+        .getByRole("menuitem", { name: "Acme · home@acme.example" }),
+    );
+    await vi.waitFor(() => expect(setup.confirm).toHaveBeenCalled());
+  };
+
+  await removeHome();
+  expect(setup.confirm.mock.calls[0]![0]).toContain("Remove Acme · home@acme.example?");
+  expect(setup.confirm.mock.calls[0]![0]).toContain("also in the terminal");
+  expect(setup.removeMethod).not.toHaveBeenCalled();
+
+  setup.confirm.mockClear().mockResolvedValue(true);
+  await removeHome();
+  await vi.waitFor(() =>
+    expect(setup.removeMethod).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { instanceId, methodId: "account:2" },
+    }),
+  );
+  expect(setup.startAuth).not.toHaveBeenCalled();
+});
 
 describe("Antigravity setup", () => {
   it("waits for verified auth after submitting a callback to the selected environment", async () => {

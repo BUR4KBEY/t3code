@@ -19,6 +19,8 @@ import {
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
+  removeAccountLabel,
+  removeAccountQuestion,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { useMessages, T, useGT, Var } from "gt-react-native";
@@ -225,7 +227,7 @@ export function ProviderAccount({
     ? [
         {
           id: "remove",
-          title: gt`Remove incomplete connection`,
+          title: m(removeAccountLabel(state)),
           attributes: { disabled: disabled || active || !canRemoveMethod },
           subactions: removableMethods.map((method) => ({
             id: `remove:${method.id}`,
@@ -296,9 +298,10 @@ export function ProviderAccount({
       if (active || !canRemoveMethod) return;
       const method = removableMethods.find((entry) => `remove:${entry.id}` === id);
       if (method === undefined) return;
+      const question = removeAccountQuestion(provider, state, method.name, environment.label);
       void Dialog.confirm({
-        title: gt`Remove this incomplete connection?`,
-        message: gt`${{ connection: method.name }} is removed from ${{ environment: environment.label }}. You can sign in with that account again.`,
+        title: m(question.title),
+        message: m(question.message),
         confirmText: gt`Remove`,
         destructive: true,
         onConfirm: () =>
