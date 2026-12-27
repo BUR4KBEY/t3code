@@ -10,6 +10,7 @@ import type {
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -41,6 +42,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
@@ -106,7 +108,26 @@ function candidate(
 }
 
 const PI_MODEL_SELECTION = { instanceId: ProviderInstanceId.make("pi"), model: "default" };
-const OMP_MODEL_SELECTION = { instanceId: ProviderInstanceId.make("omp"), model: "default" };
+const OMP_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("omp"),
+  model: "anthropic/offered",
+};
+
+const OMP_PROVIDER: ServerProvider = {
+  instanceId: OMP_MODEL_SELECTION.instanceId,
+  driver: ProviderDriverKind.make("omp"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-08-24T10:00:00.000Z",
+  models: [
+    { slug: OMP_MODEL_SELECTION.model, name: "Offered", isCustom: false, capabilities: null },
+  ],
+  slashCommands: [],
+  skills: [],
+};
 
 // Pi and omp threads are owned by their session file path, not the session UUID.
 const nativeId = ({ source }: ReturnType<typeof candidate>) =>
@@ -378,6 +399,15 @@ const makeImporter = Effect.fn(function* (
           sinkLayer,
           settings,
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
+          Layer.effect(
+            ProviderRegistry.ProviderRegistry,
+            Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...empty,
+                getProviders: Effect.succeed([OMP_PROVIDER]),
+              }),
+            ),
+          ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           Layer.succeed(
             ProjectionMaintenance.ProjectionMaintenanceV2,
             yield* ProjectionMaintenance.ProjectionMaintenanceV2,
@@ -449,6 +479,11 @@ it.effect(
       unowned.worktree = { path: "/workspace/project/.claude/worktrees/feat ", branch: "feat" };
       const unownedPi = candidate(PI_MODEL_SELECTION, "unowned-pi", "pi");
       const unownedOmp = candidate(OMP_MODEL_SELECTION, "unowned-omp", "omp");
+      const retiredModelOmp = candidate(
+        { ...OMP_MODEL_SELECTION, model: "anthropic/retired" },
+        "retired-model-omp",
+        "omp",
+      );
       const importer = yield* makeImporter([
         active,
         archived,
@@ -459,9 +494,16 @@ it.effect(
         unowned,
         unownedPi,
         unownedOmp,
+        retiredModelOmp,
       ]);
 
-      expect(yield* importer.run).toEqual({ importedCount: 4, skippedCount: 0 });
+      expect(yield* importer.run).toEqual({ importedCount: 5, skippedCount: 0 });
+      for (const [source, model] of [
+        [unownedOmp, "anthropic/offered"],
+        [retiredModelOmp, "default"],
+      ] as const) {
+        expect((yield* projections.getThread(importId(source))).modelSelection.model).toBe(model);
+      }
       for (const source of [active, archived, deleted, ownedPi, ownedOmp]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
@@ -485,9 +527,10 @@ it.effect(
           importId(unowned),
           importId(unownedPi),
           importId(unownedOmp),
+          importId(retiredModelOmp),
         ]),
       );
-      for (const source of [otherInstance, unowned, unownedPi, unownedOmp]) {
+      for (const source of [otherInstance, unowned, unownedPi, unownedOmp, retiredModelOmp]) {
         const threadId = importId(source);
         const records = yield* projections.getThreadRecords(threadId, [
           "messages",

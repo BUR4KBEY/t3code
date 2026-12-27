@@ -1350,6 +1350,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const codexHomePath = yield* makeTempDir("t3code-codex-home-");
           const ompHome = yield* makeTempDir("t3code-omp-home-");
           const flatDir = yield* makeTempDir("t3code-omp-flat-");
+          const xdgDir = yield* makeTempDir("t3code-omp-xdg-");
           const workspace = yield* makeTempDir("t3code-workspace-");
           const session = (id: string, title: string, entries: ReadonlyArray<unknown>) =>
             [
@@ -1369,11 +1370,26 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           yield* writeTranscript({
             filePath: path.join(profileDir, "-project", "2026-08-24_branched.jsonl"),
             contents: session("omp-branched", "Named in omp", [
+              { type: "model_change", id: "m1", parentId: null, model: "anthropic/first" },
+              {
+                type: "model_change",
+                id: "m2",
+                parentId: "m1",
+                model: "anthropic/last",
+                role: "default",
+              },
+              {
+                type: "model_change",
+                id: "m3",
+                parentId: "m2",
+                model: "openai/stand-in",
+                role: "fallback",
+              },
               {
                 type: "custom_message",
                 customType: "skill-prompt",
                 id: "a1",
-                parentId: null,
+                parentId: "m3",
                 content: "Expanded skill body",
                 details: { name: "review", prompt: "/skill:review the parser" },
               },
@@ -1407,13 +1423,20 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: nowMs - 180_000,
           });
 
-          const ompInstance = (launchArgs: string, sessionDir: string) => ({
+          yield* writeTranscript({
+            filePath: path.join(xdgDir, "omp", "sessions", "-project", "2026-08-24_xdg.jsonl"),
+            contents: session("omp-xdg", "", plain),
+            mtimeMs: nowMs - 240_000,
+          });
+
+          const ompInstance = (launchArgs: string, sessionDir: string, xdgDataHome = "") => ({
             driver: ProviderDriverKind.make("omp"),
             enabled: true,
             environment: [
               { name: "HOME", value: ompHome, sensitive: false },
               { name: "USERPROFILE", value: ompHome, sensitive: false },
-              { name: "XDG_DATA_HOME", value: "", sensitive: false },
+              { name: "XDG_DATA_HOME", value: xdgDataHome, sensitive: false },
+              { name: "PI_CODING_AGENT_DIR", value: "", sensitive: false },
               { name: "PI_CONFIG_DIR", value: "", sensitive: false },
               { name: "PI_CODING_AGENT_SESSION_DIR", value: sessionDir, sensitive: false },
             ],
@@ -1426,6 +1449,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             providerInstances: {
               [ProviderInstanceId.make("omp")]: ompInstance("--profile work", ""),
               [ProviderInstanceId.make("omp-flat")]: ompInstance("", flatDir),
+              [ProviderInstanceId.make("omp-xdg")]: ompInstance("", "", xdgDir),
             },
           });
 
@@ -1434,11 +1458,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               thread.providerInstanceId,
               thread.providerSessionId,
               thread.title,
+              thread.model,
               thread.messages.map(({ text }) => text),
             ]),
           ).toEqual([
-            ["omp", "omp-branched", "Named in omp", ["/skill:review the parser", "Active answer"]],
-            ["omp-flat", "omp-flat", "Fix the flat one", ["Fix the flat one", "Fixed"]],
+            [
+              "omp",
+              "omp-branched",
+              "Named in omp",
+              "anthropic/last",
+              ["/skill:review the parser", "Active answer"],
+            ],
+            ["omp-flat", "omp-flat", "Fix the flat one", null, ["Fix the flat one", "Fixed"]],
+            ["omp-xdg", "omp-xdg", "Fix the flat one", null, ["Fix the flat one", "Fixed"]],
           ]);
         }),
     );
