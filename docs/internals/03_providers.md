@@ -141,6 +141,12 @@ prompts always carry a `streamingBehavior`; omp refuses a plain one while it run
 - **An abort leaves background jobs running**, and RPC has no command to end them. Stop also sends
   `/jobs kill all`, because T3's Stop ends the thread's background work. Neither that nor
   `/jobs kill <id>` tells the agent that a job is gone.
+- **omp never says that a command started with `&` ended**, not even when it failed, and counts itself
+  settled while one runs. T3's extension follows omp's own job list instead. That list is not a
+  documented API; without it T3 shows no such command, so an omp update can make them disappear.
+- **omp lets go of `&` commands without ending them** when it leaves a session or a subagent is
+  stopped. Nothing can reach them afterwards, so T3 ends them first. Those of a subagent that failed
+  are lost.
 - **`switch_session` reports success for a missing file** and opens an empty session. Check the file
   first. omp writes it with the first reply, so an earlier thread has a valid path and no file.
 - **One process at a time writes a session.** Another that opens it goes on in a full copy without
