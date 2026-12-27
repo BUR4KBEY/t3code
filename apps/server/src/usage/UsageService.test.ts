@@ -1835,6 +1835,76 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("reads an omp profile once when two instances run it, beside the default one", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const write = (dir: string, id: string, input: number) =>
+        Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(home, dir), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(home, dir, "session.jsonl"),
+            [
+              { type: "session", id },
+              {
+                type: "usage",
+                id,
+                timestamp: "2026-08-01T10:00:00Z",
+                provider: "openai",
+                model: "model",
+                usage: { input },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+      yield* write(".omp/agent/sessions", "default", 11);
+      yield* write(".omp/profiles/work/agent/sessions", "work", 100);
+      const omp = { driver: ProviderDriverKind.make("omp"), enabled: true };
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const input = summary.buckets
+          .filter((bucket) => bucket.provider === "omp")
+          .reduce((total, bucket) => total + bucket.totals.uncachedInputTokens, 0);
+        assert.strictEqual(input, 111);
+        assert.deepStrictEqual(
+          summary.sources
+            .filter((source) => source.fingerprint.provider === "omp")
+            .map((source) => NodePath.relative(home, source.fingerprint.resolvedHomePath))
+            .toSorted(),
+          [".omp/agent/sessions", ".omp/profiles/work/agent/sessions"],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-omp-profile",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("omp")]: omp,
+                [ProviderInstanceId.make("omp-work")]: {
+                  ...omp,
+                  config: { launchArgs: "--thinking high --profile work" },
+                },
+                [ProviderInstanceId.make("omp-acp")]: {
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  config: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
+                  environment: [{ name: "OMP_PROFILE", value: "work", sensitive: false }],
+                },
+              },
+            },
+            environment: { PI_CODING_AGENT_DIR: undefined },
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+    }),
+  );
+
   it.effect.each([
     { label: "default", retention: undefined, cutoff: CURSOR_NOW - 365 * 24 * HOUR_MS },
     { label: "unlimited", retention: "unlimited" as const, cutoff: 0 },
