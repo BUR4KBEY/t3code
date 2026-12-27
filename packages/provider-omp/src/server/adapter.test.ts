@@ -609,6 +609,104 @@ describe("OmpAdapter stop", () => {
   );
 });
 
+describe("OmpAdapter `&` commands", () => {
+  const one = ["sleep-2", "( sleep 30; echo one-done )"] as const;
+  const bad = ["sleep-3", "( sleep 16; echo three-bad; exit 3 )"] as const;
+  /** omp settles at once, and later only the list says that one ended. */
+  const startBoth: FakeOmpOptions["onPrompt"] = (_record, process) =>
+    process
+      .emit(
+        omp.toolStart("call-1", "bash", { command: `${one[1]} & ${bad[1]} & echo started` }),
+        omp.shellJobs(one),
+        omp.shellJobs(one, bad),
+        omp.toolEnd("call-1", "bash", "started", {
+          backgroundJobs: [one, bad].map(([id, label], index) => ({
+            id,
+            token: index + 1,
+            label,
+            observeOnly: true,
+            streams: true,
+          })),
+        }),
+      )
+      .pipe(Effect.andThen(process.endRun()));
+
+  ompTest("hold the thread until each ends, and stop alone", () =>
+    Effect.gen(function* () {
+      const { fake, harness, offers, thread } = yield* openThread({ onPrompt: startBoth });
+      assert.equal((yield* thread.turn("Start both")).terminal.status, "completed");
+      const roster = () => thread.currentProviderThread().pendingBackgroundTasks;
+      assert.deepEqual(
+        roster(),
+        [one, bad].map(([taskId, label]) => ({
+          taskId,
+          kind: "command",
+          command: label,
+          description: label,
+          awaited: true,
+        })),
+      );
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      const rows = harness.turnItems().length;
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.stopTask!({ providerThread, taskId: "sleep-2" });
+      assert.deepEqual(promptsOf(fake).slice(1), ["/jobs kill sleep-2"]);
+      yield* fake.process().emit(omp.shellJobs(bad));
+      yield* awaitRoster(harness, ["sleep-3"]);
+      yield* fake.process().emit(omp.shellJobs());
+      yield* awaitRoster(harness, []);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.lengthOf(harness.turnItems(), rows);
+      assert.equal(yield* Queue.size(offers), 0);
+      yield* harness.assertCanonicalInvariants();
+    }),
+  );
+
+  ompTest("do not hold the thread once the agent says so", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({ onPrompt: startBoth });
+      yield* thread.turn("Start both");
+      const mark = (taskIds: ReadonlyArray<string>) =>
+        harness.session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds,
+          awaited: false,
+        });
+      assert.deepEqual(yield* mark(["sleep-2", "sleep-3"]), { matched: ["sleep-2", "sleep-3"] });
+      yield* awaitRoster(harness, ["sleep-2", "sleep-3"], false);
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      // omp gives a later command the id of an ended one.
+      yield* fake.process().emit(omp.shellJobs(), omp.shellJobs(one));
+      yield* awaitRoster(harness, ["sleep-2"]);
+    }),
+  );
+
+  ompTest("end before omp leaves their session", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({ onPrompt: startBoth });
+      yield* thread.turn("Start both");
+      yield* harness.ensureThread({ forceNewNativeThread: true });
+      assert.lengthOf(fake.requestsOf("new_session"), 1);
+      assert.deepEqual(promptsOf(fake).slice(1), ["/jobs kill all"]);
+    }),
+  );
+
+  ompTest("end with Stop, also after their turn", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread({ onPrompt: startBoth });
+      const { turn } = yield* thread.turn("Start both");
+      // By this frame omp has settled, so nothing else is left to stop.
+      yield* fake.process().emit(omp.shellJobs(one));
+      yield* awaitRoster(harness, ["sleep-2"]);
+      yield* turn.interrupt();
+      yield* awaitRoster(harness, []);
+      assert.include(promptsOf(fake), "/jobs kill all");
+    }),
+  );
+});
+
 describe("OmpAdapter goals and loops", () => {
   const goalAt = (status: string, more = {}) => ({
     objective: "Ship it",

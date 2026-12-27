@@ -10,6 +10,7 @@ import * as NodeURL from "node:url";
 
 import { decodeOmpUsageReport, prepareOmpIntegration } from "./integration.ts";
 import { decodeOmpPlan, OMP_PLAN_COMMAND, readPlanPrompt } from "./plan.ts";
+import { decodeOmpShellJobs, OMP_SHELL_JOBS_STATUS_KEY } from "./shellJobs.ts";
 
 const mcpSession: McpProviderSessionConfig = {
   environmentId: EnvironmentId.make("environment-omp"),
@@ -33,6 +34,19 @@ const mcpSession: McpProviderSessionConfig = {
     disabledSkills: [],
     fingerprint: "",
   },
+};
+
+type Handler = (event: unknown, ctx: unknown) => unknown;
+
+/** The `on` of an extension API, and a way to fire what was registered. */
+const makeEvents = () => {
+  const handlers: Array<readonly [string, Handler]> = [];
+  return {
+    on: (event: string, handler: Handler) => void handlers.push([event, handler]),
+    fire: (event: string, payload: unknown, ctx: unknown) => {
+      for (const [name, handler] of handlers) if (name === event) handler(payload, ctx);
+    },
+  };
 };
 
 describe("prepareOmpIntegration", () => {
@@ -83,7 +97,7 @@ describe("prepareOmpIntegration", () => {
         () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
       );
 
-      const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+      const events = makeEvents();
       const reports: Array<string> = [];
       const session = {
         getSubagentTreeSpend: () => ({ cost: 3 }),
@@ -95,14 +109,14 @@ describe("prepareOmpIntegration", () => {
         }),
       };
       extension.default({
-        on: (event: string, handler: (event: unknown, ctx: unknown) => void) =>
-          handlers.set(event, handler),
+        on: events.on,
         events: { on: () => {} },
         registerCommand: () => {},
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session }) }) } },
       });
       const reply = (model: object, agent: object = { kind: "main", id: "Main" }) =>
-        handlers.get("turn_end")!(
+        events.fire(
+          "turn_end",
           { message: { role: "assistant", model: "m", timestamp: 90, stopReason: "stop" } },
           {
             agent,
@@ -150,7 +164,7 @@ describe("prepareOmpIntegration", () => {
       } = yield* Effect.promise(
         () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
       );
-      const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+      const events = makeEvents();
       const statuses: Array<string> = [];
       const values: Record<string, string> = { "$$A1:L$$": "zebra", "$$B2:M$$": "real-Secret" };
       const obfuscator = {
@@ -159,8 +173,7 @@ describe("prepareOmpIntegration", () => {
         deobfuscate: (code: string) => values[code] ?? code,
       };
       extension.default({
-        on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
-          handlers.set(event, handler),
+        on: events.on,
         events: { on: () => {} },
         registerCommand: () => {},
         pi: { AgentRegistry: { global: () => ({ get: () => ({ session: { obfuscator } }) }) } },
@@ -170,9 +183,89 @@ describe("prepareOmpIntegration", () => {
         cwd: "/work/zebra",
         ui: { setStatus: (_key: string, text: string) => statuses.push(text) },
       };
-      handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
-      handlers.get("before_agent_start")!({ systemPrompt: [] }, ctx);
+      events.fire("before_agent_start", { systemPrompt: [] }, ctx);
+      events.fire("before_agent_start", { systemPrompt: [] }, ctx);
       assert.deepEqual(statuses, ['{"A1:L":"zebra"}']);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("lists the thread's `&` commands and ends those of a stopped subagent", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
+      });
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+      const events = makeEvents();
+      const command = { id: "sleep-2", label: "( sleep 30 )", origin: "shellChild", owner: "Anna" };
+      const moved = { id: "sleep-1", label: "make", origin: "command", owner: "Main" };
+      let jobs = [moved, command];
+      let changed = () => {};
+      let status = "running";
+      const asyncJobManager = {
+        onJobsChanged: (listener: () => void) => {
+          changed = listener;
+          return () => {};
+        },
+        getRunningJobs: ({ ownerId }: { ownerId: string }) =>
+          jobs.filter(({ owner }) => owner === ownerId),
+      };
+      extension.default({
+        on: events.on,
+        events: { on: () => {} },
+        registerCommand: () => {},
+        pi: {
+          AgentRegistry: {
+            global: () => ({ get: () => ({ status, session: { asyncJobManager } }) }),
+          },
+        },
+      });
+      const lists: Array<unknown> = [];
+      events.fire(
+        "session_start",
+        {},
+        {
+          agent: { kind: "main", id: "Main" },
+          ui: {
+            setStatus: (key: string, text: string) =>
+              key === OMP_SHELL_JOBS_STATUS_KEY &&
+              lists.push(Option.getOrThrow(decodeOmpShellJobs(text))),
+          },
+        },
+      );
+      const cancelled: Array<string> = [];
+      const endTurn = () =>
+        events.fire(
+          "turn_end",
+          { message: { role: "assistant" } },
+          {
+            agent: { kind: "sub", id: "Anna", parentId: "Main" },
+            getAsyncJobSnapshot: () => ({ running: [command] }),
+            cancelAsyncJob: (id: string) => cancelled.push(id),
+          },
+        );
+      changed();
+      endTurn();
+      assert.isEmpty(cancelled);
+      // The subagent finished and handed its command on.
+      jobs = [moved, { ...command, owner: "Main" }];
+      changed();
+      changed();
+      jobs = [];
+      changed();
+      assert.deepEqual(lists, [[], [["sleep-2", "( sleep 30 )"]], []]);
+
+      status = "aborted";
+      endTurn();
+      assert.deepEqual(cancelled, ["sleep-2"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

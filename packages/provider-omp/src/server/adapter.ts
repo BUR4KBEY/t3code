@@ -89,6 +89,7 @@ import { makeOmpMcpSignIn } from "./mcpSignIn.ts";
 import { makeOmpFrameLog } from "./nativeLogging.ts";
 import { decodeOmpPlan, OMP_PLAN_COMMAND, OMP_PLAN_STATUS_KEY, readPlanPrompt } from "./plan.ts";
 import { field, makeOmpConnection, num, str, OmpRpcError } from "./rpc.ts";
+import { decodeOmpShellJobs, OMP_SHELL_JOBS_STATUS_KEY } from "./shellJobs.ts";
 import { type OmpCommands, parseOmpCommands } from "./status.ts";
 
 export type OmpAdapterDriverEnv =
@@ -329,6 +330,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let ended: Array<BackgroundWorkReport> = [];
       /** The last work that ended after its turn, until omp wakes up with the result. */
       let delivering: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
+      /** Commands started with `&` that still run. No turn owns them: omp reports only the list. */
+      let shellJobs: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
       /** What the agent said about its running work, by task id. */
       const marks = new Map<string, { awaited: boolean; needsUserAction: boolean }>();
       /** Jobs the user stopped, which no later run is about. */
@@ -450,17 +453,25 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
       const running = () =>
         [...lingering].flatMap(({ activity }) => activity.pendingBackgroundTasks());
-      const listed = () => [...running(), ...(active?.activity.pendingBackgroundTasks() ?? [])];
-      /** omp goes on by itself with the result of all of these, for as long as it has not settled. */
-      const roster = () =>
-        [...running(), ...delivering].map((task) => {
-          const mark = marks.get(task.taskId);
-          return {
-            ...task,
-            ...((mark?.awaited ?? (!settled || wake !== null)) ? { awaited: true as const } : {}),
-            ...(mark?.needsUserAction ? { needsUserAction: true as const } : {}),
-          };
-        });
+      const listed = () => [
+        ...running(),
+        ...(active?.activity.pendingBackgroundTasks() ?? []),
+        ...shellJobs,
+      ];
+      const marked = (task: OrchestrationV2PendingBackgroundTask, waits: boolean) => {
+        const mark = marks.get(task.taskId);
+        return {
+          ...task,
+          ...((mark?.awaited ?? waits) ? { awaited: true as const } : {}),
+          ...(mark?.needsUserAction ? { needsUserAction: true as const } : {}),
+        };
+      };
+      const roster = () => [
+        // omp goes on by itself with the result of all of these, for as long as it has not settled.
+        ...[...running(), ...delivering].map((task) => marked(task, !settled || wake !== null)),
+        // It does not for these, but the thread is not done while they run.
+        ...shellJobs.map((task) => marked(task, true)),
+      ];
       const updateThread = Effect.fn("Omp.updateThread")(function* (
         thread: Thread,
         sessionScoped = false,
@@ -547,6 +558,9 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           ? Scope.close(turn.scope, Exit.void)
           : Effect.void;
       const publishRoster = Effect.fnUntraced(function* () {
+        // omp uses the id of an ended job again.
+        const known = new Set(listed().map(({ taskId }) => taskId));
+        for (const taskId of marks.keys()) if (!known.has(taskId)) marks.delete(taskId);
         if (!loaded) return;
         const tasks = roster();
         const previous = loaded.pendingBackgroundTasks ?? [];
@@ -563,11 +577,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
       /** Follows the work of finished turns. A running turn reads a result itself. */
       const publishEnded = Effect.fnUntraced(function* () {
-        const live = new Set([...running(), ...delivering].map(({ taskId }) => taskId));
+        const live = new Set(
+          [...running(), ...delivering, ...shellJobs].map(({ taskId }) => taskId),
+        );
         const gone = (loaded?.pendingBackgroundTasks ?? []).filter(
           ({ taskId }) => !live.has(taskId),
         );
-        for (const { taskId } of gone) marks.delete(taskId);
         if (!active && !settled && !roster().some(({ awaited }) => awaited)) delivering = gone;
         for (const task of gone) {
           if (stoppedJobs.delete(task.taskId) || active) continue;
@@ -592,6 +607,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         status: "cancelled" | "interrupted",
       ) {
         delivering = [];
+        shellJobs = [];
         for (const turn of lingering) {
           yield* turn.activity.stopBackground(status);
           yield* releaseIfDone(turn);
@@ -613,6 +629,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         folders = next;
       });
       const transition = Effect.fn("Omp.transition")(function* (record: Frame) {
+        // omp ends the jobs of a session it leaves, but lets these run on out of its reach.
+        if (record["type"] !== "navigate_tree" && shellJobs.length) yield* silently(KILL_JOBS);
         const result = yield* connection.request(record);
         if (field(result, "cancelled") !== false || field(result, "aborted") === true)
           return yield* protocolError("omp cancelled the session change");
@@ -1074,6 +1092,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             ),
           );
           return;
+        }
+        if (frame["method"] === "setStatus" && frame["statusKey"] === OMP_SHELL_JOBS_STATUS_KEY) {
+          shellJobs = Option.getOrElse(decodeOmpShellJobs(frame["statusText"]), () => []).map(
+            ([taskId, label]) => ({
+              taskId,
+              kind: "command",
+              command: label,
+              description: label,
+            }),
+          );
+          return yield* publishRoster();
         }
         const type = event["type"];
         // The summary can have dropped them.
@@ -1613,7 +1642,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         retireProcess: connection.terminate,
         backgroundTasksEndWithProcess: true,
         hasPendingBackgroundWork: Effect.sync(
-          () => !settled || wake !== null || lingering.size > 0,
+          () => !settled || wake !== null || lingering.size > 0 || shellJobs.length > 0,
         ),
         ensureThread: ({ threadId: id, existingProviderThread, forceNewNativeThread }) =>
           register(id, existingProviderThread, { forceNew: forceNewNativeThread }).pipe(
@@ -1710,7 +1739,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           if (
             current
               ? current.turn.id !== stop.providerTurnId || current.stopping
-              : settled && !wake && !lingering.size
+              : settled && !wake && !lingering.size && !shellJobs.length
           )
             return;
           if (current) {
@@ -1754,7 +1783,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         stopTask: Effect.fn("Omp.stopTask")(function* ({ taskId }) {
           // The command also takes `all`, so pass on only the id of a job that runs.
           if (!listed().some((task) => task.kind === "command" && task.taskId === taskId)) return;
-          stoppedJobs.add(taskId);
+          // Only a job of the other kind says once more that it ended.
+          if (!shellJobs.some((task) => task.taskId === taskId)) stoppedJobs.add(taskId);
           yield* silently(`/jobs kill ${taskId}`);
         }, Effect.mapError(asProtocolError)),
         steerSubagent: ({ nativeTaskId, text }) =>
