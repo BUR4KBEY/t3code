@@ -1,5 +1,6 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -517,6 +518,10 @@ export const makeFakeOmpAdapter = (
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner),
     Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(
+      ProviderEventLoggers.ProviderEventLoggers,
+      ProviderEventLoggers.NoOpProviderEventLoggers,
+    ),
     Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
       offer: (request) => offer(request).pipe(Effect.asVoid),
       take: Effect.never,

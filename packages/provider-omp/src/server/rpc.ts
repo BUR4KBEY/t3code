@@ -131,6 +131,9 @@ export function makeOmpDecoder() {
   };
 }
 
+/** Called for each frame in either direction. */
+export type OmpFrameLog = (direction: "sent" | "received", frame: Frame) => Effect.Effect<void>;
+
 export interface OmpConnection {
   readonly pid: number;
   readonly request: (frame: Frame, timeoutMs?: number) => Effect.Effect<unknown, OmpRpcError>;
@@ -145,9 +148,11 @@ export const makeOmpConnection = Effect.fn("OmpRpc.connect")(function* (options:
   env: NodeJS.ProcessEnv;
   cwd: string;
   hold?: (pid: number) => Effect.Effect<void>;
+  log?: OmpFrameLog;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const log: OmpFrameLog = options.log ?? (() => Effect.void);
   const spawnError = (cause: unknown) =>
     new OmpRpcError({ operation: "spawn", detail: "Could not start omp", cause });
   const command = yield* resolveSpawnCommand(options.command, [...options.args], {
@@ -195,10 +200,12 @@ export const makeOmpConnection = Effect.fn("OmpRpc.connect")(function* (options:
       });
     if (!(yield* Queue.offer(outgoing, line)))
       return yield* new OmpRpcError({ operation: "write", detail: "omp disconnected" });
+    yield* log("sent", frame);
   });
   // The reader must keep resolving requests while a turn handler waits on get_state or get_entries.
   const route = Effect.fnUntraced(function* (frame: Frame) {
     const type = frame["type"];
+    yield* log("received", frame);
     if (type === "ready") return yield* Deferred.succeed(ready, frame).pipe(Effect.asVoid);
     // A startup extension can block negotiation before the adapter can service dialogs.
     if (opening && type === "extension_ui_request" && typeof frame["id"] === "string")
