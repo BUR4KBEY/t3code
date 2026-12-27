@@ -78,6 +78,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Antigravity**: Google sign-ins report the Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`, which needs Antigravity 1.5.22 or newer. The same Google account is not matched across environments, so it can appear once per environment. Managed accounts for which Google returns no quota numbers show a single note with a link instead.
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
+  - **oh-my-pi**: Reports the limits of every subscription oh-my-pi is signed in to, once **Show in Usage** is on. Each account has its own bars. In a thread you see only those for its model's provider.
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
