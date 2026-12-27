@@ -28,6 +28,10 @@ Existing threads pick up the indicator on their next message.
 
 In **Settings → Providers**, enable **oh-my-pi** and select it for a new thread. T3 starts `omp` directly. Use the command field for an executable or wrapper, and launch arguments for options such as `--profile work`. Don't add `acp` or `--mode`. Existing ACP threads keep their original provider and history.
 
+To sign in, open the provider's page and choose **Sign in**, then a model provider. omp has more providers than the menu shows: **Another provider** finds the rest by name. If you use T3 from another computer or a phone, the browser can end on a `localhost` page that doesn't load. Paste that page's full address into T3 to finish. API keys go into the masked field on the same page, never into a chat. A few sign-ins, such as GitHub Copilot, only work in a terminal, and T3 shows the command to run there. Signing in to another provider keeps the ones you have, and running threads continue.
+
+Accounts and API keys saved in omp are at the top of the same menu. Pick one to sign in to its provider again, or use **Remove account** to delete just that one. omp's terminal loses it too, and running threads aren't stopped. There is no button that removes them all. A key that comes from an environment variable or a config file isn't listed, so remove it there.
+
 Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which also approves MCP calls. Full access uses `yolo`. Your omp approval rules still apply. Approving a `task` lets its children work without further prompts. Approving `tool_call` for the session covers all T3 tools it dispatches.
 
 ### omp usage history
