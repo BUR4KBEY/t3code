@@ -295,6 +295,32 @@ function parseModelSlug(slug: string) {
 export const selectedModel = (selection: ModelSelection, baseline: unknown) =>
   selection.model === "default" ? activeModel(baseline) : parseModelSlug(selection.model);
 
+/** Slow that is not saved in omp's settings, where turning it on would reach every other session. */
+const hasSessionSlow = (state: unknown) => str(state, "slowModeScope") === "session";
+
+function liveSpeed(state: unknown) {
+  if (hasSessionSlow(state) && field(state, "slowModeEnabled") === true) return "slow";
+  return field(state, "fastModeEnabled") === true && field(state, "fastModeSupported") !== false
+    ? "fast"
+    : "default";
+}
+
+/**
+ * The picked speed. A model with Slow has one option for both, since omp runs either Fast or Slow.
+ * Threads from before Slow, and custom models, have only the Fast switch.
+ */
+function selectedSpeed(selection: ModelSelection, state: unknown) {
+  const speed =
+    (hasSessionSlow(state)
+      ? getModelSelectionStringOptionValue(selection, "serviceTier")
+      : undefined) ??
+    (getModelSelectionBooleanOptionValue(selection, "fastMode") === true ? "fast" : "default");
+  // Clients can leave an unset option out, so that must turn the paid tier off.
+  return speed === "slow" || (speed === "fast" && field(state, "fastModeSupported") !== false)
+    ? speed
+    : "default";
+}
+
 /**
  * How `selection` must change to follow omp from one `get_state` to a later one. Only what omp
  * changed counts: a level the model does not offer already differs from the selection before.
@@ -321,12 +347,15 @@ export function followedSelection(selection: ModelSelection, before: unknown, af
     levels.includes(level)
   )
     follow("thinking", level);
-  const fast = field(after, "fastModeEnabled") === true;
+  const speed = liveSpeed(after);
+  const hasSlow = hasSessionSlow(after);
+  // Also moves an earlier pick on the Fast switch over to the option the picker has now.
+  if (hasSlow && (speed !== liveSpeed(before) || speed !== "default")) follow("serviceTier", speed);
   if (
-    fast !== (field(before, "fastModeEnabled") === true) &&
-    (!fast || field(after, "fastModeSupported") !== false)
+    (speed === "fast") !== (liveSpeed(before) === "fast") &&
+    (!hasSlow || selection.options?.some(({ id }) => id === "fastMode"))
   )
-    follow("fastMode", fast);
+    follow("fastMode", speed === "fast");
   if (model === selection.model && changes.length === 0) return undefined;
   const kept = selection.options?.filter(({ id }) => !changes.some((change) => change.id === id));
   return {
@@ -343,8 +372,8 @@ export function followedSelection(selection: ModelSelection, before: unknown, af
 /**
  * Puts the session on the selected model, thinking level and speed, and returns omp's state after
  * it. `baseline` is `get_state` from the start of the session: "default" and an unset thinking level
- * go back to it. Compares with the live state, since `/model`, `/effort` and `/fast` change it too
- * and `set_model` resets the provider's session even for the same model.
+ * go back to it. Compares with the live state, since `/model`, `/effort`, `/fast` and `/slow` change
+ * it too and `set_model` resets the provider's session even for the same model.
  */
 export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
   connection: Pick<OmpConnection, "request">,
@@ -366,7 +395,7 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
     (active?.provider !== target.provider || active.modelId !== target.modelId)
   ) {
     yield* connection.request({ type: "set_model", ...target });
-    // The thinking level and Fast support depend on the model.
+    // The thinking level and the speeds depend on the model.
     state = yield* connection.request({ type: "get_state" });
   }
 
@@ -382,13 +411,14 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
     changed = true;
   }
 
-  // Clients leave the option out when it is off, so unset must turn the paid tier off.
-  const fast = getModelSelectionBooleanOptionValue(selection, "fastMode") === true;
-  if (
-    fast !== (field(state, "fastModeEnabled") === true) &&
-    !(fast && field(state, "fastModeSupported") === false)
-  ) {
-    yield* connection.request({ type: "set_fast_mode", enabled: fast });
+  const speed = selectedSpeed(selection, state);
+  const running = liveSpeed(state);
+  if (speed !== running) {
+    // Turning one on turns the other off.
+    yield* connection.request({
+      type: (speed === "default" ? running : speed) === "slow" ? "set_slow_mode" : "set_fast_mode",
+      enabled: speed !== "default",
+    });
     changed = true;
   }
   return changed ? yield* connection.request({ type: "get_state" }) : state;

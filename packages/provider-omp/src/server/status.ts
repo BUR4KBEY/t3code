@@ -101,6 +101,23 @@ function supportsFast(model: unknown): boolean {
   );
 }
 
+/**
+ * Whether a model runs at omp's Slow for one session only: the `flex` tier. Slow on Claude is one
+ * saved setting for all of the user's sessions, so T3 leaves that to `/slow`. omp has it for Vertex
+ * too, but sends nothing for it there.
+ */
+function supportsSlow(model: unknown): boolean {
+  const provider = str(model, "provider");
+  const api = str(model, "api");
+  return (
+    provider !== "stencil" &&
+    provider !== "google-vertex" &&
+    api !== "anthropic-messages" &&
+    api !== "devin-agent" &&
+    (provider === "openai-codex" || supportsFast(model))
+  );
+}
+
 function modelCapabilities(model: unknown, configuredLevel: string | undefined) {
   const thinking = field(model, "thinking");
   const efforts = field(model, "reasoning") === true ? list(field(thinking, "efforts")) : [];
@@ -110,6 +127,7 @@ function modelCapabilities(model: unknown, configuredLevel: string | undefined) 
     (level): level is string =>
       typeof level === "string" && Object.hasOwn(OMP_THINKING_LABELS, level),
   );
+  const fast = supportsFast(model);
   return createModelCapabilities({
     optionDescriptors: [
       ...(efforts.length === 0
@@ -125,15 +143,31 @@ function modelCapabilities(model: unknown, configuredLevel: string | undefined) 
               })),
             }),
           ]),
-      ...(supportsFast(model)
+      ...(supportsSlow(model)
         ? [
-            buildBooleanOptionDescriptor({
-              id: "fastMode",
-              label: "Fast Mode",
-              currentValue: false,
+            buildSelectOptionDescriptor({
+              id: "serviceTier",
+              label: "Speed",
+              options: [
+                { value: "default", label: "Standard", isDefault: true },
+                ...(fast ? [{ value: "fast", label: "Fast" }] : []),
+                {
+                  value: "slow",
+                  label: "Slow",
+                  description: "Costs less, but replies take longer",
+                },
+              ],
             }),
           ]
-        : []),
+        : fast
+          ? [
+              buildBooleanOptionDescriptor({
+                id: "fastMode",
+                label: "Fast Mode",
+                currentValue: false,
+              }),
+            ]
+          : []),
     ],
   });
 }

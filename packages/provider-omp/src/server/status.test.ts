@@ -146,6 +146,50 @@ describe("applyOmpModel", () => {
       assert.deepEqual(sent, []);
     }),
   );
+
+  it.effect.each([
+    { name: "turns Slow on", state: {}, pick: "slow", sent: ["set_slow_mode", true] },
+    {
+      name: "replaces Slow",
+      state: { slowModeEnabled: true },
+      pick: "fast",
+      sent: ["set_fast_mode", true],
+    },
+    {
+      name: "leaves Slow",
+      state: { slowModeEnabled: true },
+      pick: "default",
+      sent: ["set_slow_mode", false],
+    },
+    {
+      name: "keeps an earlier Fast pick",
+      state: {},
+      pick: undefined,
+      sent: ["set_fast_mode", true],
+    },
+    // It would change every session of the user.
+    {
+      name: "never sets a global Slow",
+      state: { slowModeScope: "global" },
+      pick: "slow",
+      sent: undefined,
+    },
+    {
+      name: "never leaves a global Slow",
+      state: { slowModeScope: "global", slowModeEnabled: true },
+      pick: "default",
+      sent: undefined,
+    },
+  ])("$name", ({ state, pick, sent }) =>
+    Effect.gen(function* () {
+      const requests = yield* apply(
+        { ...baseline, slowModeScope: "session", slowModeEnabled: false, ...state },
+        "acme/base",
+        [pick === undefined ? { id: "fastMode", value: true } : { id: "serviceTier", value: pick }],
+      );
+      assert.deepEqual(requests, sent ? [{ type: sent[0], enabled: sent[1] }] : []);
+    }),
+  );
 });
 
 /** A process that writes `stdout` and ends. */
@@ -270,6 +314,13 @@ describe("omp discovery", () => {
             compat: { firstPartyProvider: false },
           },
           { ...model("relay", "plain"), api: "openai-completions", reasoning: false },
+          { ...model("openai", "both-speeds"), api: "openai-responses" },
+          {
+            ...model("openai-codex", "no-fast"),
+            api: "openai-codex-responses",
+            serviceTiers: ["ultrafast"],
+          },
+          { ...model("google-vertex", "fast-only"), api: "google-vertex" },
         ],
       },
       { model: model("anthropic", "always-thinks"), configuredThinkingLevel: "high" },
@@ -284,6 +335,9 @@ describe("omp discovery", () => {
       ["anthropic/always-thinks", [["auto", "low", "high"], "fastMode"]],
       ["relay/optional-thinking", [["auto", "off", "low"]]],
       ["relay/plain", []],
+      ["openai/both-speeds", [["default", "fast", "slow"]]],
+      ["openai-codex/no-fast", [["default", "slow"]]],
+      ["google-vertex/fast-only", ["fastMode"]],
     ]);
     assert.deepEqual(parsed?.defaultCapabilities, parsed?.models[0]?.capabilities);
   });
