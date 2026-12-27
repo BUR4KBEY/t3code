@@ -292,8 +292,17 @@ function parseModelSlug(slug: string) {
     : { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
 }
 
+/** omp reports a subagent's model with its thinking level, as in `anthropic/claude-opus-5-5:high`. */
+function splitThinkingLevel(slug: string): readonly [slug: string, level?: string] {
+  const at = slug.lastIndexOf(":");
+  const level = slug.slice(at + 1);
+  return at > 0 && Object.hasOwn(OMP_THINKING_LABELS, level) ? [slug.slice(0, at), level] : [slug];
+}
+
 export const selectedModel = (selection: ModelSelection, baseline: unknown) =>
-  selection.model === "default" ? activeModel(baseline) : parseModelSlug(selection.model);
+  selection.model === "default"
+    ? activeModel(baseline)
+    : parseModelSlug(splitThinkingLevel(selection.model)[0]);
 
 /** Slow that is not saved in omp's settings, where turning it on would reach every other session. */
 const hasSessionSlow = (state: unknown) => str(state, "slowModeScope") === "session";
@@ -401,6 +410,7 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
 
   const level =
     getModelSelectionStringOptionValue(selection, "thinking") ??
+    splitThinkingLevel(selection.model)[1] ??
     str(baseline, "configuredThinkingLevel");
   if (
     level !== undefined &&
