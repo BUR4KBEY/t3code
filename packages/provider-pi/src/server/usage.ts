@@ -175,30 +175,65 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
   }),
 };
 
-/** omp (oh-my-pi) writes Pi-compatible session JSONL under ~/.omp/agent. */
-export const makeOmpUsageReader = (
+const OMP_PROFILE_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?$/;
+
+/** The profile omp starts in. `--profile` wins, and a set but empty OMP_PROFILE hides PI_PROFILE. */
+function ompProfile(args: readonly string[], environment: NodeJS.ProcessEnv): string | undefined {
+  let profile = environment.OMP_PROFILE ?? environment.PI_PROFILE;
+  // shortcut: a "--profile" given as another flag's value counts too, parse omp's flags if that occurs.
+  for (const [index, arg] of args.entries()) {
+    if (arg === "--profile") profile = args[index + 1];
+    else if (arg.startsWith("--profile=")) profile = arg.slice("--profile=".length);
+  }
+  const name = profile?.trim();
+  return name === "default" ? undefined : name || undefined;
+}
+
+/** Where omp stores a named profile's sessions, matching omp's own lookup. */
+const resolveOmpProfileSessionsDir = Effect.fn("resolveOmpProfileSessionsDir")(function* (
+  profile: string,
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  platform: NodeJS.Platform,
+) {
+  const path = yield* Path.Path;
+  if (environment.XDG_DATA_HOME && (platform === "linux" || platform === "darwin")) {
+    const moved = path.resolve(environment.XDG_DATA_HOME, "omp", "profiles", profile);
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(moved)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (exists) return path.join(moved, "sessions");
+  }
+  const root = path.join(home, environment.PI_CONFIG_DIR || ".omp");
+  return path.resolve(root, "profiles", profile, "agent", "sessions");
+});
+
+/** omp (oh-my-pi) writes Pi-compatible session JSONL under ~/.omp/agent, or its profile's folder. */
+export const makeOmpUsageReader = <Config>(
   // Usage access is granted per instance, so only an instance that launches omp reads its files.
-  runsOmp: (config: unknown) => boolean,
-): ProviderUsageReader<unknown, Path.Path> => ({
+  // `undefined` means the instance runs something else.
+  launchArgs: (config: Config | undefined) => readonly string[] | undefined,
+): ProviderUsageReader<Config, PiUsageReaderEnv> => ({
   kind: "transcripts",
   provider: "omp",
   format: makePiFamilyUsageFormat("omp"),
   directories: Effect.fn("ompUsageReader.directories")(function* ({ config, environment }) {
+    const args = launchArgs(config);
     // Pi's overrides point omp at Pi's directory, which Pi's reader already counts; a directory
     // listed by two providers also keeps the Usage page from answering from its saved scan.
-    if (
-      !runsOmp(config) ||
-      environment.PI_CODING_AGENT_SESSION_DIR?.trim() ||
-      environment.PI_CODING_AGENT_DIR?.trim()
-    ) {
-      return [];
-    }
+    if (args === undefined || environment.PI_CODING_AGENT_SESSION_DIR?.trim()) return [];
     const path = yield* Path.Path;
-    const home = yield* HostProcess.HomeDirectory;
     const platform = yield* HostProcess.Platform;
-    return [
-      { dir: path.resolve(piHome(environment, home, platform), ".omp", "agent", "sessions") },
-    ];
+    const home = piHome(environment, yield* HostProcess.HomeDirectory, platform);
+    const profile = ompProfile(args, environment);
+    if (profile !== undefined) {
+      // omp refuses to start with any other name, and it could point outside the profiles folder.
+      if (!OMP_PROFILE_NAME.test(profile)) return [];
+      return [{ dir: yield* resolveOmpProfileSessionsDir(profile, environment, home, platform) }];
+    }
+    // omp ignores this one in a named profile.
+    if (environment.PI_CODING_AGENT_DIR?.trim()) return [];
+    return [{ dir: path.resolve(home, ".omp", "agent", "sessions") }];
   }),
 });
 

@@ -13,7 +13,9 @@ import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server/dr
 import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server/driver";
 import { OmpDriver, type OmpDriverEnv } from "@t3tools/provider-omp/server/driver";
 import { makeOmpUsageReader } from "@t3tools/provider-pi/server/usage";
-import { runsOmp } from "@t3tools/provider-acp-registry/settings";
+import type { OmpSettings } from "@t3tools/provider-omp/settings";
+import { type AcpRegistrySettings, runsOmp } from "@t3tools/provider-acp-registry/settings";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -66,8 +68,16 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   ClaudeDriver,
   CodexDriver,
   PiDriver,
-  { ...OmpDriver, usage: makeOmpUsageReader(() => true) },
-  { ...AcpRegistryDriver, usage: makeOmpUsageReader(runsOmp) },
+  {
+    ...OmpDriver,
+    usage: makeOmpUsageReader<OmpSettings>((config) => tokenizeCliArgs(config?.launchArgs ?? "")),
+  },
+  {
+    ...AcpRegistryDriver,
+    usage: makeOmpUsageReader<AcpRegistrySettings>((config) =>
+      runsOmp(config) ? config?.commandArgs : undefined,
+    ),
+  },
   CopilotDriver,
   OpenCodeDriver,
   MuseDriver,
