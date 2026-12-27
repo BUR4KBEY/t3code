@@ -14,6 +14,7 @@ import {
   formatHourLabel,
   type Rect,
   type Scene,
+  SPEND_COLORS,
   T3_MARK,
   text,
 } from "./scene";
@@ -33,6 +34,7 @@ export interface ShareCardCopy {
   readonly workdayHours: string;
   readonly busiestHour: string;
   readonly yearlyCost: string;
+  readonly yearlyStats: ReadonlyArray<{ readonly value: string; readonly label: string }>;
 }
 
 const SANS_TRACK = -0.05;
@@ -114,12 +116,12 @@ export function buildShareCard(
   );
 
   /* Main model and the year in Claude and Codex. */
-  const costSpace = cost ? gap + 136 + cost.models.length * 44 : 0;
+  const costSpace = cost ? gap + 316 : 0;
   const hero: Rect = {
     x: edge,
     y: edge + band,
     w: port ? W - edge * 2 : 790,
-    h: port ? (cost ? 480 : 600) : H - edge * 2 - band - costSpace,
+    h: port ? (cost ? 468 : 600) : H - edge * 2 - band - costSpace,
   };
   tile(hero, "#13161F");
   const heroW = hero.w - pad * 2;
@@ -231,32 +233,42 @@ export function buildShareCard(
     });
   }
 
-  /* The smaller tiles. A short history has no busiest hour yet, and the other rows share its room. */
   const belowHero = hero.y + hero.h + gap;
   if (cost) {
-    tile({ x: edge, y: belowHero, w: hero.w, h: costSpace - gap }, "#202747");
+    const { bg, ink, dim, accent } = SPEND_COLORS;
+    const height = costSpace - gap;
+    tile({ x: edge, y: belowHero, w: hero.w, h: height }, bg);
     const x = edge + pad;
     const amount = formatUsd(cost.totalUsd, copy.locale);
-    const amountSize = fit(amount, 58, 700, SANS_TRACK, heroW * 0.48);
-    write(x, belowHero + 74, copy.yearlyCost, 29, 600, "#F5F3FF", heroW * 0.49);
-    o.push(
-      text(x + heroW, belowHero + 74, amount, amountSize, 700, "#A7B6FF", {
-        anchor: "end",
-        track: SANS_TRACK,
-      }),
-    );
-    cost.models.forEach(({ name, usd }, index) => {
-      const base = belowHero + 132 + index * 44;
+    const totalW = cost.models.length ? heroW * 0.43 : heroW;
+    const size = fit(amount, 86, 700, SANS_TRACK, totalW);
+    const center = belowHero + 100;
+    const base = center + (inkBounds("0", size, 700).ascent - 46) / 2;
+    write(x, base, amount, size, 700, accent, totalW, SANS_TRACK);
+    write(x, base + 46, copy.yearlyCost, 30, 600, dim, totalW);
+    const left = x + heroW * 0.43 + pad;
+    const rowW = x + heroW - left;
+    cost.models.forEach(({ model, usd }, index) => {
+      const baseline = center + (index - (cost.models.length - 1) / 2) * 52 + 11;
+      const logo = familyLogo(model.family);
+      if (logo) drawLogo(logo, left, baseline - 23, 25, accent);
       const value = formatUsd(usd, copy.locale);
-      write(x, base, name, 32, 600, "#F5F3FF", heroW * 0.58);
+      const valueSize = fit(value, 30, 600, -0.025, rowW * 0.42);
+      const labelW = rowW - measure(value, valueSize, 600, -0.025) - 52;
+      write(left + 36, baseline, model.name, 30, 600, ink, labelW);
       o.push(
-        text(x + heroW, base, value, fit(value, 32, 600, -0.025, heroW * 0.4), 600, "#D1D8FF", {
-          anchor: "end",
-          track: -0.025,
-        }),
+        text(x + heroW, baseline, value, valueSize, 600, ink, { anchor: "end", track: -0.025 }),
       );
     });
+    copy.yearlyStats.forEach(({ value, label }, index) => {
+      const start = index === 0 ? x : left;
+      const room = index === 0 ? left - pad - x : rowW;
+      write(start, belowHero + 246, value, 52, 700, ink, room, SANS_TRACK);
+      write(start, belowHero + 286, label, 30, 600, dim, room);
+    });
   }
+
+  /* The smaller tiles. A short history has no busiest hour yet, and the other rows share its room. */
   const statsTop = belowHero + costSpace;
   const right: Rect = port
     ? { x: edge, y: statsTop, w: hero.w, h: H - edge - statsTop }

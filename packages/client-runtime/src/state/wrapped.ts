@@ -13,6 +13,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import type { WrappedModel } from "@t3tools/contracts/wrapped";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import { type EnvironmentUsage, mergeUsage } from "@t3tools/shared/usageMerge";
@@ -26,6 +27,7 @@ import {
   buildWrappedReport,
   WRAPPED_MIN_PROMPTS,
   WRAPPED_VENDOR_NAMES,
+  wrappedFamilyOf,
   wrappedModelName,
   type WrappedReport,
 } from "@t3tools/shared/wrappedReport";
@@ -231,20 +233,27 @@ export function wrappedYearlyCost(
       .map(slugName)
       .find((name) => publicNames.has(name));
   };
-  const usdByName = new Map<string, number>();
+  const byName = new Map<string, { model: WrappedModel; usd: number }>();
   for (const { provider, model, costUsd } of merged.models) {
     const name = publicName(model) ?? WRAPPED_VENDOR_NAMES[provider];
-    if (name !== undefined && costUsd > 0) {
-      usdByName.set(name, (usdByName.get(name) ?? 0) + costUsd);
-    }
+    if (name === undefined || costUsd <= 0) continue;
+    const existing = byName.get(name);
+    if (existing) existing.usd += costUsd;
+    else
+      byName.set(name, { model: { name, family: wrappedFamilyOf(provider, model) }, usd: costUsd });
   }
+  const models = Array.from(byName.values())
+    .sort((a, b) => b.usd - a.usd)
+    .slice(0, 3);
   return {
     totalUsd: merged.costUsd,
+    totalTokens: merged.totalTokens,
+    cacheSavingsUsd: merged.costQuality.cacheSavingsUsd,
+    cacheSavingsStatus: merged.costQuality.cacheSavingsStatus,
     since: first.summary.sinceDay,
     until: first.summary.untilDay,
-    models: Array.from(usdByName, ([name, usd]) => ({ name, usd }))
-      .sort((a, b) => b.usd - a.usd)
-      .slice(0, 3),
+    models,
+    restUsd: Math.max(0, merged.costUsd - models.reduce((sum, row) => sum + row.usd, 0)),
   };
 }
 

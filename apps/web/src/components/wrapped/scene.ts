@@ -23,6 +23,13 @@ export const T3_MARK: Mark = {
   paths: [{ d: T3_WORDMARK_PATH }],
 };
 
+export const SPEND_COLORS = {
+  bg: "#082A20",
+  ink: "#F7F3E8",
+  dim: "rgba(247,243,232,.72)",
+  accent: "#6EE7B7",
+};
+
 export const SANS =
   '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
 
