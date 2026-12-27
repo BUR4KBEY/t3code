@@ -91,6 +91,8 @@ export type OmpAdapterDriverEnv =
 
 type Thread = OrchestrationV2ProviderThread;
 type Frame = Record<string, unknown>;
+/** What the user did in the thread's app panels, as the apps describe it. */
+type AppNotes = NonNullable<Adapter.ProviderAdapterTurnInput["appContext"]>;
 interface ActiveTurn {
   input: Adapter.ProviderAdapterTurnInput;
   turn: OrchestrationV2ProviderTurn;
@@ -102,7 +104,12 @@ interface ActiveTurn {
    */
   pending: Map<
     string,
-    { readonly steer: MessageId | null; read: boolean; readonly untilYield?: true }
+    {
+      readonly steer: MessageId | null;
+      read: boolean;
+      readonly untilYield?: true;
+      readonly notes?: AppNotes;
+    }
   >;
   /** `id` is null while a run of omp's own goes on, which the command would abort. */
   compaction: { readonly body: Frame; id: string | null; started: boolean } | null;
@@ -304,6 +311,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const shownPages = new Set<string>();
       /** omp's approval rules by server and tool, once it reported them. */
       let policies: ReadonlyMap<string, OmpToolPolicy> = new Map();
+      /** The app notes in the conversation, by key. */
+      const readNotes = new Map<string, string>();
       const mcpApps = mcpSession
         ? yield* makeOmpMcpApps(mcpSession, (server, tool) =>
             policies.get(`${server}\0${tool}`),
@@ -496,6 +505,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return yield* protocolError("omp cancelled the session change");
         // What omp reports from here on is not about a turn of the conversation it left.
         last = null;
+        readNotes.clear();
         usage = undefined;
         // omp ends the jobs of a session it leaves, without a frame for each.
         if (record["type"] !== "navigate_tree") {
@@ -811,11 +821,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         return owned;
       });
 
-      const sendPrompt = Effect.fnUntraced(function* (current: ActiveTurn, body: Frame) {
+      const sendPrompt = Effect.fnUntraced(function* (
+        current: ActiveTurn,
+        body: Frame,
+        notes: AppNotes = [],
+      ) {
         const id = `prompt-${++sequence}`;
         // omp can be in a run of its own that T3 has not seen yet, and refuses a plain prompt then.
         yield* connection.send({ type: "prompt", id, streamingBehavior: "steer", ...body });
-        current.pending.set(id, { steer: null, read: false });
+        current.pending.set(id, { steer: null, read: false, notes });
         return id;
       });
       /** Follows a compaction to its end. False when the frame is not about that. */
@@ -863,6 +877,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           return;
         }
         const type = event["type"];
+        // The summary can have dropped them.
+        if (type === "auto_compaction_end" || type === "manual_compaction_end") readNotes.clear();
         if (type === "agent_start") settled = false;
         else if (type === "session_settled") {
           settled = true;
@@ -907,6 +923,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           // omp names no prompt here, but it reads them in the order they were sent.
           const prompt = [...current.pending.values()].find(({ read }) => !read);
           if (prompt) prompt.read = true;
+          for (const { key, text } of prompt?.notes ?? []) readNotes.set(key, text);
           if (prompt?.steer) yield* setSteer(current, prompt.steer, "completed", true);
         } else if (type === "agent_start") {
           current.running = true;
@@ -1054,10 +1071,10 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         },
         Effect.ignore({ log: true }),
       );
-      const payload = Effect.fn("Omp.payload")(function* ({
-        text,
-        attachments,
-      }: Adapter.ProviderAdapterTurnMessage) {
+      const payload = Effect.fn("Omp.payload")(function* (
+        { text, attachments }: Adapter.ProviderAdapterTurnMessage,
+        appContext: AppNotes = [],
+      ) {
         if (text.includes("$")) {
           if (!skills)
             skills = new Set(
@@ -1069,6 +1086,17 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             skills?.has(name) ? `${prefix}/skill:${name}` : match,
           );
         }
+        // omp runs a command only at the start of a prompt, so its notes wait for the next one.
+        const notes = /^\s*\//u.test(text)
+          ? []
+          : appContext.filter((note) => readNotes.get(note.key) !== note.text);
+        // An app wrote these, not the user. A tag of its own must not end the quote.
+        const quoted = notes.map(({ key, text: note, updatedAt }) => {
+          const safe = note.replace(/<(?=\s*\/?\s*external_)/giu, "&lt;");
+          const updated = updatedAt === undefined ? "" : ` updated_at="${updatedAt}"`;
+          return `<external_${key}${updated}>${safe}</external_${key}>\n\n`;
+        });
+        text = quoted.join("") + text;
         const message = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments,
@@ -1087,7 +1115,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
           });
         }
-        return images.length ? { message, images } : { message };
+        return { body: images.length ? { message, images } : { message }, notes };
       });
       const startTurn = Effect.fn("Omp.startTurn")(
         function* (turnInput: Adapter.ProviderAdapterTurnInput) {
@@ -1106,7 +1134,11 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             return yield* protocolError("Changing omp permissions requires a new session");
           const continuation = isContinuation(turnInput);
           const resume = turnInput.resume === true;
-          const body = continuation || resume ? undefined : yield* payload(turnInput.message);
+          const prompt =
+            continuation || resume
+              ? undefined
+              : yield* payload(turnInput.message, turnInput.appContext);
+          const body = prompt?.body;
           // A fork or a missed history read can leave a nonempty session without a saved head.
           const head =
             loaded.nativeConversationHeadRef?.nativeId ?? (yield* readBranch(connection)).leaf;
@@ -1189,7 +1221,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           };
           if (current.compaction) {
             if (!busy) current.compaction.id = yield* sendPrompt(current, current.compaction.body);
-          } else if (body) yield* sendPrompt(current, body);
+          } else if (body) yield* sendPrompt(current, body, prompt?.notes);
           else if (resume && !busy) {
             const id = `resume-${++sequence}`;
             yield* connection.send({ type: "resume", id });
@@ -1313,14 +1345,15 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
                 providerTurnId: steer.providerTurnId,
               });
             if (steer.modelSelection) yield* applySelection(steer.modelSelection);
+            const { body, notes } = yield* payload(steer.message, steer.appContext);
             const id = `steer-${++sequence}`;
             yield* connection.send({
               type: "prompt",
               id,
               streamingBehavior: "steer",
-              ...(yield* payload(steer.message)),
+              ...body,
             });
-            current.pending.set(id, { steer: steer.message.messageId, read: false });
+            current.pending.set(id, { steer: steer.message.messageId, read: false, notes });
             yield* setSteer(current, steer.message.messageId, "pending");
           },
           (effect, steer) =>
