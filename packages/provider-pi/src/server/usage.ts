@@ -189,23 +189,37 @@ function ompProfile(args: readonly string[], environment: NodeJS.ProcessEnv): st
   return name === "default" ? undefined : name || undefined;
 }
 
-/** Where omp stores a named profile's sessions, matching omp's own lookup. */
-const resolveOmpProfileSessionsDir = Effect.fn("resolveOmpProfileSessionsDir")(function* (
-  profile: string,
+/**
+ * Where omp stores session JSONL files for launch arguments and an environment, matching omp's own
+ * lookup. Undefined for a profile name omp refuses to start with.
+ */
+export const resolveOmpSessionsDir = Effect.fn("resolveOmpSessionsDir")(function* (
+  args: readonly string[],
   environment: NodeJS.ProcessEnv,
   home: string,
-  platform: NodeJS.Platform,
 ) {
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  if (environment.PI_CODING_AGENT_SESSION_DIR) {
+    return path.resolve(environment.PI_CODING_AGENT_SESSION_DIR);
+  }
+  const profile = ompProfile(args, environment);
+  // An invalid name could also point outside the profiles folder.
+  if (profile !== undefined && !OMP_PROFILE_NAME.test(profile)) return undefined;
+  // omp ignores this one in a named profile.
+  if (profile === undefined && environment.PI_CODING_AGENT_DIR) {
+    return path.resolve(environment.PI_CODING_AGENT_DIR, "sessions");
+  }
+  const profilePath = profile === undefined ? "" : path.join("profiles", profile);
   if (environment.XDG_DATA_HOME && (platform === "linux" || platform === "darwin")) {
-    const moved = path.resolve(environment.XDG_DATA_HOME, "omp", "profiles", profile);
+    const moved = path.resolve(environment.XDG_DATA_HOME, "omp", profilePath);
     const exists = yield* (yield* FileSystem.FileSystem)
       .exists(moved)
       .pipe(Effect.orElseSucceed(() => false));
     if (exists) return path.join(moved, "sessions");
   }
   const root = path.join(home, environment.PI_CONFIG_DIR || ".omp");
-  return path.resolve(root, "profiles", profile, "agent", "sessions");
+  return path.resolve(root, profilePath, "agent", "sessions");
 });
 
 /** omp (oh-my-pi) writes Pi-compatible session JSONL under ~/.omp/agent, or its profile's folder. */
@@ -219,21 +233,13 @@ export const makeOmpUsageReader = <Config>(
   format: makePiFamilyUsageFormat("omp"),
   directories: Effect.fn("ompUsageReader.directories")(function* ({ config, environment }) {
     const args = launchArgs(config);
-    // Pi's overrides point omp at Pi's directory, which Pi's reader already counts; a directory
+    if (args === undefined) return [];
+    const home = piHome(environment, yield* HostProcess.HomeDirectory, yield* HostProcess.Platform);
+    const dir = yield* resolveOmpSessionsDir(args, environment, home);
+    // Pi's overrides can point omp at Pi's directory, which Pi's reader already counts; a directory
     // listed by two providers also keeps the Usage page from answering from its saved scan.
-    if (args === undefined || environment.PI_CODING_AGENT_SESSION_DIR?.trim()) return [];
-    const path = yield* Path.Path;
-    const platform = yield* HostProcess.Platform;
-    const home = piHome(environment, yield* HostProcess.HomeDirectory, platform);
-    const profile = ompProfile(args, environment);
-    if (profile !== undefined) {
-      // omp refuses to start with any other name, and it could point outside the profiles folder.
-      if (!OMP_PROFILE_NAME.test(profile)) return [];
-      return [{ dir: yield* resolveOmpProfileSessionsDir(profile, environment, home, platform) }];
-    }
-    // omp ignores this one in a named profile.
-    if (environment.PI_CODING_AGENT_DIR?.trim()) return [];
-    return [{ dir: path.resolve(home, ".omp", "agent", "sessions") }];
+    if (dir === undefined || dir === (yield* resolvePiSessionsDir(environment, home))) return [];
+    return [{ dir }];
   }),
 });
 
