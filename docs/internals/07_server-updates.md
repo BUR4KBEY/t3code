@@ -80,4 +80,5 @@ backend.
   it so slow providers never delay readiness or the launcher's commit boundary.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
 - Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
-  blocking user action (approval, question, or secret).
+  blocking user action (approval, question, or secret). A secret its agent waits for without a time
+  limit is the exception: nobody could answer the closed card, so the turn continues by asking again.
