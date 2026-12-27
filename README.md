@@ -38,6 +38,8 @@ Accounts and API keys saved in omp are at the top of the same menu. Pick one to 
 
 Models that can run faster or cheaper have a **Speed** choice in the model picker. **Fast** costs more. **Slow** costs less, but replies take longer. It is there for OpenAI and Gemini models, where it lasts for that thread only. `/fast` and `/slow` typed in the chat move the picker too. Claude has no Slow in the picker, because omp keeps it as one setting for all your sessions: `/slow on` lets Claude go on at low priority after your session limit, and `/slow off` stops that everywhere. The thread shows when a Claude limit is reached and how omp goes on.
 
+To plan before any file changes, send `/plan` with your task, or `/plan on` and then your messages. omp's plan appears as a card with **Approve and execute** and **Refine plan** below it. Approving starts the work right away. To change the plan, type your feedback while it waits, or choose **Refine plan** and write it afterwards. Plan mode stays on, also after a restart or in a fork, until you approve a plan or send `/plan off`. When an agent or a schedule starts a thread in plan mode, the thread stops at the plan, and your next message on web or desktop starts the work. omp refuses plan mode while a goal is set or when `plan.enabled` is off.
+
 Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which also approves MCP calls. Full access uses `yolo`. Your omp approval rules still apply. Approving a `task` lets its children work without further prompts. Approving `tool_call` for the session covers all T3 tools it dispatches.
 
 ### omp usage history
