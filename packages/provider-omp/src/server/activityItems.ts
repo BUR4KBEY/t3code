@@ -148,6 +148,31 @@ export function ompToolItem(
       ...(exitCode === undefined ? {} : { exitCode: Math.trunc(exitCode) }),
     };
   }
+  if (name === "web_search") {
+    const query = nonBlank(str(args, "query"));
+    const response = field(details, "response");
+    const sources = field(response, "sources");
+    // Some search providers answer in words; a failed search says why in its text.
+    const answer = nonBlank(str(response, "answer"));
+    const found = (Array.isArray(sources) ? sources : []).map((source) => {
+      const title = nonBlank(str(source, "title"));
+      const url = nonBlank(str(source, "url"));
+      const snippet = nonBlank(str(source, "snippet"));
+      return {
+        ...(title === undefined ? {} : { title }),
+        ...(url === undefined ? {} : { url: url.trim() }),
+        ...(snippet === undefined ? {} : { snippet }),
+      };
+    });
+    const summary = answer ?? (found.length === 0 ? nonBlank(text) : undefined);
+    const results = summary === undefined ? found : [{ snippet: summary }, ...found];
+    return {
+      ...base,
+      type: "web_search",
+      ...(query === undefined ? {} : { patterns: [query] }),
+      ...(results.length === 0 ? {} : { results }),
+    };
+  }
   const change =
     name === "edit" || name === "write" ? fileChange(base, call, result, text) : undefined;
   if (change !== undefined) return change;
