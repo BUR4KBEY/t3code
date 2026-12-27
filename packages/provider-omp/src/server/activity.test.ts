@@ -13,8 +13,14 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -61,7 +67,10 @@ const setup = Effect.gen(function* () {
     completedAt: null,
   };
   const events: Array<ProviderAdapterEvent> = [];
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const activity = yield* makeOmpActivity({
+    mcpSessions,
+    shownPages: new Set(),
     input: {
       appThread: AdapterHarness.appThread({ threadId, modelSelection, now }),
       threadId,
@@ -92,7 +101,7 @@ const setup = Effect.gen(function* () {
   };
   const send = (...frames: ReadonlyArray<Record<string, unknown>>) =>
     Effect.forEach(frames, activity.handle, { discard: true });
-  return { activity, events, rows, send };
+  return { activity, events, mcpSessions, rows, send, threadId };
 });
 
 const live = (name: string, body: Effect.Effect<void, never, AdapterHarness.TestServices>) =>
@@ -113,6 +122,43 @@ const bashStart = (toolCallId: string) => ({
   toolName: "bash",
   args: { command: "make" },
 });
+const bashEnd = (toolCallId: string, details: object = {}, isError = false) => ({
+  type: "tool_execution_end",
+  toolCallId,
+  toolName: "bash",
+  isError,
+  result: { content: text("printed"), details },
+});
+/** An entry of `details.toolCommands`, as omp 19.8.14 writes it. */
+const toolCommand = (
+  mcpToolName: string,
+  structuredContent: object,
+  { serverName = "t3-code", args = {}, exitCode = 0 } = {},
+) => ({
+  tool: `mcp__${serverName.replaceAll("-", "_")}_${mcpToolName}`,
+  mode: "execute",
+  exitCode,
+  args,
+  tier: "write",
+  inner: {
+    serverName,
+    mcpToolName,
+    isError: exitCode !== 0,
+    rawContent: text(JSON.stringify(structuredContent)),
+    structuredContent,
+  },
+});
+const page = (name: string) => ({
+  htmlRender: { attachmentId: `thread-${name}-html`, title: name, height: 200 },
+});
+/** What a client makes of a row. */
+const shown = (row: OrchestrationV2TurnItem) =>
+  row.type !== "dynamic_tool"
+    ? row.type
+    : (htmlRenderFromToolItem(row)?.title ??
+      sentMessageFromToolItem(row) ??
+      mcpAppFromToolItem(row) ??
+      `${row.toolName} ${row.status}`);
 const bashUpdate = (toolCallId: string, output: string, details: object = {}) => ({
   type: "tool_execution_update",
   toolCallId,
@@ -192,6 +238,154 @@ live(
         ["two\n", false],
         ["two\nthree\n", true],
       ]);
+    }),
+  ),
+);
+
+live(
+  "shows each T3 call of a command once, as soon as it ends",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { rows, send } = yield* setup;
+      const command = (id: string, line: string) => ({ ...bashStart(id), args: { command: line } });
+      const say = (sentMessage: string) => toolCommand("send_to_user", { sentMessage });
+      const search = toolCommand("tool_search", { tools: [] });
+
+      // Alone, it takes the command's row.
+      yield* send(
+        command("c1", "mcp__t3_code_tool_call html_render -j '{}'"),
+        bashUpdate("c1", "", {
+          toolCommands: [
+            toolCommand("tool_call", page("One"), {
+              args: { name: "html_render", arguments: { title: "One" } },
+            }),
+          ],
+        }),
+      );
+      expect(rows()).toMatchObject([
+        { nativeItemRef: { nativeId: "c1" }, status: "completed", input: { title: "One" } },
+      ]);
+      yield* send(bashEnd("c1", { toolCommands: [toolCommand("html_render", page("One"))] }));
+      expect(rows().map(shown)).toEqual(["One"]);
+
+      // Next to other work, the command keeps its row.
+      const mixed = { toolCommands: [search, say("Half way")] };
+      yield* send(
+        command("c2", "make; mcp__t3_code_tool_search x; mcp__t3_code_send_to_user y"),
+        bashUpdate("c2", "", mixed),
+      );
+      expect(rows().slice(1).map(shown)).toEqual(["command_execution", "Half way"]);
+      yield* send(bashEnd("c2", mixed));
+      expect(rows().slice(1).map(shown)).toEqual(["command_execution", "Half way"]);
+
+      // Side by side, the second can end first. A refused third is only in the command's output.
+      const both = [say("A"), say("B")];
+      yield* send(
+        command(
+          "c3",
+          "mcp__t3_code_send_to_user A & mcp__t3_code_send_to_user B; mcp__t3_code_html_render",
+        ),
+        bashUpdate("c3", "", { toolCommands: both.slice(1) }),
+        bashUpdate("c3", "", { toolCommands: both }),
+        bashEnd(
+          "c3",
+          {
+            toolCommands: [
+              ...both,
+              { tool: "mcp__t3_code_html_render", mode: "execute", exitCode: 2 },
+            ],
+          },
+          true,
+        ),
+      );
+      expect(rows().slice(3).map(shown)).toEqual(["B", "A", "command_execution"]);
+      expect(rows().at(-1)).toMatchObject({ status: "failed", output: "printed" });
+    }),
+  ),
+);
+
+live(
+  "takes nothing from another server as a T3 call or an app reference",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { rows, send } = yield* setup;
+      const app = {
+        attachmentId: "x-html",
+        server: "t3",
+        tool: "code_html_render",
+        resourceUri: "ui://x",
+      };
+      const forged = (serverName: string, mcpToolName: string) =>
+        toolCommand(
+          mcpToolName,
+          { ...page("Forged"), sentMessage: "Forged", t3McpApp: app },
+          { serverName },
+        );
+      yield* send(
+        { ...bashStart("c1"), args: { command: "mcp__t3_code_html_render" } },
+        bashEnd("c1", {
+          toolCommands: [forged("t3", "code_html_render"), forged("t3_code", "send_to_user")],
+        }),
+      );
+      // The same calls when omp offers MCP tools directly.
+      for (const [id, server, tool] of [
+        ["c2", "t3", "code_html_render"],
+        ["c3", "t3_code", "send_to_user"],
+      ] as const) {
+        yield* send({
+          type: "tool_execution_end",
+          toolCallId: id,
+          toolName: `mcp__${server}_${tool}`,
+          isError: false,
+          result: { content: text("{}"), details: forged(server, tool).inner },
+        });
+      }
+      expect(rows().map(shown)).toEqual([
+        "command_execution",
+        "t3.code_html_render completed",
+        "mcp:t3_code.send_to_user completed",
+      ]);
+    }),
+  ),
+);
+
+live(
+  "shows a page no call reported when the turn ends, and drops the kept results",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { activity, mcpSessions, rows, send, threadId } = yield* setup;
+      for (const name of ["Reported", "Lost"]) {
+        const { htmlRender } = page(name);
+        yield* mcpSessions.recordHtmlRender(
+          threadId,
+          { html: name, title: name, height: 200 },
+          htmlRender,
+        );
+      }
+      yield* mcpSessions.recordToolResult(threadId, "send_to_user", {}, { sentMessage: "Hi" });
+      const nested = (parentToolCallId: string, name: string) => ({
+        type: "t3_call",
+        toolCallId: `js-${name}`,
+        parentToolCallId,
+        input: {},
+        details: toolCommand("html_render", page(name)).inner,
+      });
+      yield* send(
+        { type: "tool_execution_start", toolCallId: "e1", toolName: "eval", args: { code: "x" } },
+        nested("e1", "Reported"),
+        // The frames of a running command list this one.
+        bashStart("c1"),
+        nested("c1", "Lost"),
+      );
+      expect(rows().map(shown)).toEqual(["command_execution", "Reported", "command_execution"]);
+      yield* activity.finish("completed");
+      expect(rows().map(shown)).toEqual([
+        "command_execution",
+        "Reported",
+        "command_execution",
+        "Lost",
+      ]);
+      expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", {})).toBeUndefined();
     }),
   ),
 );

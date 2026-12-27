@@ -58,7 +58,9 @@ import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from 
 import { makeOmpDialogs } from "./dialogs.ts";
 import { firstDiscarded, nativeRef, readBranch, readSessionId, readSnapshot } from "./history.ts";
 import {
+  decodeOmpNestedCall,
   decodeOmpUsageReport,
+  OMP_CALL_STATUS_KEY,
   OMP_USAGE_STATUS_KEY,
   prepareOmpIntegration,
 } from "./integration.ts";
@@ -295,6 +297,7 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       let delivering: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
       /** What the agent said about its running work, by task id. */
       const marks = new Map<string, { awaited: boolean; needsUserAction: boolean }>();
+      const shownPages = new Set<string>();
       /** False while omp works, or will on its own once a job reports. */
       let settled = true;
       let ignoredOutputs = 0;
@@ -834,7 +837,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       });
 
       // One serial consumer keeps every output row ahead of the terminal that closes it.
-      const handle = Effect.fnUntraced(function* (event: Frame) {
+      const handle = Effect.fnUntraced(function* (frame: Frame) {
+        const nested =
+          frame["method"] === "setStatus" && frame["statusKey"] === OMP_CALL_STATUS_KEY
+            ? Option.getOrUndefined(decodeOmpNestedCall(frame["statusText"]))
+            : undefined;
+        const event: Frame = nested ? { ...nested, type: "t3_call" } : frame;
         const type = event["type"];
         if (type === "agent_start") settled = false;
         else if (type === "session_settled") {
@@ -1124,6 +1132,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
             input: turnInput,
             providerTurn: turn,
             agentDevenv,
+            mcpSessions: sessions,
+            shownPages,
             emit,
           }).pipe(
             Effect.provideService(Scope.Scope, turnScope),
