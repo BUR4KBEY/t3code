@@ -1,6 +1,7 @@
 import type { NodeId, PlanId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  type OrchestrationV2AgentDevenv,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderFailure,
@@ -266,9 +267,11 @@ export interface OmpActivity {
 export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: {
   readonly input: ProviderAdapterTurnInput;
   readonly providerTurn: OrchestrationV2ProviderTurn;
+  /** The devenv shell omp runs in, which its subagents share. */
+  readonly agentDevenv?: OrchestrationV2AgentDevenv | null | undefined;
   readonly emit: (event: ProviderAdapterEvent) => Effect.Effect<void>;
 }) {
-  const { emit, input, providerTurn } = options;
+  const { agentDevenv, emit, input, providerTurn } = options;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const scope = yield* Effect.scope;
   // Flushes run beside `handle`; a late one must not reopen a row that has just closed.
@@ -904,6 +907,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         handoffIds: [],
         forkedFrom: null,
         ...(contextUsage === undefined ? {} : { contextUsage }),
+        ...(agentDevenv === undefined ? {} : { nativeMetadata: { agentDevenv } }),
         createdAt: agent.startedAt,
         updatedAt: now,
       },
@@ -995,6 +999,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
         },
       },
     });
+    if (agentDevenv) yield* writeAgentThread(agent);
     yield* writeAgent(agent);
     return agent;
   });
