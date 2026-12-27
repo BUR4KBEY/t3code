@@ -24,6 +24,7 @@ import { FOLDER_NAMES_SOURCE } from "./folderNames.ts";
 import { MCP_SIGN_IN_SOURCE } from "./mcpSignIn.ts";
 import { PLAN_SOURCE } from "./plan.ts";
 import { secretToolSource } from "./secretTool.ts";
+import { SHELL_JOBS_SOURCE } from "./shellJobs.ts";
 
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -265,9 +266,9 @@ function continueGoals(pi) {
 }
 `;
 
-/** Unlike other agents, omp needs no call to wait: T3 already waits for the jobs omp wakes up for. */
+/** Unlike other agents, omp needs no call to wait: T3 already waits for all of its jobs. */
 const BACKGROUND_WAIT_INSTRUCTIONS =
-  'T3 shows this thread as waiting for your background jobs by itself. Call `t3_background_wait` with `taskIds: ["<job id>"]` only to change that: `waiting: false` for a job that just keeps running (a dev server), `needsUserAction: true` before you end your turn when only the user can finish the job (a sign-in). The job keeps running.';
+  'T3 shows this thread as waiting until your background jobs and the commands you started with `&` have ended. Two kinds need a call to `t3_background_wait` with `taskIds: ["<job id>"]` before you end your turn: `waiting: false` for one that just keeps running (a dev server), `needsUserAction: true` for one that only the user can finish (a sign-in). It keeps running. Other jobs need no call.';
 
 function instructionsSource(
   mcpSession: McpProviderSessionConfig | undefined,
@@ -303,13 +304,14 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync, statSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${GOALS_SOURCE}${MCP_SIGN_IN_SOURCE}${PLAN_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${GOALS_SOURCE}${MCP_SIGN_IN_SOURCE}${PLAN_SOURCE}${SHELL_JOBS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);
   watchCalls(pi);
   watchApprovals(pi);
   continueGoals(pi);
   watchMcpServers(pi);
+  watchShellJobs(pi);
   addPlanCommand(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;

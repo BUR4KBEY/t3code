@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpAdapterDriver } from "./adapter.ts";
 import { OMP_USAGE_STATUS_KEY } from "./integration.ts";
 import { APPROVE_PLAN, OMP_PLAN_COMMAND, OMP_PLAN_STATUS_KEY, REFINE_PLAN } from "./plan.ts";
+import { OMP_SHELL_JOBS_STATUS_KEY } from "./shellJobs.ts";
 
 type OmpRecord = Record<string, unknown>;
 
@@ -95,6 +96,14 @@ export const omp = {
     method: "setStatus",
     statusKey: OMP_USAGE_STATUS_KEY,
     statusText: JSON.stringify(report),
+  }),
+  /** What T3's extension reports each time a command started with `&` starts or ends. */
+  shellJobs: (...jobs: ReadonlyArray<readonly [id: string, label: string]>): OmpRecord => ({
+    type: "extension_ui_request",
+    id: "shell-jobs",
+    method: "setStatus",
+    statusKey: OMP_SHELL_JOBS_STATUS_KEY,
+    statusText: JSON.stringify(jobs),
   }),
   /** The last update of a call whose process ran on as a background job. */
   jobEnd: (toolCallId: string, jobId: string, text: string, state = "completed"): OmpRecord => ({
