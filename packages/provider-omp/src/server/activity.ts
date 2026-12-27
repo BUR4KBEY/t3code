@@ -58,8 +58,20 @@ const LATE_FRAMES: ReadonlySet<unknown> = new Set([
   "manual_compaction_start",
   "manual_compaction_end",
 ]);
-// These have rows of their own: the todo list, the question card and the subagents.
-const TOOLS_WITH_NATIVE_ROWS: ReadonlySet<string> = new Set(["todo", "ask", "task"]);
+// These have rows of their own: the todo list, the question card and the subagents. A `wait` gets
+// one only for the results it brings.
+const TOOLS_WITH_NATIVE_ROWS: ReadonlySet<string> = new Set(["todo", "ask", "task", "wait"]);
+/** The other automatic actions only trim tool output, and the conversation stays. */
+const HISTORY_REPLACING_COMPACTIONS: ReadonlySet<string> = new Set([
+  "context-full",
+  "handoff",
+  "remote",
+  "smolscan",
+  "snapcompact",
+]);
+/** Only automatic compactions name their action. */
+const replacesHistory = (event: unknown) =>
+  HISTORY_REPLACING_COMPACTIONS.has(str(event, "action") ?? "context-full");
 
 type Ended = Exclude<OmpItemStatus, "running">;
 
@@ -550,6 +562,9 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
   });
 
   const endCompaction = Effect.fnUntraced(function* (lane: Lane, event: unknown) {
+    // An overflow error is recovered, not final, once OMP compacts and tries again.
+    if (field(event, "willRetry") === true) lane.failure = undefined;
+    if (!replacesHistory(event)) return;
     const compaction = lane.compaction ?? {
       key: `${lane.key}:compaction:${lane.rows++}`,
       startedAt: yield* DateTime.now,
@@ -557,8 +572,6 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
     lane.compaction = undefined;
     const result = field(event, "result");
     const error = str(event, "errorMessage");
-    // An overflow error is recovered, not final, once OMP compacts and tries again.
-    if (field(event, "willRetry") === true) lane.failure = undefined;
     if (field(event, "aborted") === true) {
       return yield* writeCompaction(lane, compaction, "cancelled", "Context compaction stopped");
     }
@@ -702,6 +715,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       if (Array.isArray(phases)) return yield* writeTodos(lane, phases);
     }
     if (tool.name === "ask" && !failed) return;
+    if (tool.name === "wait" && !/^## Completed/mu.test(text)) return;
     if (tool.name === "task") {
       const results = field(details, "results");
       for (const entry of Array.isArray(results) ? results : []) {
@@ -1157,7 +1171,7 @@ export const makeOmpActivity = Effect.fn("makeOmpActivity")(function* (options: 
       }
       case "auto_compaction_start":
       case "manual_compaction_start":
-        return yield* startCompaction(lane);
+        return replacesHistory(event) ? yield* startCompaction(lane) : undefined;
       case "auto_compaction_end":
       case "manual_compaction_end":
         return yield* endCompaction(lane, event);
