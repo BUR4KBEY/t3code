@@ -17,6 +17,11 @@
     pkgs.libsecret
   ];
 
+  # Agents' LSP and debugger. The module's tsc 7 is the language server; the
+  # repo's own TypeScript build has no `tsc` on PATH.
+  languages.typescript.enable = true;
+  env.JS_DEBUG_DAP_SERVER = "${pkgs.vscode-js-debug}/lib/node_modules/js-debug/dist/src/dapDebugServer.js";
+
   # Keep pnpm's home, store, and cache inside this checkout instead of ~.
   env.PNPM_HOME = "${config.devenv.state}/pnpm";
   env.pnpm_config_store_dir = "${config.devenv.state}/pnpm-store";
