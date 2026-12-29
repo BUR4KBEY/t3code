@@ -186,17 +186,18 @@ The whole window draws during that time, so expect extra CPU use for a page that
 
 ## Fork CI and releases
 
-Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage and arm64 Android APK. The APK in the workflow artifacts uses a test signature. If you installed it, uninstall it before installing the signed release APK.
+Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage, Apple Silicon macOS DMG and arm64 Android APK. The APK in the workflow artifacts uses a test signature. If you installed it, uninstall it before installing the signed release APK.
 
 The Android fork runs without an Expo project ID, so automatic crash reporting is unavailable. You can still copy error details from a failed screen for a bug report.
 
-To publish both as an unofficial GitHub prerelease, push a tag from your fork's `main`. The release waits for both builds and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code` and uses no upstream Expo update feed.
+To publish all three as an unofficial GitHub prerelease, push a tag from your fork's `main`. The release waits for every build and includes `SHA256SUMS`. The APK installs separately as `com.bur4kbey.t3code` and uses no upstream Expo update feed.
 
 - Use `v<upstream version>-burak.<n>`. Increment `n` by one for each release and reset it to `1` when the upstream version changes (for example, `v0.1.16-burak.3` → `v0.1.17-burak.1`). Never reuse a tag or move it to another commit.
 - The APK `versionName` is the tag without the leading `v`. CI checks the built APK and stops the release on a mismatch.
 - Android requires an increasing `versionCode` for upgrades. It comes from `GITHUB_RUN_NUMBER`, which counts runs per workflow file. Renaming or recreating `fork-builds.yml` can restart the count at `1`. Before releasing from a reset counter, add a fixed offset above the last shipped `versionCode` to the run number in `apps/mobile/app.config.ts`, or Android will reject the update.
 - Always sign with the same `fork-release` keystore (`FORK_ANDROID_KEYSTORE_BASE64`). A different key forces users to uninstall before reinstalling, which wipes app data.
 - After the release is published, run `./packaging/nix/update-release.sh <tag>` and commit the updated `packaging/nix/t3-server.nix` to `main` as `chore(nix): point t3-server at <tag>`. The hash comes from the published AppImage, so this can't be part of the tagged commit.
+- Then run `./packaging/homebrew/update-cask.sh <tag> <path to your homebrew-t3code checkout>`, and commit and push the cask it writes in that repository.
 
 Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
 
@@ -208,6 +209,28 @@ gh secret set FORK_ANDROID_KEYSTORE_PASSWORD -R BUR4KBEY/t3code
 ```
 
 Keep the keystore and password backed up privately. Releases are manual downloads, not Google Play, Expo OTA, or desktop auto-updates.
+
+## Installing on macOS
+
+Apple Silicon only. The app is not notarized, so macOS blocks a downloaded copy until you remove its quarantine flag. Updates are manual.
+
+It has the same name and app ID as the official stable app, so the two can't be installed side by side in `/Applications`.
+
+With Homebrew, from the [`BUR4KBEY/homebrew-t3code`](https://github.com/BUR4KBEY/homebrew-t3code) tap:
+
+```sh
+brew tap BUR4KBEY/t3code
+brew trust --cask bur4kbey/t3code/t3-code-fork
+brew install --cask bur4kbey/t3code/t3-code-fork
+```
+
+The cask removes the quarantine flag for you, which skips Gatekeeper's check for this app. After a new release, run `brew update && brew upgrade --cask t3-code-fork`.
+
+Without Homebrew, download the DMG from [Releases](https://github.com/BUR4KBEY/t3code/releases), drag the app to Applications, then run:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/T3 Code (Beta).app"
+```
 
 ## Running the server on NixOS
 
