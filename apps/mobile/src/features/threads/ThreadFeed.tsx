@@ -400,6 +400,7 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
+import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
@@ -529,7 +530,7 @@ export interface ThreadFeedProps {
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
   readonly footer?: ReactNode;
   readonly contentPresentation: ThreadContentPresentation;
-  readonly latestRun: ThreadFeedLatestRun | null;
+  readonly latestRun: (ThreadFeedLatestRun & Pick<ThreadRunSummary, "providerStarting">) | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -2350,6 +2351,7 @@ function renderFeedEntry(
     ThreadFeedProps,
     | "detailRef"
     | "environmentId"
+    | "latestRun"
     | "onOpenAgents"
     | "onUseArtifactTemplate"
     | "canCiteInThread"
@@ -2520,6 +2522,8 @@ function renderFeedEntry(
         waitingOnSubagents={entry.waitingOnSubagents}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
+        providerStartingInstanceId={props.latestRun?.providerStarting?.instanceId}
+        environmentId={props.environmentId}
         streamingSource={entry.streamingSource}
       />
     );
@@ -5478,6 +5482,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             detailRef: props.detailRef,
             formatMessageTime,
             environmentId: props.environmentId,
+            latestRun: props.latestRun,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
             setupFoldRowId,

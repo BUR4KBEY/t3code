@@ -978,6 +978,7 @@ function ModelRail() {
                   {model.providerBadge?.showBadge ? (
                     <ProviderInstanceIcon
                       provider={model.providerDriver}
+                      icon={model.providerIcon}
                       iconUrl={model.providerIconUrl}
                       displayName={model.providerLabel}
                       accentColor={model.providerBadge?.accentColor}
@@ -989,6 +990,7 @@ function ModelRail() {
                   ) : (
                     <ProviderIcon
                       provider={model.providerDriver}
+                      icon={model.providerIcon}
                       iconUrl={model.providerIconUrl}
                       size={24}
                     />
@@ -1112,6 +1114,7 @@ function ThreadSettingsMainContent(props: {
           {model ? (
             <ProviderIcon
               provider={model.providerDriver}
+              icon={model.providerIcon}
               iconUrl={model.providerIconUrl}
               size={15}
             />

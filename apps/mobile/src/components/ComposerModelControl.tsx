@@ -47,6 +47,7 @@ export function ComposerModelControl(props: {
   const providerNameLabel = badge
     ? providerInstanceNameLabel({
         provider: props.modelOption?.providerDriver,
+        icon: props.modelOption?.providerIcon,
         iconUrl: props.modelOption?.providerIconUrl,
         displayName: badge.displayName,
         showBadge: badge.showBadge,
@@ -69,6 +70,7 @@ export function ComposerModelControl(props: {
       renderIcon={(size) =>
         badge?.showBadge ? (
           <ProviderInstanceIcon
+            icon={props.modelOption?.providerIcon}
             iconUrl={props.modelOption?.providerIconUrl}
             provider={props.modelOption?.providerDriver}
             displayName={badge.displayName}
@@ -80,6 +82,7 @@ export function ComposerModelControl(props: {
           />
         ) : (
           <ProviderIcon
+            icon={props.modelOption?.providerIcon}
             iconUrl={props.modelOption?.providerIconUrl}
             provider={props.modelOption?.providerDriver}
             size={size}

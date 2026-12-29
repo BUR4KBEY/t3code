@@ -13,6 +13,7 @@ import {
   withCodexSetupMode,
   withProviderAccentColor,
   withProviderEnabled,
+  withProviderIcon,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   applyProviderDraft,
@@ -45,6 +46,7 @@ import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import type { AppBarConfirm } from "../../components/ui/AppBar.types";
@@ -68,6 +70,7 @@ import {
   ProviderEnvironmentSection,
   providerSignInKeyRow,
 } from "./ProviderFields";
+import { ProviderIconSheet } from "./ProviderIconSheet";
 import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -246,6 +249,7 @@ function ProviderDetail(props: {
   const [sheet, setSheet] = useState<
     | { readonly kind: "secret"; readonly id: string }
     | { readonly kind: "variable"; readonly name: string | null }
+    | { readonly kind: "icon" }
     | null
   >(null);
   const showReason = useReasonAlert();
@@ -534,6 +538,19 @@ function ProviderDetail(props: {
               disabled={textLocked}
               onChangeText={(text) => changeText("displayName", text)}
             />
+            <ListRow
+              leading={
+                <ProviderIcon
+                  provider={row.driver}
+                  icon={instance.icon}
+                  iconUrl={provider?.iconUrl}
+                  size={22}
+                />
+              }
+              label={gt`Icon`}
+              disabled={disabled}
+              onPress={() => setSheet({ kind: "icon" })}
+            />
             <AccentSwatches
               value={color}
               disabled={disabled}
@@ -584,6 +601,16 @@ function ProviderDetail(props: {
           description={description}
           name={sheet.name}
           onSave={save}
+          onClose={closeSheet}
+        />
+      ) : sheet?.kind === "icon" ? (
+        <ProviderIconSheet
+          provider={row.driver}
+          iconUrl={provider?.iconUrl}
+          name={name}
+          icon={instance.icon}
+          disabled={disabled}
+          onSave={(icon) => saveNow(withProviderIcon(instance, icon))}
           onClose={closeSheet}
         />
       ) : null}

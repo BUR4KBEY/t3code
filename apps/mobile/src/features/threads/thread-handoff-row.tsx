@@ -234,6 +234,7 @@ function HandoffEndpoint(props: {
       {showBadge && provider !== undefined ? (
         <ProviderInstanceIcon
           provider={provider.driver}
+          icon={provider.icon}
           iconUrl={provider.iconUrl}
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
@@ -244,6 +245,7 @@ function HandoffEndpoint(props: {
       ) : (
         <ProviderIcon
           provider={provider?.driver ?? props.instanceId}
+          icon={provider?.icon}
           iconUrl={provider?.iconUrl}
           size={12}
         />

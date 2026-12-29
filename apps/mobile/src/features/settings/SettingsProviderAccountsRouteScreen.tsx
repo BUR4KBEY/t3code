@@ -142,11 +142,11 @@ export function SettingsProviderAccountsRouteScreen() {
   );
 }
 
-/** An account's provider logo, with a dot in its accent color. */
+/** An account's icon or provider logo, with a dot in its accent color. */
 function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   return (
     <View>
-      <ProviderIcon provider={row.driver} iconUrl={row.iconUrl} size={22} />
+      <ProviderIcon provider={row.driver} icon={row.icon} iconUrl={row.iconUrl} size={22} />
       {row.accentColor === undefined ? null : (
         <View
           className="absolute -right-1 -bottom-1 size-2.5 rounded-full"

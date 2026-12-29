@@ -10,7 +10,10 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  isProviderDriverKind,
+  type ProviderInstanceIcon,
+} from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
@@ -39,6 +42,7 @@ export type ModelOption = {
   readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
+  readonly providerIcon?: ProviderInstanceIcon | undefined;
   readonly providerBadge?: {
     readonly displayName: string;
     readonly accentColor?: string;
@@ -418,6 +422,7 @@ function computeModelOptions(
     instanceId: provider.instanceId,
     displayName: resolveProviderInstanceDisplayName(provider),
     driverKind: provider.driver,
+    icon: provider.icon,
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
   }));
@@ -437,6 +442,7 @@ function computeModelOptions(
         displayName: snapshot?.displayName ?? instance?.displayName,
       }),
       driverKind: driver,
+      icon: snapshot?.icon ?? instance?.icon,
       acpRegistryAgentId: registryAgentId(instanceId),
       enabled: snapshot?.enabled ?? instance?.enabled ?? false,
     };
@@ -495,6 +501,7 @@ function computeModelOptions(
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
+        ...(provider.icon ? { providerIcon: provider.icon } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
@@ -537,6 +544,7 @@ function computeModelOptions(
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
+      const providerIcon = provider?.icon ?? instanceConfig?.icon;
       const providerBadge = providerBadgeFor(fallbackModelSelection.instanceId);
       const providerLabel =
         providerBadge?.displayName ??
@@ -558,6 +566,7 @@ function computeModelOptions(
         providerLabel,
         providerDriver,
         providerBadge,
+        ...(providerIcon ? { providerIcon } : {}),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
         ...(model?.notice ? { notice: model.notice } : {}),

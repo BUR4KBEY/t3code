@@ -134,6 +134,34 @@ describe("mobile model options", () => {
     expect(groups.map((group) => group.models[0]?.providerBadge?.showBadge)).toEqual([true, true]);
   });
 
+  it("tells accounts apart by their own icons instead of a badge", () => {
+    const icon = { kind: "emoji", emoji: "🦊" } as const;
+    const instance = (instanceId: string) => ({
+      instanceId,
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [{ slug: "gpt-6", name: "GPT-6", capabilities: null }],
+    });
+    const config = {
+      providers: [instance("codex"), { ...instance("codex_work"), icon }],
+    } as unknown as ServerConfig;
+    const retired = { instanceId: ProviderInstanceId.make("codex_work"), model: "gone" };
+
+    expect(
+      buildModelOptions(config, retired, undefined, null).map((option) => [
+        option.key,
+        option.providerIcon,
+        option.providerBadge?.showBadge,
+      ]),
+    ).toEqual([
+      ["codex:gpt-6", undefined, false],
+      ["codex_work:gpt-6", icon, false],
+      ["codex_work:gone", icon, false],
+    ]);
+  });
+
   it("keeps accounts in the continuation group and excludes other providers", () => {
     const config = {
       providers: [

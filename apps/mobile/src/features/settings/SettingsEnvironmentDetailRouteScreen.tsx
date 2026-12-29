@@ -420,6 +420,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           <View className="flex-row items-center gap-2">
                             <ProviderIcon
                               provider={provider.driver}
+                              icon={provider.icon}
                               iconUrl={provider.iconUrl}
                               size={18}
                             />

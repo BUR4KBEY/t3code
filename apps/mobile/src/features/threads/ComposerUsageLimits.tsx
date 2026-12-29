@@ -24,6 +24,7 @@ export function ComposerUsageLimits({
 }) {
   const gt = useGT();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const now = Date.parse(report.createdAt);
   const close = (
     <Pressable
@@ -52,6 +53,7 @@ export function ComposerUsageLimits({
               driver={account.driver}
               usageProvider={usageProviderKind(account, settings)}
               accentColor={account.accentColor}
+              icon={providers?.find((provider) => provider.instanceId === account.instanceId)?.icon}
               label={driverLabel}
               instanceLabel={
                 account.instanceId
