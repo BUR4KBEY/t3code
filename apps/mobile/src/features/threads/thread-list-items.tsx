@@ -89,7 +89,8 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
+import { PickedIcon } from "../../components/IconPicker";
+import { ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
@@ -995,7 +996,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
               style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
           </View>
-          {heading.group.icon ? <ThreadGroupIcon icon={heading.group.icon} size={18} /> : null}
+          {heading.group.icon ? <PickedIcon icon={heading.group.icon} size={18} /> : null}
           <Text
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",
@@ -1605,6 +1606,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const providerNameLabel = providerInstance
     ? providerInstanceNameLabel({
         provider: providerInstance.driverKind,
+        icon: providerInstance.icon,
         iconUrl: providerIconUrl,
         displayName: providerInstance.displayName,
         showBadge: providerInstance.showBadge,
@@ -3182,10 +3184,16 @@ export function threadRowItemNode(
             // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
             // background, including the hover one.
             <View key={provider.instanceId} className="mr-px w-[5px] overflow-hidden opacity-30">
-              <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={12} />
+              <ProviderIcon
+                provider={provider.driver}
+                icon={provider.icon}
+                iconUrl={provider.iconUrl}
+                size={12}
+              />
             </View>
           ))}
           <ProviderInstanceIcon
+            icon={agents.instance.icon}
             iconUrl={agents.iconUrl}
             provider={agents.instance.driverKind}
             size={14}

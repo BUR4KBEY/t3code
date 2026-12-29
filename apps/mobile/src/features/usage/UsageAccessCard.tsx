@@ -82,7 +82,14 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           {agents.map((agent) => (
             <ListRowLayout
               key={agent.key}
-              leading={<ProviderIcon provider={agent.driver} iconUrl={agent.iconUrl} size={20} />}
+              leading={
+                <ProviderIcon
+                  provider={agent.driver}
+                  icon={agent.icon}
+                  iconUrl={agent.iconUrl}
+                  size={20}
+                />
+              }
               label={agent.name}
               description={usageAccessReadsLabel(agent.driver, messages)}
               oneLine

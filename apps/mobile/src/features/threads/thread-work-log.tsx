@@ -58,6 +58,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
@@ -1987,6 +1988,16 @@ export function ThreadWorkGroupToggle(props: {
   );
 }
 
+function StartingProviderIcon(props: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId | undefined;
+  readonly driver: string;
+}) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
+  const icon = providers?.find((provider) => provider.instanceId === props.instanceId)?.icon;
+  return <ProviderIcon provider={props.driver} icon={icon} size={14} />;
+}
+
 export function ThreadThinkingRow(props: {
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
@@ -1997,6 +2008,8 @@ export function ThreadThinkingRow(props: {
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
+  readonly providerStartingInstanceId?: ProviderInstanceId | undefined;
+  readonly environmentId: EnvironmentId;
   readonly streamingSource?: ThreadFeedStreamingTextSource | undefined;
 }) {
   const gt = useGT();
@@ -2025,7 +2038,11 @@ export function ThreadThinkingRow(props: {
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
+              <StartingProviderIcon
+                environmentId={props.environmentId}
+                instanceId={props.providerStartingInstanceId}
+                driver={driver}
+              />
             </View>
           )
         }

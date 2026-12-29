@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
@@ -75,7 +76,7 @@ export function SubagentMessageForm(props: {
 }
 
 export function ProviderSubagentBar(props: {
-  readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
+  readonly provider: Pick<ServerProvider, "driver" | "icon" | "iconUrl"> | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
@@ -112,6 +113,7 @@ export function ProviderSubagentBar(props: {
         <View className="min-w-0 flex-row items-center gap-1.5">
           {props.provider ? (
             <ProviderIcon
+              icon={props.provider.icon}
               iconUrl={props.provider.iconUrl}
               provider={props.provider.driver}
               size={16}

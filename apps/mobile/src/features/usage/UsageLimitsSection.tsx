@@ -179,6 +179,7 @@ export function AccountLimits(props: {
   readonly driver: ServerProvider["driver"];
   readonly usageProvider: UsageProviderKind | null;
   readonly accentColor?: string | undefined;
+  readonly icon?: ServerProvider["icon"] | undefined;
   readonly label: string;
   readonly instanceLabel: string;
   readonly detail: string | undefined;
@@ -206,7 +207,7 @@ export function AccountLimits(props: {
       }
     >
       <View className="flex-row items-center gap-2">
-        <ProviderIcon provider={props.driver} size={16} />
+        <ProviderIcon provider={props.driver} icon={props.icon} size={16} />
         <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
           <Text className="text-base font-t3-medium text-foreground">{props.label}</Text>
           {props.instanceLabel !== props.label ? (

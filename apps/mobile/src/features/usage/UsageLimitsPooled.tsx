@@ -642,7 +642,7 @@ export function UsageLimitsSection({
           .join(", ");
         const heading = (
           <View className="min-w-0 grow shrink flex-row items-center gap-2">
-            <ProviderIcon provider={pool.driver} size={20} />
+            <ProviderIcon provider={pool.driver} icon={single?.icon} size={20} />
             <View className="min-w-0 flex-1">
               <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
               {account && account !== provider ? (
@@ -790,7 +790,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
+                <ProviderIcon provider={account.driver} icon={account.icon} size={24} />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
                   {account.displayName ??
                     providerClients.get(account.driver)?.label ??

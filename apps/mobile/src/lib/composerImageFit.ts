@@ -64,7 +64,7 @@ function shrinkToByteLimit(
 }
 
 // The context retains the bitmap separately from the ImageRef returned by renderAsync.
-async function renderAndRelease(context: ImageManipulatorContext) {
+export async function renderAndRelease(context: ImageManipulatorContext) {
   try {
     return await context.renderAsync();
   } finally {

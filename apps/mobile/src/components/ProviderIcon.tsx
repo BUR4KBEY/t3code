@@ -11,7 +11,9 @@ import { useId, useState } from "react";
 
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import type { ProviderInstanceIcon as CustomProviderIcon } from "@t3tools/contracts/providerInstance";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { PickedIcon } from "./IconPicker";
 import { AppText as Text } from "./ui/AppText";
 import {
   elevenLabsIcon,
@@ -22,6 +24,8 @@ import {
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
+  /** What the user picked for this instance, shown instead of the provider's own logo. */
+  readonly icon?: CustomProviderIcon | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly size?: number;
 };
@@ -81,6 +85,20 @@ export function ProviderIcon(props: ProviderIconProps) {
   const gradientId = useId();
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
+
+  if (props.icon?.kind === "image") {
+    return (
+      <Image
+        accessibilityIgnoresInvertColors
+        cachePolicy="memory"
+        contentFit="contain"
+        recyclingKey={props.icon.dataUrl}
+        source={{ uri: props.icon.dataUrl }}
+        style={{ width: size, height: size, borderRadius: size * 0.2 }}
+      />
+    );
+  }
+  if (props.icon) return <PickedIcon icon={props.icon} size={size} />;
 
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (
@@ -167,6 +185,7 @@ export function ProviderIcon(props: ProviderIconProps) {
 }
 
 export function ProviderInstanceIcon(props: {
+  readonly icon?: CustomProviderIcon | undefined;
   readonly iconUrl?: string | null;
   readonly provider: string | null | undefined;
   readonly size?: number;
@@ -222,7 +241,12 @@ export function ProviderInstanceIcon(props: {
   ) : null;
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-end" }}>
-      <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={size} />
+      <ProviderIcon
+        icon={props.icon}
+        iconUrl={props.iconUrl}
+        provider={props.provider}
+        size={size}
+      />
       {corner && badge ? (
         // An absolute view is capped at the logo width, so a wider anchor holds the tab.
         <View
