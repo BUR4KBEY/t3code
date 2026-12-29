@@ -1,3 +1,4 @@
+import type { ProviderInstanceIcon as ProviderInstanceIconValue } from "@t3tools/contracts/providerInstance";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -22,6 +23,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
   providerAccentColor?: string | undefined;
+  providerIcon?: ProviderInstanceIconValue | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   isFavorite: boolean;
@@ -63,6 +65,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
+        icon={props.providerIcon}
         acpRegistryAgentId={props.acpRegistryAgentId}
         acpRegistryIconUrl={props.acpRegistryIconUrl}
         showBadge={props.showInstanceBadge}

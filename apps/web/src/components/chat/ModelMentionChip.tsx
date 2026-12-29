@@ -1,7 +1,9 @@
+import type { ProviderInstanceIcon as ProviderInstanceIconValue } from "@t3tools/contracts/providerInstance";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -17,6 +19,7 @@ interface ModelMentionPresentation {
   readonly providerLabel: string;
   readonly driverKind: ProviderDriverKind;
   readonly providerDisplayName: string;
+  readonly icon: ProviderInstanceIconValue | undefined;
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
 }
@@ -27,6 +30,7 @@ function presentationsEqual(left: ModelMentionPresentation, right: ModelMentionP
     left.providerLabel === right.providerLabel &&
     left.driverKind === right.driverKind &&
     left.providerDisplayName === right.providerDisplayName &&
+    Equal.equals(left.icon, right.icon) &&
     left.acpRegistryAgentId === right.acpRegistryAgentId &&
     left.acpRegistryIconUrl === right.acpRegistryIconUrl
   );
@@ -51,6 +55,7 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
       providerLabel: option.subProvider ?? entry.displayName,
       driverKind: entry.driverKind,
       providerDisplayName: entry.displayName,
+      icon: entry.icon,
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
     };
@@ -108,6 +113,7 @@ export function ModelMentionChip(props: {
         <ProviderInstanceIcon
           driverKind={presentation.driverKind}
           displayName={presentation.providerDisplayName}
+          icon={presentation.icon}
           acpRegistryAgentId={presentation.acpRegistryAgentId}
           acpRegistryIconUrl={presentation.acpRegistryIconUrl}
           className="z-auto"

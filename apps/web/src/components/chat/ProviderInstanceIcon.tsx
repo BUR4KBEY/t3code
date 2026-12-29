@@ -8,7 +8,10 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceIcon as CustomProviderIcon,
+} from "@t3tools/contracts/providerInstance";
 import {
   AnthropicIcon,
   AntigravityIcon,
@@ -21,6 +24,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
+import { ProjectIconGlyph } from "../ProjectFavicon";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
   AcpRegistryAgentIcon,
@@ -92,6 +96,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
   accentColor?: string | undefined;
+  /** The user's own icon for this instance, shown instead of the logo. */
+  icon?: CustomProviderIcon | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
@@ -123,7 +129,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
-  const isCustomEndpoint = props.driverKind === "openaiCompatible";
+  const isCustomEndpoint = !props.icon && props.driverKind === "openaiCompatible";
   const [firstGlyph, ...restGlyphs] = isCustomEndpoint
     ? providerInstanceGlyphs(providerInstanceInitials(props.displayName))
     : [];
@@ -184,7 +190,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {props.icon?.kind === "image" ? (
+        <img
+          src={props.icon.dataUrl}
+          alt=""
+          className={cn("size-5 shrink-0 rounded-sm object-contain", iconClassName)}
+        />
+      ) : props.icon ? (
+        <ProjectIconGlyph icon={props.icon} className={cn("size-5", iconClassName)} />
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"

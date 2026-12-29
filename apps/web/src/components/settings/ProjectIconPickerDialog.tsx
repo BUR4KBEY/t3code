@@ -305,12 +305,19 @@ export function ProjectIconPicker({
   onDraftChange,
   preview,
   onEnter,
+  image,
 }: {
   readonly draft: ProjectIconDraft;
   readonly savedIcon: string | null;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
   readonly preview: ReactNode;
   readonly onEnter?: () => void;
+  /** Adds an Image tab, for hosts that can save a picture. */
+  readonly image?: {
+    readonly selected: boolean;
+    readonly onSelectedChange: (selected: boolean) => void;
+    readonly pane: ReactNode;
+  };
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -341,10 +348,12 @@ export function ProjectIconPicker({
         aria-label={gt`Icon type`}
         variant="segmented"
         className="w-full *:flex-1"
-        value={[draft.mode]}
+        value={[image?.selected ? "image" : draft.mode]}
         onValueChange={(next) => {
           const mode = next[0];
+          if (mode === "image") image?.onSelectedChange(true);
           if (mode === "lucide" || mode === "emoji" || mode === "monogram") {
+            image?.onSelectedChange(false);
             onDraftChange({ ...draft, mode });
           }
         }}
@@ -358,9 +367,14 @@ export function ProjectIconPicker({
         <Toggle value="monogram">
           <T>Monogram</T>
         </Toggle>
+        {image ? (
+          <Toggle value="image">
+            <T>Image</T>
+          </Toggle>
+        ) : null}
       </ToggleGroup>
 
-      {draft.mode !== "emoji" ? (
+      {!image?.selected && draft.mode !== "emoji" ? (
         <div>
           <PickerSectionLabel>
             <T>Color</T>
@@ -389,7 +403,9 @@ export function ProjectIconPicker({
         </div>
       ) : null}
 
-      {draft.mode === "lucide" ? (
+      {image?.selected ? (
+        image.pane
+      ) : draft.mode === "lucide" ? (
         <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
       ) : draft.mode === "emoji" ? (
         <EmojiPane

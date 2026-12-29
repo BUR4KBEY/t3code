@@ -19,6 +19,7 @@ import {
   withProviderDisplayName,
   withProviderEnabled,
   withProviderEnvironment,
+  withProviderIcon,
   missingProviderProgram,
   signInKeyText,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -46,7 +47,7 @@ import {
   LogInIcon,
   MoreVertical,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -92,6 +93,12 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import type { SecretSource } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+
+const ProviderIconPickerDialog = lazy(() =>
+  import("./ProviderIconPickerDialog").then((module) => ({
+    default: module.ProviderIconPickerDialog,
+  })),
+);
 
 const NO_PROJECTS: ReadonlyArray<{
   readonly id: ProjectId;
@@ -298,6 +305,8 @@ export function ProviderInstanceDetail({
   const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
     onUpdate(withProviderEnvironment(instance, environment));
   const nameSave = useSaveFeedback();
+  const iconSave = useSaveFeedback();
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const usageSave = useSaveFeedback();
   const accountRows = account({
     signInKey: signInKey && { ...signInKey, onUse: () => setEnteringKey(true) },
@@ -727,6 +736,42 @@ export function ProviderInstanceDetail({
             </div>
           }
         />
+        <SettingsRow
+          title={
+            <>
+              <T>Icon</T>
+              <SaveMark status={iconSave.status} />
+            </>
+          }
+          description={gt`Shown instead of the provider's logo.`}
+          control={
+            <div
+              {...inertWhenReadOnly}
+              className={cn("flex items-center gap-2", inertWhenReadOnly.className)}
+            >
+              <ProviderTitleIcon instance={instance} />
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={gt`Change icon for ${{ provider: name }}`}
+                onClick={() => setIconPickerOpen(true)}
+              >
+                {gt({ context: "verb, opens the icon picker" })`Change`}
+              </Button>
+            </div>
+          }
+        />
+        {iconPickerOpen && !readOnly ? (
+          <Suspense fallback={null}>
+            <ProviderIconPickerDialog
+              driver={instance.driver}
+              name={name}
+              current={instance.icon}
+              onClose={() => setIconPickerOpen(false)}
+              onSelect={(icon) => iconSave.track(onUpdate(withProviderIcon(instance, icon)))}
+            />
+          </Suspense>
+        ) : null}
       </SettingsSection>
 
       {provider?.savedSecrets === true ? (

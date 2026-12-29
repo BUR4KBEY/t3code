@@ -86,6 +86,7 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
       prompt,
       key: promptKey(prompt),
       accentColor: snapshot?.accentColor,
+      icon: snapshot?.icon,
       label: resolveProviderInstanceDisplayName(
         snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
       ),
@@ -119,12 +120,13 @@ function UsageAccessRows({
               </h3>
             ) : null}
             <SettingsGroup>
-              {group.map(({ prompt, key, label, accentColor }) => (
+              {group.map(({ prompt, key, label, accentColor, icon }) => (
                 <div key={key} className="flex items-center gap-3 px-3.5 py-3">
                   <ProviderInstanceIcon
                     driverKind={prompt.driver}
                     displayName={label}
                     accentColor={accentColor}
+                    icon={icon}
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">{label}</span>

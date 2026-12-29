@@ -1,3 +1,4 @@
+import type { ProviderInstanceIcon as ProviderInstanceIconValue } from "@t3tools/contracts/providerInstance";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
   resolveProviderSkillSourceKind,
@@ -105,6 +106,7 @@ export type ComposerCommandItem =
       model: string;
       driverKind: ProviderDriverKind;
       providerDisplayName: string;
+      providerIcon: ProviderInstanceIconValue | undefined;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
       label: string;
@@ -384,6 +386,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <ProviderInstanceIcon
           driverKind={props.item.driverKind}
           displayName={props.item.providerDisplayName}
+          icon={props.item.providerIcon}
           acpRegistryAgentId={props.item.acpRegistryAgentId}
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
           className="size-4 shrink-0"

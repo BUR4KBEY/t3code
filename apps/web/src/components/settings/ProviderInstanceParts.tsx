@@ -93,6 +93,7 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
           ? undefined
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
+      icon={instance.icon}
       showBadge={Boolean(accentColor)}
       className="h-5 min-w-5"
       size="compact"
