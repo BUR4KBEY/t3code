@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes the cask for a published fork release into a BUR4KBEY/homebrew-t3code checkout:
-# ./update-cask.sh v0.1.19-burak.7 ~/Projects/homebrew-t3code
+# Writes the cask for a published fork release into a BUR4KBEY/homebrew checkout:
+# ./update-cask.sh v0.1.19-burak.7 ~/Projects/homebrew
 # Run it after the "Fork builds" workflow has published the release.
 set -euo pipefail
 usage='usage: update-cask.sh <tag> <tap checkout>'
@@ -20,8 +20,8 @@ if [[ -z $hash ]]; then
   exit 1
 fi
 
-mkdir -p "$tap/Casks"
-cat >"$tap/Casks/t3-code-fork.rb" <<EOF
+mkdir -p "$tap/Casks/t3code"
+cat >"$tap/Casks/t3code/t3-code-fork.rb" <<EOF
 cask "t3-code-fork" do
   version "$version"
   sha256 "$hash"

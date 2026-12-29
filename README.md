@@ -197,7 +197,7 @@ To publish all three as an unofficial GitHub prerelease, push a tag from your fo
 - Android requires an increasing `versionCode` for upgrades. It comes from `GITHUB_RUN_NUMBER`, which counts runs per workflow file. Renaming or recreating `fork-builds.yml` can restart the count at `1`. Before releasing from a reset counter, add a fixed offset above the last shipped `versionCode` to the run number in `apps/mobile/app.config.ts`, or Android will reject the update.
 - Always sign with the same `fork-release` keystore (`FORK_ANDROID_KEYSTORE_BASE64`). A different key forces users to uninstall before reinstalling, which wipes app data.
 - After the release is published, run `./packaging/nix/update-release.sh <tag>` and commit the updated `packaging/nix/t3-server.nix` to `main` as `chore(nix): point t3-server at <tag>`. The hash comes from the published AppImage, so this can't be part of the tagged commit.
-- Then run `./packaging/homebrew/update-cask.sh <tag> <path to your homebrew-t3code checkout>`, and commit and push the cask it writes in that repository.
+- Then run `./packaging/homebrew/update-cask.sh <tag> <path to your BUR4KBEY/homebrew checkout>`, and commit and push the cask it writes in that repository.
 
 Before the first tag, create or reuse a PKCS#12 keystore with alias `fork-release`:
 
@@ -216,12 +216,12 @@ Apple Silicon only. The app is not notarized, so macOS blocks a downloaded copy 
 
 It has the same name and app ID as the official stable app, so the two can't be installed side by side in `/Applications`.
 
-With Homebrew, from the [`BUR4KBEY/homebrew-t3code`](https://github.com/BUR4KBEY/homebrew-t3code) tap:
+With Homebrew, from the [`BUR4KBEY/homebrew`](https://github.com/BUR4KBEY/homebrew) tap:
 
 ```sh
-brew tap BUR4KBEY/t3code
-brew trust --cask bur4kbey/t3code/t3-code-fork
-brew install --cask bur4kbey/t3code/t3-code-fork
+brew tap bur4kbey/tap https://github.com/BUR4KBEY/homebrew
+brew trust --cask bur4kbey/tap/t3-code-fork
+brew install --cask bur4kbey/tap/t3-code-fork
 ```
 
 The cask removes the quarantine flag for you, which skips Gatekeeper's check for this app. After a new release, run `brew update && brew upgrade --cask t3-code-fork`.
