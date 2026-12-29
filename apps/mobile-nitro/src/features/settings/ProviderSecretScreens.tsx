@@ -46,7 +46,7 @@ import { footerOf } from "./ProviderFields.tsx";
 type Settled = { readonly next: ProviderInstanceConfig | null } | { readonly problem: string };
 
 /** The form's save, on the latest saved instance: closes it once saved, else shows why not. */
-function useFormSave(environmentId: EnvironmentId, instanceId: ProviderInstanceId) {
+export function useFormSave(environmentId: EnvironmentId, instanceId: ProviderInstanceId) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [saving, setSaving] = useState(false);
@@ -83,9 +83,11 @@ function useFormSave(environmentId: EnvironmentId, instanceId: ProviderInstanceI
   };
 }
 
-function FormPage(props: {
+export function FormPage(props: {
   readonly title: string;
   readonly saving: boolean;
+  /** Leaves Save out while there is nothing valid to save. */
+  readonly saveDisabled?: boolean;
   readonly onSave: () => void;
   readonly children: ReactNode;
 }) {
@@ -98,6 +100,7 @@ function FormPage(props: {
         confirm={{
           label: m(msg("Save")),
           busyLabel: props.saving ? m(msg("Saving…")) : undefined,
+          disabled: props.saveDisabled === true,
           onPress: props.onSave,
         }}
       />

@@ -60,6 +60,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ActionRow,
   FieldRow,
@@ -502,6 +503,21 @@ function ProviderDetail(props: {
         verbatim
         disabled={textLocked}
         onChange={(text) => changeText("displayName", text)}
+      />
+      <GroupedRow
+        key="icon"
+        title={m(msg("Icon"))}
+        accessory={
+          <ProviderIcon
+            driver={row.driver}
+            icon={instance.icon}
+            iconUrl={provider?.iconUrl}
+            size={22}
+          />
+        }
+        chevron
+        disabled={disabled}
+        onPress={() => navigation.push("ProviderIcon", { environmentId, instanceId })}
       />
       <AccentSwatches
         key="swatches"

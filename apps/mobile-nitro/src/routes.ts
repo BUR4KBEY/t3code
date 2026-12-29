@@ -370,6 +370,7 @@ export type SettingsRoutes = {
     readonly instanceId: ProviderInstanceId;
     readonly settingId: string;
   };
+  ProviderIcon: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
   ProviderVariable: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;

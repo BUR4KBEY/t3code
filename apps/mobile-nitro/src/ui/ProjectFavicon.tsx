@@ -1,5 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { groupIconSvg } from "@t3tools/client-runtime/thread-group-editor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceIcon } from "@t3tools/contracts/providerInstance";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
   type FaviconColorScheme,
@@ -17,6 +19,7 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { Icon } from "./Icon.tsx";
+import { imageLoaderFor, svgImageLoaderFor } from "./RemoteImage.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
@@ -266,15 +269,51 @@ function monogramStyle(background: string, size: number) {
   return style;
 }
 
-export function ThreadGroupGlyph({
-  icon,
-  size,
-}: {
-  icon: Exclude<ProjectIcon, { kind: "lucide" }>;
-  size: number;
-}) {
-  return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
+const MAX_LUCIDE_URLS = 100;
+const lucideUrls = new Map<string, string>();
+
+function lucideUrl(icon: Extract<ProviderInstanceIcon, { kind: "lucide" }>) {
+  const key = `${icon.name}:${icon.color}`;
+  let url = lucideUrls.get(key);
+  if (url === undefined) {
+    if (lucideUrls.size >= MAX_LUCIDE_URLS) lucideUrls.clear();
+    url = `data:image/svg+xml,${encodeURIComponent(groupIconSvg(icon))}`;
+    lucideUrls.set(key, url);
+  }
+  return url;
 }
+
+/** The icon picked for a thread group or a provider, in a square of `size`. */
+export const CustomIcon = memo(function CustomIcon(props: {
+  readonly icon: ProviderInstanceIcon;
+  readonly size: number;
+  readonly opacity?: number;
+}) {
+  const { icon, size, opacity } = props;
+  const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(size, opacity);
+  if (icon.kind === "image") {
+    return (
+      <Image
+        image={imageLoaderFor(icon.dataUrl)}
+        resizeMode="contain"
+        layout={imageLayout}
+        style={imageStyle}
+      />
+    );
+  }
+  if (icon.kind === "lucide") {
+    const opacityStyle = leafOpacityStyle(opacity);
+    return (
+      <Image
+        image={svgImageLoaderFor(lucideUrl(icon), Math.max(48, size * 3))}
+        resizeMode="contain"
+        layout={imageLayout}
+        {...(opacityStyle === undefined ? {} : { style: opacityStyle })}
+      />
+    );
+  }
+  return <ProjectGlyph title="" icon={icon} size={size} layout={glyphLayout} opacity={opacity} />;
+});
 
 function ProjectGlyph(props: {
   readonly title: string;

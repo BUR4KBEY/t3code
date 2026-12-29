@@ -11,6 +11,7 @@ import {
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { type ReactNode, useState } from "react";
@@ -83,7 +84,7 @@ export function SubagentMessageForm(props: { readonly threadRef: ScopedThreadRef
  * threads, showing model/status, an optional "Work" inspector sheet, and "Open parent".
  */
 export function ProviderSubagentBar(props: {
-  readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
+  readonly provider: Pick<ServerProvider, "driver" | "icon" | "iconUrl"> | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
@@ -111,6 +112,7 @@ export function ProviderSubagentBar(props: {
           {props.provider ? (
             <ProviderIcon
               driver={props.provider.driver}
+              icon={props.provider.icon}
               iconUrl={props.provider.iconUrl}
               size={16}
             />

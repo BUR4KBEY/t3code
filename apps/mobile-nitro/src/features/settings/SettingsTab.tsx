@@ -53,6 +53,7 @@ import {
   AddProviderSecretScreen,
   AddProviderSignInScreen,
 } from "./AddProviderScreens.tsx";
+import { ProviderIconScreen } from "./ProviderIconScreen.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import {
@@ -298,6 +299,11 @@ export function SettingsTab() {
         options={{
           title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
+      />
+      <SettingsStack.Screen
+        name="ProviderIcon"
+        component={ProviderIconScreen}
+        options={{ title: m(msg("Provider icon")) }}
       />
       <SettingsStack.Screen
         name="ProviderVariable"

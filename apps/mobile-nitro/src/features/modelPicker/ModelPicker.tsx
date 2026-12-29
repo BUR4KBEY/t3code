@@ -14,6 +14,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceIcon } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -28,6 +29,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
@@ -175,6 +177,7 @@ export function useModelSummary(ref: ThreadRef) {
   const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
+    icon: current?.providerIcon,
     iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
@@ -186,6 +189,7 @@ type RailRowMap = {
     readonly id: Rail;
     readonly title: string;
     readonly driver: string | null;
+    readonly providerIcon: ProviderInstanceIcon | undefined;
     readonly iconUrl: string | null;
     readonly selected: boolean;
   };
@@ -195,6 +199,7 @@ type MainRowMap = {
   header: {
     readonly title: string;
     readonly driver: string | null;
+    readonly providerIcon: ProviderInstanceIcon | undefined;
     readonly iconUrl: string | null;
     readonly icon: string | null;
   };
@@ -267,6 +272,7 @@ function RailItemView(props: RailRowMap["rail"]) {
         ) : (
           <ProviderIcon
             driver={props.driver}
+            icon={props.providerIcon}
             iconUrl={props.iconUrl}
             size={24}
             opacity={props.selected ? 1 : 0.72}
@@ -297,7 +303,12 @@ function SectionHeaderView(props: MainRowMap["header"]) {
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
       {props.driver !== null ? (
-        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+        <ProviderIcon
+          driver={props.driver}
+          icon={props.providerIcon}
+          iconUrl={props.iconUrl}
+          size={15}
+        />
       ) : null}
       <Text
         fontSize={13}
@@ -341,6 +352,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           {props.showProvider ? (
             <ProviderIcon
               driver={props.option.driver}
+              icon={props.option.providerIcon}
               iconUrl={props.option.providerIconUrl}
               size={20}
             />
@@ -840,6 +852,7 @@ function ModelPickerContent() {
             left.data.id === right.data.id &&
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
+            Equal.equals(left.data.providerIcon, right.data.providerIcon) &&
             left.data.iconUrl === right.data.iconUrl &&
             left.data.selected === right.data.selected,
         },
@@ -853,12 +866,14 @@ function ModelPickerContent() {
           header: (left, right) =>
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
+            Equal.equals(left.data.providerIcon, right.data.providerIcon) &&
             left.data.iconUrl === right.data.iconUrl &&
             left.data.icon === right.data.icon,
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
             left.data.option.providerLabel === right.data.option.providerLabel &&
+            Equal.equals(left.data.option.providerIcon, right.data.option.providerIcon) &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
@@ -909,6 +924,7 @@ function ModelPickerContent() {
         id: "favorites" as Rail,
         title: m(msg({ context: "section heading for favorite models" })`Favorites`),
         driver: null,
+        providerIcon: undefined,
         iconUrl: null,
         selected: rail === "favorites",
       },
@@ -920,6 +936,7 @@ function ModelPickerContent() {
         id: group.providerKey as Rail,
         title: group.providerLabel,
         driver: group.driver as string | null,
+        providerIcon: group.providerIcon,
         iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
       },
@@ -950,6 +967,7 @@ function ModelPickerContent() {
         data: {
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
+          providerIcon: undefined,
           iconUrl: null,
           icon: "star.fill",
         },
@@ -961,6 +979,7 @@ function ModelPickerContent() {
         data: {
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
+          providerIcon: activeGroup.providerIcon,
           iconUrl: activeGroup.providerIconUrl,
           icon: null,
         },

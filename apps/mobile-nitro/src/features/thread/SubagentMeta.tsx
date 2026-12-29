@@ -239,6 +239,7 @@ export function SubagentProviderMark(props: {
   return showBadge && provider && name !== null ? (
     <ProviderInstanceIcon
       driver={provider.driver}
+      icon={provider.icon}
       iconUrl={provider.iconUrl}
       size={props.size}
       displayName={name}
@@ -248,7 +249,12 @@ export function SubagentProviderMark(props: {
   ) : driver === undefined ? (
     <Icon name="cpu" size={props.size - 1} color={theme.iconMuted} />
   ) : (
-    <ProviderIcon driver={driver} iconUrl={provider?.iconUrl} size={props.size} />
+    <ProviderIcon
+      driver={driver}
+      icon={provider?.icon}
+      iconUrl={provider?.iconUrl}
+      size={props.size}
+    />
   );
 }
 

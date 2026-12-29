@@ -428,7 +428,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
       : (providerClients.get(pool.driver)?.label ?? pool.driver);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <ProviderIcon driver={pool.driver} size={20} />
+      <ProviderIcon driver={pool.driver} icon={single?.icon} size={20} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {label}
