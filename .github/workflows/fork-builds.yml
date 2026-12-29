@@ -43,6 +43,44 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  macos:
+    name: macOS DMG
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build DMG
+        run: vp run dist:desktop:dmg:arm64 --build-version "${GITHUB_REF_NAME#v}"
+      - name: Launch the packaged app
+        run: |
+          dmg=("$GITHUB_WORKSPACE"/release/*.dmg)
+          test "${#dmg[@]}" -eq 1
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmg[0]}"
+          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+          app=("$mount"/*.app)
+          test "${#app[@]}" -eq 1
+          # The build is ad hoc signed; a broken seal makes macOS call the download damaged.
+          codesign --verify --deep --verbose=2 "${app[0]}"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app[0]}/Contents/Info.plist")
+          node scripts/smoke-desktop-app.ts --executable "${app[0]}/Contents/MacOS/$executable" --artifacts-dir "$RUNNER_TEMP/desktop-smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   android:
     name: Android APK
     runs-on: ubuntu-24.04
@@ -107,7 +145,7 @@ jobs:
   release:
     name: Publish fork prerelease
     if: github.repository == 'BUR4KBEY/t3code' && github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [appimage, android]
+    needs: [appimage, macos, android]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -143,8 +181,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum -- *.AppImage t3code-fork-arm64.apk > SHA256SUMS
+          sha256sum -- *.AppImage *.dmg t3code-fork-arm64.apk > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
             --title "Unofficial T3 Code fork $GITHUB_REF_NAME" \
-            --notes 'Unofficial fork build. Android includes arm64 only and is distributed by sideload, not Google Play.' \
-            -- *.AppImage t3code-fork-arm64.apk SHA256SUMS
+            --notes 'Unofficial fork build. macOS is Apple Silicon only and not notarized; see the README to open it. Android includes arm64 only and is distributed by sideload, not Google Play.' \
+            -- *.AppImage *.dmg t3code-fork-arm64.apk SHA256SUMS
