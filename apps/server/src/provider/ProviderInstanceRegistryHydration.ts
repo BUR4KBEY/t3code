@@ -99,6 +99,7 @@ export const deriveProviderInstanceConfigMap = (
       driver: ompClient.driverKind,
       displayName: "omp",
       ...(omp.accentColor === undefined ? {} : { accentColor: omp.accentColor }),
+      ...(omp.icon === undefined ? {} : { icon: omp.icon }),
       enabled: false,
     };
   }

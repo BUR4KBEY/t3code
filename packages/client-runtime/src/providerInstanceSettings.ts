@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
+  type ProviderInstanceIcon,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceMutation,
 } from "@t3tools/contracts/providerInstance";
@@ -437,6 +438,15 @@ export function withProviderAccentColor(
   const { accentColor: _omit, ...rest } = instance;
   const accentColor = normalizeProviderAccentColor(value);
   return accentColor ? { ...rest, accentColor } : rest;
+}
+
+/** Undefined brings the provider's own logo back. */
+export function withProviderIcon(
+  instance: ProviderInstanceConfig,
+  icon: ProviderInstanceIcon | undefined,
+): ProviderInstanceConfig {
+  const { icon: _omit, ...rest } = instance;
+  return icon ? { ...rest, icon } : rest;
 }
 
 export function withProviderConfig(

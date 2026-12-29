@@ -291,7 +291,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps the live instance when only displayName changes", () =>
+  it.effect("keeps the live instance when only its name or icon changes", () =>
     Effect.gen(function* () {
       let closed = 0;
       const driver: typeof CodexDriver = {
@@ -321,6 +321,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(yield* registry.getInstance(instanceId)).toBe(instance);
       yield* PubSub.take(changes);
       expect(yield* instance!.snapshot.getSnapshot).toMatchObject({ displayName: "Renamed" });
+      const icon = { kind: "emoji", emoji: "🦊" } as const;
+      yield* mutator.reconcile({ [instanceId]: { ...entry, icon } });
+      expect(yield* instance!.snapshot.getSnapshot).toMatchObject({ icon });
+      yield* mutator.reconcile({ [instanceId]: entry });
+      expect(yield* instance!.snapshot.getSnapshot).not.toHaveProperty("icon");
+      expect(closed).toBe(0);
     }).pipe(Effect.provide(layerTest)),
   );
 

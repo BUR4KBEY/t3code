@@ -17,6 +17,15 @@ import {
   TrimmedString,
   type UnknownUnionMember,
 } from "./baseSchemas.ts";
+import {
+  ProjectEmojiIcon,
+  ProjectIconOverride,
+  ProjectLucideIcon,
+  ProjectMonogramIcon,
+  ProjectMonogramText,
+} from "./projectIcon.ts";
+
+export { ProjectIconColor, ProjectIconOverride, ProjectMonogramText } from "./projectIcon.ts";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
@@ -73,67 +82,11 @@ export const ProjectTrackedFolders = Schema.Array(ProjectTrackedFolder).check(
   Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX),
 );
 
-export const ProjectIconColor = Schema.Literals([
-  "gray",
-  "red",
-  "orange",
-  "amber",
-  "yellow",
-  "lime",
-  "green",
-  "emerald",
-  "teal",
-  "cyan",
-  "sky",
-  "blue",
-  "indigo",
-  "violet",
-  "purple",
-  "fuchsia",
-  "pink",
-  "rose",
-]);
-export type ProjectIconColor = typeof ProjectIconColor.Type;
-
-const ProjectLucideIconName = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(64),
-  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-);
-
-const ProjectEmoji = TrimmedNonEmptyString.check(Schema.isMaxLength(32));
-
-// Grapheme-count validation belongs to the server command boundary, not snapshot decoding.
-export const ProjectMonogramText = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(32),
-  Schema.isPattern(/^[\p{L}\p{N}][\p{L}\p{N}\p{M}\u200c\u200d]*$/u),
-);
-
-const ProjectLucideIcon = Schema.Struct({
-  kind: Schema.Literal("lucide"),
-  name: ProjectLucideIconName,
-  color: ProjectIconColor,
-});
-const ProjectEmojiIcon = Schema.Struct({
-  kind: Schema.Literal("emoji"),
-  emoji: ProjectEmoji,
-});
-const ProjectMonogramIcon = Schema.Struct({
-  kind: Schema.Literal("monogram"),
-  text: ProjectMonogramText,
-  color: ProjectIconColor,
-});
 export const ProjectFaviconPath = NonBlankString.check(
   Schema.isMaxLength(1024),
   Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
 );
 export type ProjectFaviconPath = typeof ProjectFaviconPath.Type;
-
-export const ProjectIconOverride = Schema.Union([
-  ProjectLucideIcon,
-  ProjectEmojiIcon,
-  ProjectMonogramIcon,
-]);
-export type ProjectIconOverride = typeof ProjectIconOverride.Type;
 
 const ProjectLucideIconWithLegacyMonogram = Schema.Struct({
   ...ProjectLucideIcon.fields,

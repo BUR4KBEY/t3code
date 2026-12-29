@@ -5,11 +5,12 @@ import {
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 
 export type ThreadListProvider = Pick<
   ServerProvider,
-  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
+  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "icon" | "iconUrl"
 > & {
   /** Distinct registry agents have distinct logos; local agents share one fallback glyph. */
   readonly acpRegistryAgentId?: string | undefined;
@@ -47,6 +48,7 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
+        Equal.equals(provider.icon, other.icon) &&
         provider.iconUrl === other.iconUrl &&
         provider.acpRegistryAgentId === other.acpRegistryAgentId
       );
@@ -99,6 +101,7 @@ function selectEnvironment(
     enabled: provider.enabled,
     displayName: provider.displayName,
     accentColor: provider.accentColor,
+    ...(provider.icon ? { icon: provider.icon } : {}),
     iconUrl: provider.iconUrl,
     acpRegistryAgentId: acpRegistryAgentIdFor(config, provider),
   }));

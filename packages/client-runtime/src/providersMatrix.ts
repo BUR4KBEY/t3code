@@ -8,6 +8,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
+  type ProviderInstanceIcon,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import {
@@ -124,6 +125,7 @@ export interface ProviderAccountRow extends MatrixRow {
   readonly driver: string;
   readonly iconUrl: string | undefined;
   readonly accentColor: string | undefined;
+  readonly icon?: ProviderInstanceIcon | undefined;
   readonly cells: ReadonlyArray<ProviderCell>;
   /** Who it is signed in as, or null when no environment says. */
   readonly account: Account | null;
@@ -443,6 +445,8 @@ function accountRows(
       accentColor: match.cells
         .map(({ instance }) => normalizeProviderAccentColor(instance.explicitInstance?.accentColor))
         .find((color) => color !== undefined),
+      icon: match.cells.find(({ instance }) => instance.explicitInstance?.icon)?.instance
+        .explicitInstance?.icon,
       cells: match.cells,
       account: match.account,
     };

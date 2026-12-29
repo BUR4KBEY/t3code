@@ -2,9 +2,11 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
+  type ProviderInstanceIcon,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+import * as Equal from "effect/Equal";
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -164,6 +166,7 @@ export function providerInstanceTabMetrics(iconSize: number) {
 interface ProviderInstanceBadgeEntry {
   readonly driverKind: ProviderDriverKind;
   readonly acpRegistryAgentId?: string | undefined;
+  readonly icon?: ProviderInstanceIcon | undefined;
   readonly enabled: boolean;
 }
 
@@ -172,6 +175,7 @@ function isBadgeSibling(entry: ProviderInstanceBadgeEntry, candidate: ProviderIn
   if (candidate.driverKind !== entry.driverKind) return false;
   // Historical threads still need to distinguish accounts that are all disabled.
   if (entry.enabled && !candidate.enabled) return false;
+  if (entry.icon || candidate.icon) return Equal.equals(entry.icon, candidate.icon);
   return (
     entry.driverKind !== "acpRegistry" || candidate.acpRegistryAgentId === entry.acpRegistryAgentId
   );
