@@ -139,7 +139,7 @@ function UsageAccessRow(props: {
         paddingBottom: 10,
       }}
     >
-      <ProviderIcon driver={agent.driver} iconUrl={agent.iconUrl} size={20} />
+      <ProviderIcon driver={agent.driver} icon={agent.icon} iconUrl={agent.iconUrl} size={20} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
           {agent.name}

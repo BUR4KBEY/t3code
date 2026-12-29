@@ -3,6 +3,7 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { usageProviderKind } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceIcon } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProviderUsageWindow,
   UsageLimitsReport,
@@ -112,6 +113,11 @@ export function ComposerUsageLimits(props: {
             <AccountLimits
               key={account.id}
               account={account}
+              icon={
+                picks.config?.providers.find(
+                  (provider) => provider.instanceId === account.instanceId,
+                )?.icon
+              }
               usageProvider={usageProviderKind(account, picks.config?.settings ?? null)}
               environmentId={props.threadRef.environmentId}
               now={now}
@@ -137,6 +143,7 @@ export function ComposerUsageLimits(props: {
 
 function AccountLimits(props: {
   readonly account: Account;
+  readonly icon: ProviderInstanceIcon | undefined;
   readonly usageProvider: UsageProviderKind | null;
   readonly environmentId: EnvironmentId;
   readonly now: number;
@@ -161,7 +168,7 @@ function AccountLimits(props: {
   return (
     <View layout={{ gap: 12, padding: 16 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <ProviderIcon driver={account.driver} size={16} />
+        <ProviderIcon driver={account.driver} icon={props.icon} size={16} />
         <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
           {driverLabel}
         </Text>

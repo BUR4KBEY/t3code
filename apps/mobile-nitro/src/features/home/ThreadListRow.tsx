@@ -770,6 +770,7 @@ function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext
     historyDrivers: resolveThreadListProviderDrivers(thread, context.providers).slice(0, -1),
     nameLabel: providerInstanceNameLabel({
       provider: instance.driverKind,
+      icon: instance.icon,
       iconUrl,
       displayName: instance.displayName,
       showBadge: instance.showBadge,
@@ -1194,6 +1195,7 @@ function defaultThreadCard(
             <ProviderInstanceIcon
               driver={provider.instance.driverKind}
               size={14}
+              icon={provider.instance.icon}
               iconUrl={provider.iconUrl}
               displayName={provider.instance.displayName}
               accentColor={provider.instance.accentColor}

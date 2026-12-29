@@ -118,6 +118,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CustomModelCopy":
     case "ProviderSecret":
     case "ProviderSessions":
+    case "ProviderIcon":
     case "ProviderVariable":
     case "UsageSource":
     case "UsageSourceForm":

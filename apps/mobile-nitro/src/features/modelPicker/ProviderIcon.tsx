@@ -5,10 +5,12 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import type { ProviderInstanceIcon as CustomProviderIcon } from "@t3tools/contracts/providerInstance";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
+import { CustomIcon } from "../../ui/ProjectFavicon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
@@ -48,15 +50,20 @@ function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
 
 /**
  * The provider's mark from scripts/provider-icons.ts; drivers without one get a neutral glyph. An
- * ACP registry agent shows its official icon in the text color, as apps/mobile tints it.
+ * ACP registry agent shows its official icon in the text color, as apps/mobile tints it. The
+ * instance's own `icon` replaces either.
  */
 export const ProviderIcon = memo(function ProviderIcon(props: {
   readonly driver: string;
   readonly size: number;
+  readonly icon?: CustomProviderIcon | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly opacity?: number;
 }) {
   const theme = useTheme();
+  if (props.icon !== undefined) {
+    return <CustomIcon icon={props.icon} size={props.size} opacity={props.opacity} />;
+  }
   const sizeLayout = boxLayout(props.size);
   const opacityStyle =
     props.opacity === undefined || props.opacity === 1
@@ -103,6 +110,7 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly driver: string;
   readonly size: number;
+  readonly icon?: CustomProviderIcon | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
@@ -116,6 +124,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       <ProviderIcon
         driver={props.driver}
         size={props.size}
+        icon={props.icon}
         iconUrl={props.iconUrl}
         opacity={props.opacity}
       />
@@ -129,6 +138,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       <ProviderIcon
         driver={props.driver}
         size={props.size}
+        icon={props.icon}
         iconUrl={props.iconUrl}
         opacity={props.opacity}
       />

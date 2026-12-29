@@ -413,6 +413,7 @@ export function renderThreadRowToken(
           <ProviderInstanceIcon
             driver={instance.driverKind}
             size={14}
+            icon={instance.icon}
             iconUrl={iconUrl}
             displayName={instance.displayName}
             accentColor={instance.accentColor}

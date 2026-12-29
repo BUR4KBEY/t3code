@@ -192,7 +192,7 @@ const NO_INSTALLATION_ATOM = Atom.make(AsyncResult.initial<ProviderInstallState>
 function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   return (
     <View layout={{ width: 22, height: 22 }}>
-      <ProviderIcon driver={row.driver} iconUrl={row.iconUrl} size={22} />
+      <ProviderIcon driver={row.driver} icon={row.icon} iconUrl={row.iconUrl} size={22} />
       {row.accentColor === undefined ? null : (
         <View
           layout={{ position: "absolute", right: -4, bottom: -4, width: 10, height: 10 }}
@@ -828,7 +828,12 @@ function ProviderAccountSummary(props: {
     props.name === null ? props.program : [props.program, says].filter(Boolean).join(" · ");
   const content = (
     <>
-      <ProviderIcon driver={props.provider.driver} iconUrl={props.provider.iconUrl} size={22} />
+      <ProviderIcon
+        driver={props.provider.driver}
+        icon={props.provider.icon}
+        iconUrl={props.provider.iconUrl}
+        size={22}
+      />
       <View layout={{ flex: 1, gap: 4 }}>
         <Text fontSize={17} color={theme.foreground} numberOfLines={props.name === null ? 2 : 1}>
           {props.name ?? says ?? ""}
