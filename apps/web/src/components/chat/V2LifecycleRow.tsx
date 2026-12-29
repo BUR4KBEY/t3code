@@ -1,3 +1,4 @@
+import type { ProviderInstanceIcon as ProviderInstanceIconValue } from "@t3tools/contracts/providerInstance";
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
@@ -270,6 +271,7 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
+  icon,
   showBadge,
   anyInstanceBadge,
   status,
@@ -279,6 +281,7 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
+  icon?: ProviderInstanceIconValue | undefined;
   showBadge: boolean;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
@@ -301,6 +304,7 @@ function SubagentAvatar({
           driverKind={driver}
           displayName={displayName ?? driver}
           accentColor={accentColor}
+          icon={icon}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
           badgePlacement={plain ? "inline" : "corner"}
@@ -362,6 +366,10 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
+  const icon = useAtomValue(
+    providersAtom,
+    (providers) => providers.find((provider) => provider.instanceId === providerInstanceId)?.icon,
+  );
   const showBadge = useAtomValue(providersAtom, (providers) => {
     const all = entries(providers);
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
@@ -382,6 +390,7 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
+      icon={icon}
       showBadge={showBadge}
       anyInstanceBadge={anyInstanceBadge}
     />
@@ -926,6 +935,7 @@ function HandoffEndpoint(props: {
             driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}
+            icon={entry?.icon}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
             showBadge={showBadge}

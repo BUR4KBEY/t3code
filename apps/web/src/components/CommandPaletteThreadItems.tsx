@@ -16,6 +16,7 @@ import {
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
@@ -50,7 +51,7 @@ import { threadOpens } from "~/state/threadOpens";
 
 type PaletteProviderEntry = Pick<
   ProviderInstanceEntry,
-  "driverKind" | "displayName" | "acpRegistryAgentId" | "acpRegistryIconUrl"
+  "driverKind" | "displayName" | "icon" | "acpRegistryAgentId" | "acpRegistryIconUrl"
 >;
 
 function sameProviderEntries(
@@ -64,6 +65,7 @@ function sameProviderEntries(
       other === undefined ||
       other.driverKind !== entry.driverKind ||
       other.displayName !== entry.displayName ||
+      !Equal.equals(other.icon, entry.icon) ||
       other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
       other.acpRegistryIconUrl !== entry.acpRegistryIconUrl
     ) {
@@ -91,6 +93,7 @@ const providerEntryByEnvironmentAndInstanceIdAtom = Atom.make((get) => {
       entries.set(`${environmentId}:${entry.instanceId}`, {
         driverKind: entry.driverKind,
         displayName: entry.displayName,
+        icon: entry.icon,
         acpRegistryAgentId: entry.acpRegistryAgentId,
         acpRegistryIconUrl: entry.acpRegistryIconUrl,
       });
@@ -205,6 +208,7 @@ function useThreadActionItems(input: {
             providerDisplayName={
               thread.runtime?.providerName ?? providerEntry?.displayName ?? modelInstanceId
             }
+            providerIcon={providerEntry?.icon}
             acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
             acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
           />
