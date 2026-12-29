@@ -28,6 +28,8 @@ Existing threads pick up the indicator on their next message.
 
 In **Settings → Providers**, enable **oh-my-pi** and select it for a new thread. T3 starts `omp` directly. Use the command field for an executable or wrapper, and launch arguments for options such as `--profile work`. Don't add `acp` or `--mode`.
 
+To use several omp profiles, add one oh-my-pi provider per profile: **Settings → Providers → Add provider → oh-my-pi**, then set its launch arguments to `--profile <name>` on the provider's page. Each has its own sign-ins, settings, secrets, usage and sessions. A new profile starts empty. Keep `--profile` in the launch arguments and not inside a wrapper script, or T3 looks for accounts, usage and past sessions in the default profile. To tell the providers apart, give each its own icon under **Appearance**.
+
 Threads from when the fork ran omp over ACP, as the `acpRegistry_omp` instance, keep their history, name and icon after that instance is removed. Send a message in one and it continues in native omp, on the same model. omp reopens its own session. If omp no longer has that session, T3 starts a new one with the thread's history. This needs the default `omp` instance to be on, because another omp instance can have a profile with its own sessions. It takes over nothing while your settings still have an `acpRegistry_omp` of their own. The entry is `RETIRED_OMP_INSTANCE_ID` in [`ProviderInstanceRegistryHydration.ts`](./apps/server/src/provider/ProviderInstanceRegistryHydration.ts).
 
 omp added as a local ACP command works like any other ACP agent. The sections below are about native omp.
