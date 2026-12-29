@@ -98,16 +98,48 @@ export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide"
   return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body.replaceAll("currentColor", color)}</svg>`;
 }
 
-interface Draft {
-  id: string;
-  originalName: string;
-  originalIcon: ThreadGroup["icon"];
-  name: string;
+export interface IconDraft {
   mode: ProjectIconOverride["kind"];
   color: ProjectIconColor;
   iconName: string | undefined;
   emoji: string;
   letters: string;
+}
+
+interface Draft extends IconDraft {
+  id: string;
+  originalName: string;
+  originalIcon: ThreadGroup["icon"];
+  name: string;
+}
+
+export const iconDraft = (icon: ProjectIconOverride | undefined, name: string): IconDraft => ({
+  mode: icon?.kind ?? "lucide",
+  color: icon && icon.kind !== "emoji" ? icon.color : "blue",
+  iconName: icon?.kind === "lucide" ? icon.name : undefined,
+  emoji: icon?.kind === "emoji" ? icon.emoji : "",
+  letters: icon?.kind === "monogram" ? icon.text : projectMonogram(name),
+});
+
+/** Undefined when no icon is picked, null while the emoji or letters are not valid yet. */
+export function draftedIcon(
+  draft: IconDraft,
+  original: ProjectIconOverride | undefined,
+): ProjectIconOverride | null | undefined {
+  const { mode: kind, color } = draft;
+  if (kind === "lucide") {
+    return draft.iconName ? { kind, name: draft.iconName, color } : undefined;
+  }
+  if (kind === "emoji") {
+    const emoji = draft.emoji.trim();
+    if (original?.kind === kind && original.emoji === emoji) return original;
+    return emoji.length <= 32 && emojiRegex().exec(emoji)?.[0] === emoji ? { kind, emoji } : null;
+  }
+  if (original?.kind === kind && original.text === draft.letters) return { ...original, color };
+  const text = draft.letters.normalize("NFKC").trim().toUpperCase();
+  return isMonogram(text) && countProjectMonogramGraphemes(text) <= 2
+    ? { kind, text, color }
+    : null;
 }
 
 export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThreadShell[]): Draft {
@@ -118,11 +150,7 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
     originalName: name,
     originalIcon: icon,
     name,
-    mode: icon?.kind ?? "lucide",
-    color: icon && icon.kind !== "emoji" ? icon.color : "blue",
-    iconName: icon?.kind === "lucide" ? icon.name : undefined,
-    emoji: icon?.kind === "emoji" ? icon.emoji : "",
-    letters: icon?.kind === "monogram" ? icon.text : projectMonogram(name),
+    ...iconDraft(icon, name),
   };
 }
 
@@ -141,24 +169,6 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
 export function editedThreadGroup(draft: Draft): ThreadGroup | null {
   const name = threadGroupName(draft.name);
   if (!name) return null;
-  const { id, mode: kind, color, originalIcon } = draft;
-  if (kind === "lucide") {
-    return draft.iconName
-      ? { id, name, icon: { kind, name: draft.iconName, color } }
-      : { id, name };
-  }
-  if (kind === "emoji") {
-    const emoji = draft.emoji.trim();
-    if (originalIcon?.kind === kind && originalIcon.emoji === emoji)
-      return { id, name, icon: originalIcon };
-    return emoji.length <= 32 && emojiRegex().exec(emoji)?.[0] === emoji
-      ? { id, name, icon: { kind, emoji } }
-      : null;
-  }
-  if (originalIcon?.kind === kind && originalIcon.text === draft.letters)
-    return { id, name, icon: { ...originalIcon, color } };
-  const text = draft.letters.normalize("NFKC").trim().toUpperCase();
-  return isMonogram(text) && countProjectMonogramGraphemes(text) <= 2
-    ? { id, name, icon: { kind, text, color } }
-    : null;
+  const icon = draftedIcon(draft, draft.originalIcon);
+  return icon === null ? null : { id: draft.id, name, ...(icon ? { icon } : {}) };
 }

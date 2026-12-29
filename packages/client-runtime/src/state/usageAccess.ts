@@ -7,6 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProviderDriverKind,
   type ProviderInstanceConfig,
+  type ProviderInstanceIcon,
   type ProviderInstanceId,
   withProviderUsageAccess,
 } from "@t3tools/contracts/providerInstance";
@@ -163,6 +164,7 @@ export interface UsageAccessAgent {
   readonly key: string;
   readonly driver: ProviderDriverKind;
   readonly name: string;
+  readonly icon?: ProviderInstanceIcon | undefined;
   readonly iconUrl: string | undefined;
   readonly prompts: readonly UsageAccessPrompt[];
 }
@@ -184,6 +186,7 @@ export function usageAccessAgents(
       key,
       driver,
       name,
+      icon: agent?.icon ?? provider?.icon,
       iconUrl: agent?.iconUrl ?? provider?.iconUrl,
       prompts: [...(agent?.prompts ?? []), prompt],
     });

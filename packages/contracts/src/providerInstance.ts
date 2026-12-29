@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProjectEmojiIcon, ProjectLucideIcon, ProjectMonogramIcon } from "./projectIcon.ts";
 import { SecretReference } from "./secretReference.ts";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
@@ -75,11 +76,33 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+/** Every provider snapshot carries the icon, so clients shrink a picture to fit before saving it. */
+export const PROVIDER_ICON_IMAGE_MAX_LENGTH = 24_000;
+
+/** A picture the user picked. No SVG: it can carry scripts, and phones cannot draw it as an image. */
+const ProviderImageIcon = Schema.Struct({
+  kind: Schema.Literal("image"),
+  dataUrl: Schema.String.check(
+    Schema.isMaxLength(PROVIDER_ICON_IMAGE_MAX_LENGTH),
+    Schema.isPattern(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/),
+  ),
+});
+
+/** Shown instead of the provider's own logo. */
+export const ProviderInstanceIcon = Schema.Union([
+  ProjectLucideIcon,
+  ProjectEmojiIcon,
+  ProjectMonogramIcon,
+  ProviderImageIcon,
+]);
+export type ProviderInstanceIcon = typeof ProviderInstanceIcon.Type;
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  icon: Schema.optionalKey(ProviderInstanceIcon),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
