@@ -122,24 +122,33 @@ export const hasAccountCommand = (data: unknown) => {
 };
 
 /**
- * Part of T3's extension. Adds the header by which Prox, the CLIProxyAPI build behind the user's
- * gateway, routes to one account. omp reads the value from the environment at every request: as a
- * literal, an account id that starts with `!` would run as a shell command. Subagents that still run
- * hold the earlier model, so a variable is never cleared.
+ * Part of T3's extension: the header by which Prox routes to one account. omp reads it from the
+ * environment at every request; as a literal, an id that starts with `!` would run as a command.
+ * Running subagents keep the header, so blank stands for the default: omp sends an unset one's name.
  */
 export const ACCOUNT_SOURCE = `
+// omp runs this extension again for every subagent and first drops all that it registered, which
+// would leave the subagents after the first one without the account.
+let pinned;
+
 function addAccountCommand(pi) {
-  let pinned;
+  if (pinned) pi.registerProvider(pinned.provider, pinned.config);
   pi.registerCommand(${JSON.stringify(OMP_ACCOUNT_COMMAND)}, {
     description: "Used by T3 Code to choose an account",
     handler: async (args) => {
       const next = JSON.parse(args);
       const variable = next && "T3_OMP_ACCOUNT_" + next.provider.toUpperCase();
       if (next) process.env[variable] = next.account;
-      if (pinned === next?.provider) return;
-      if (pinned) pi.unregisterProvider(pinned);
-      pinned = next?.provider;
-      if (next) pi.registerProvider(pinned, { headers: { "X-Prox-Account": variable } });
+      if (pinned?.provider === next?.provider) return;
+      if (pinned) {
+        process.env[pinned.config.headers["X-Prox-Account"]] = " ";
+        pi.unregisterProvider(pinned.provider);
+      }
+      pinned = next && {
+        provider: next.provider,
+        config: { headers: { "X-Prox-Account": variable } },
+      };
+      if (pinned) pi.registerProvider(pinned.provider, pinned.config);
     },
   });
 }

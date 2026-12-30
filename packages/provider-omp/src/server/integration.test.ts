@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
 
+import { accountPrompt, OMP_ACCOUNT_COMMAND, type OmpAccount } from "./account.ts";
 import { decodeOmpUsageReport, prepareOmpIntegration } from "./integration.ts";
 import { decodeOmpPlan, OMP_PLAN_COMMAND, readPlanPrompt } from "./plan.ts";
 import { decodeOmpShellJobs, OMP_SHELL_JOBS_STATUS_KEY } from "./shellJobs.ts";
@@ -35,6 +36,9 @@ const mcpSession: McpProviderSessionConfig = {
     fingerprint: "",
   },
 };
+
+/** What T3's extension, which runs in this process here, tells omp to send as the account. */
+const accountInEnvironment = () => process.env.T3_OMP_ACCOUNT_TEST;
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
@@ -330,6 +334,58 @@ describe("prepareOmpIntegration", () => {
         session = changed;
         assert.deepEqual(yield* read(), { id: "ui", problem: "unreadable" });
       }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps the picked account when omp reruns the extension for a subagent", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
+      });
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+      const providers = new Map<string, unknown>();
+      let command = (_args: string) => Promise.resolve();
+      // omp drops what an extension registered before it runs it for another session.
+      const openSession = () => {
+        providers.clear();
+        extension.default({
+          on: () => {},
+          events: { on: () => {} },
+          registerCommand: (name: string, { handler }: { handler: typeof command }) => {
+            if (name === OMP_ACCOUNT_COMMAND) command = handler;
+          },
+          registerProvider: (name: string, config: unknown) => providers.set(name, config),
+          unregisterProvider: (name: string) => providers.delete(name),
+        });
+        return [...providers];
+      };
+      const pick = (account: OmpAccount | undefined) =>
+        Effect.promise(() => command(accountPrompt(account).slice(OMP_ACCOUNT_COMMAND.length + 2)));
+
+      assert.isEmpty(openSession());
+      yield* pick({ provider: "test", account: "a.json" });
+      const pinned: Array<[string, unknown]> = [
+        ["test", { headers: { "X-Prox-Account": "T3_OMP_ACCOUNT_TEST" } }],
+      ];
+      assert.deepEqual([...providers], pinned);
+      assert.deepEqual(openSession(), pinned);
+      assert.deepEqual(openSession(), pinned);
+
+      assert.strictEqual(accountInEnvironment(), "a.json");
+      yield* pick(undefined);
+      // Subagents that still run read it at their next request.
+      assert.strictEqual(accountInEnvironment(), " ");
+      assert.isEmpty([...providers]);
+      assert.isEmpty(openSession());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
