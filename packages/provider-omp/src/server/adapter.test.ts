@@ -1116,12 +1116,18 @@ describe("OmpAdapter hub accounts", () => {
 
       yield* turn("anthropic/opus");
       yield* turn("anthropic/opus", "default");
-      assert.deepEqual(sent(), ["opus"]);
+      assert.deepEqual(sent(), ["opus", "resend"]);
 
       // omp keeps a model's request headers from when it was set, so the same model is set again.
       yield* turn("anthropic/opus", "a.json");
       yield* turn("anthropic/opus", "a.json");
-      const pinned = ["opus", '{"provider":"anthropic","account":"a.json"}', "opus"];
+      const pinned = [
+        "opus",
+        "resend",
+        '{"provider":"anthropic","account":"a.json"}',
+        "opus",
+        "resend",
+      ];
       assert.deepEqual(sent(), pinned);
 
       yield* turn("openai/gpt", "c.json");
@@ -1130,8 +1136,10 @@ describe("OmpAdapter hub accounts", () => {
         ...pinned,
         '{"provider":"openai","account":"c.json"}',
         "gpt",
+        "resend",
         "null",
         "gpt",
+        "resend",
       ]);
     }),
   );

@@ -57,7 +57,13 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { OmpSettings } from "../settings.ts";
 import { makeOmpActivity, type OmpActivity } from "./activity.ts";
-import { accountPrompt, hasAccountCommand, type OmpAccount, selectedAccount } from "./account.ts";
+import {
+  accountPrompt,
+  hasAccountCommand,
+  type OmpAccount,
+  RESEND_PROMPT,
+  selectedAccount,
+} from "./account.ts";
 import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from "./capabilities.ts";
 import { makeOmpDialogs } from "./dialogs.ts";
 import {
@@ -733,9 +739,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       const applySelection = Effect.fn("Omp.applySelection")(function* (picked: ModelSelection) {
         const next = selectedAccount(picked);
         const moves = next?.provider !== account?.provider || next?.account !== account?.account;
+        // Without T3's extension omp would send its command to the model as a message.
+        const commands =
+          (moves || picked.model !== selection.model) &&
+          hasAccountCommand(yield* connection.request({ type: "get_available_commands" }));
         if (moves) {
-          // Without T3's extension omp would send the command to the model as a message.
-          if (!hasAccountCommand(yield* connection.request({ type: "get_available_commands" })))
+          if (!commands)
             return yield* new OmpRpcError({
               operation: "set_account",
               detail: "omp did not load T3's extension, which picks the account",
@@ -747,6 +756,12 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
           });
         }
         applied = yield* applyOmpModel(connection, picked, baseline, moves);
+        if (commands)
+          yield* connection.request({
+            type: "prompt",
+            streamingBehavior: "steer",
+            message: RESEND_PROMPT,
+          });
         account = next;
         selection = picked;
         fellBack = false;

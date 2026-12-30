@@ -113,6 +113,8 @@ export function selectedAccount(selection: ModelSelection): OmpAccount | undefin
 const encodeAccount = Schema.encodeSync(Schema.fromJsonString(Schema.NullOr(OmpAccount)));
 export const accountPrompt = (account: OmpAccount | undefined) =>
   `/${OMP_ACCOUNT_COMMAND} ${encodeAccount(account ?? null)}`;
+/** Makes requests that wait out a limit go again, now with the thread's new account or model. */
+export const RESEND_PROMPT = `/${OMP_ACCOUNT_COMMAND} resend`;
 
 export const hasAccountCommand = (data: unknown) => {
   const commands = field(data, "commands");
@@ -136,6 +138,14 @@ function addAccountCommand(pi) {
   pi.registerCommand(${JSON.stringify(OMP_ACCOUNT_COMMAND)}, {
     description: "Used by T3 Code to choose an account",
     handler: async (args) => {
+      if (args === "resend") {
+        for (const { session } of pi.pi.AgentRegistry?.global().list() ?? []) {
+          const request = session?.requests?.live;
+          // Only between two attempts: a reply that has begun must not be cut off.
+          if (request?.attemptStartedAt > Date.now()) request.restart();
+        }
+        return;
+      }
       const next = JSON.parse(args);
       const variable = next && "T3_OMP_ACCOUNT_" + next.provider.toUpperCase();
       if (next) process.env[variable] = next.account;

@@ -8,7 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
 
-import { accountPrompt, OMP_ACCOUNT_COMMAND, type OmpAccount } from "./account.ts";
+import { accountPrompt, OMP_ACCOUNT_COMMAND, type OmpAccount, RESEND_PROMPT } from "./account.ts";
 import { decodeOmpUsageReport, prepareOmpIntegration } from "./integration.ts";
 import { decodeOmpPlan, OMP_PLAN_COMMAND, readPlanPrompt } from "./plan.ts";
 import { decodeOmpShellJobs, OMP_SHELL_JOBS_STATUS_KEY } from "./shellJobs.ts";
@@ -386,6 +386,46 @@ describe("prepareOmpIntegration", () => {
       assert.strictEqual(accountInEnvironment(), " ");
       assert.isEmpty([...providers]);
       assert.isEmpty(openSession());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("sends only the requests again that wait between two attempts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { args } = yield* prepareOmpIntegration({
+        cacheDir: yield* fs.makeTempDirectoryScoped(),
+        environment: {},
+        mcpSession: null,
+        runtimeMode: "auto",
+        folders: { cwd: "/work/app" },
+      });
+      const extension: {
+        default: (pi: unknown) => void;
+      } = yield* Effect.promise(
+        () => import(NodeURL.pathToFileURL(`${args.at(-1)}/index.js`).href),
+      );
+      const restarted: Array<string> = [];
+      const agent = (name: string, attemptStartedAt: number) => ({
+        session: { requests: { live: { attemptStartedAt, restart: () => restarted.push(name) } } },
+      });
+      const agents = [
+        agent("limited", Number.MAX_SAFE_INTEGER),
+        agent("replying", 0),
+        agent("limited subagent", Number.MAX_SAFE_INTEGER),
+        { session: { requests: { live: undefined } } },
+        { session: null },
+      ];
+      let command = (_args: string) => Promise.resolve();
+      extension.default({
+        on: () => {},
+        events: { on: () => {} },
+        registerCommand: (name: string, { handler }: { handler: typeof command }) => {
+          if (name === OMP_ACCOUNT_COMMAND) command = handler;
+        },
+        pi: { AgentRegistry: { global: () => ({ list: () => agents }) } },
+      });
+      yield* Effect.promise(() => command(RESEND_PROMPT.slice(OMP_ACCOUNT_COMMAND.length + 2)));
+      assert.deepEqual(restarted, ["limited", "limited subagent"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
