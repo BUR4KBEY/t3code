@@ -540,6 +540,76 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   ),
 );
 
+it.effect("a thread launched on another model stays on its caller's account unless told", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const instanceId = ProviderInstanceId.make("omp");
+      const onAccount = (value: string) => [{ id: "hubAccount", value }];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("omp"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["anthropic/opus", "anthropic/sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "hubAccount",
+                    label: "Account",
+                    type: "select" as const,
+                    options: ["default", "work", "home"].map((id) => ({ id, label: id })),
+                  },
+                ],
+              },
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        callerThread: {
+          ...liveThreadShell(ThreadId.make("thread:bot"), {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeRunId: RunId.make("run:bot"),
+          }),
+          projectId: ProjectId.make("project:client-target"),
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "anthropic/opus", options: onAccount("work") },
+        },
+      });
+      const launch = (options?: ModelSelection["options"]) =>
+        call("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          modelSelection: {
+            instanceId,
+            model: "anthropic/sonnet",
+            ...(options === undefined ? {} : { options }),
+          },
+        });
+      yield* launch();
+      yield* launch(onAccount("home"));
+
+      expect(launched.map(({ modelSelection }) => modelSelection?.options)).toEqual([
+        onAccount("work"),
+        onAccount("home"),
+      ]);
+    }),
+  ),
+);
+
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.scoped(
     Effect.gen(function* () {

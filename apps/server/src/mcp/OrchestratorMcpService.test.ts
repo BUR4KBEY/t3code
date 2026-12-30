@@ -4181,7 +4181,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ],
         } as const;
         const override = [{ id: "reasoningEffort", value: "max" }] as const;
+        const onWorkAccount = {
+          instanceId: codexInstanceId,
+          model: "hub-model",
+          options: [{ id: "hubAccount", value: "work" }],
+        } as const;
         const cases = [
+          {
+            name: "another model that the parent's account serves",
+            parent: onWorkAccount,
+            target: { model: "hub-model-2" },
+            expected: { ...onWorkAccount, model: "hub-model-2" },
+          },
+          {
+            name: "another account named by the call",
+            parent: onWorkAccount,
+            target: { model: "hub-model-2", options: { hubAccount: "home" } },
+            expected: {
+              ...onWorkAccount,
+              model: "hub-model-2",
+              options: [{ id: "hubAccount", value: "home" }],
+            },
+          },
+          {
+            name: "another model that the parent's account does not serve",
+            parent: onWorkAccount,
+            target: { model: "hub-model-3" },
+            expected: { instanceId: codexInstanceId, model: "hub-model-3" },
+          },
           {
             name: "partial override",
             target: { options: override },
@@ -4358,6 +4385,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 capabilities: null,
                 ...(model === inherited.model ? { aliases: ["gpt"] } : {}),
               })),
+              ...Object.entries({
+                "hub-model": ["default", "work", "home"],
+                "hub-model-2": ["default", "work", "home"],
+                "hub-model-3": ["default", "home", "spare"],
+              }).map(([model, accounts]) => ({
+                slug: model,
+                name: model,
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "hubAccount",
+                      label: "Account",
+                      type: "select" as const,
+                      options: accounts.map((id) => ({ id, label: id })),
+                    },
+                  ],
+                },
+              })),
               {
                 slug: "ultracode-model",
                 name: "ultracode-model",
@@ -4437,7 +4483,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
-            assert.deepEqual(capabilities.inheritedOptions, inherited.options);
+            assert.deepEqual(
+              capabilities.inheritedOptions,
+              ("parent" in testCase ? testCase.parent : inherited).options,
+            );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
               target: yield* decodeTarget(testCase.target),

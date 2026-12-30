@@ -95,9 +95,12 @@ import {
 } from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  createModelSelection,
   getProviderOptionCurrentValue,
+  keepHubAccount,
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
+  withoutHubAccount,
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -484,7 +487,7 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
 
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-const advertisedModel = (provider: ServerProvider, model: string) =>
+export const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
@@ -2341,11 +2344,16 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      options = savedModelOptions(
+      const saved = savedModelOptions(
         resolveProjectSettings(settings, input.parent.thread.projectId).settings,
         provider,
         model,
       );
+      options = keepHubAccount(
+        withoutHubAccount(createModelSelection(instanceId, model, saved)),
+        inheritedSelection,
+        advertised?.capabilities,
+      ).options;
     }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(

@@ -41,6 +41,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { keepHubAccount } from "@t3tools/shared/model";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -568,9 +569,13 @@ const launchesThread = McpToolAccess.startsThreads(
             requestedSelection.options,
             optionCatalogModel,
           );
-          return options === undefined || options === requestedSelection.options
-            ? requestedSelection
-            : { ...requestedSelection, options };
+          return keepHubAccount(
+            options === undefined || options === requestedSelection.options
+              ? requestedSelection
+              : { ...requestedSelection, options },
+            caller?.modelSelection,
+            OrchestrationMcp.advertisedModel(provider, model)?.capabilities,
+          );
         });
         const checked = validateSelection(yield* registry.getProviders);
         validatedModelSelection = yield* cwd === undefined
