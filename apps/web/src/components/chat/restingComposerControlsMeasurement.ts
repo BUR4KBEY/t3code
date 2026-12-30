@@ -59,7 +59,12 @@ function controlBlockWidths(block: HTMLElement): { natural: number; iconOnly: nu
     const inFlow = labelStyle.position !== "absolute";
     // Phone sr-only clipping survives compact styles overriding the label width.
     if (!inFlow && (!compact || labelStyle.clip !== "auto")) continue;
-    const labelWidth = label.scrollWidth;
+    // A truncated label, such as a long account name, never grows past its own max width.
+    const maxWidth = Number.parseFloat(labelStyle.maxWidth);
+    const labelWidth = Math.min(
+      label.scrollWidth,
+      Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
+    );
     const renderedWidth = inFlow ? label.getBoundingClientRect().width : 0;
     const gap = Number.parseFloat(getComputedStyle(label.parentElement!).columnGap) || 0;
     natural += labelWidth - renderedWidth + (inFlow ? 0 : gap);

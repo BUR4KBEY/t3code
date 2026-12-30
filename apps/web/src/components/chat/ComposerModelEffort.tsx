@@ -8,7 +8,7 @@ import {
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
-import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import { getProviderOptionCurrentLabel, HUB_ACCOUNT_OPTION_ID } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
@@ -66,13 +66,17 @@ type ColumnControl =
 
 /**
  * The column lists the model's reasoning levels under the header that names it. Other options,
- * such as an agent's session mode, sit below as one row each.
+ * such as an agent's session mode, sit below as one row each. The hub account is left out: it has
+ * its own control beside the model.
  */
 function columnControls(
   selects: ReadonlyArray<SelectDescriptor>,
   toggles: ReadonlyArray<BooleanDescriptor>,
 ) {
-  const { columnSelects, columnToggles } = splitSpeed(selects, toggles);
+  const { columnSelects, columnToggles } = splitSpeed(
+    selects.filter(({ id }) => id !== HUB_ACCOUNT_OPTION_ID),
+    toggles,
+  );
   const controls: ReadonlyArray<ColumnControl> = [
     ...columnSelects.map((descriptor) => ({ kind: "select" as const, descriptor })),
     ...columnToggles.map((descriptor) => ({ kind: "boolean" as const, descriptor })),
@@ -102,7 +106,7 @@ export function describeComposerEffort(
   const primary = visibility.primarySelectDescriptor;
   const display = buildTraitsTriggerDisplay(
     {
-      descriptors: visibility.descriptors,
+      descriptors: visibility.descriptors.filter(({ id }) => id !== HUB_ACCOUNT_OPTION_ID),
       primarySelectDescriptorId: primary?.id ?? null,
       ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
       modelSelection,

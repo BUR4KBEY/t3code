@@ -2,8 +2,10 @@ import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/co
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  DEFAULT_HUB_ACCOUNT,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  HUB_ACCOUNT_OPTION_ID,
   isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
@@ -138,6 +140,11 @@ export function buildTraitsTriggerDisplay(
       }
       continue;
     }
+    if (
+      descriptor.id === HUB_ACCOUNT_OPTION_ID &&
+      getProviderOptionCurrentValue(descriptor) === DEFAULT_HUB_ACCOUNT
+    )
+      continue;
     if (descriptor.id === "serviceTier" && descriptor.type === "select") {
       const currentValue = getProviderOptionCurrentValue(descriptor);
       const choice = descriptor.options.find(({ id }) => id === currentValue);
