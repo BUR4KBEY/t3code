@@ -57,6 +57,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { OmpSettings } from "../settings.ts";
 import { makeOmpActivity, type OmpActivity } from "./activity.ts";
+import { accountPrompt, hasAccountCommand, type OmpAccount, selectedAccount } from "./account.ts";
 import { OMP_PROVIDER as driver, OmpProviderCapabilities as capabilities } from "./capabilities.ts";
 import { makeOmpDialogs } from "./dialogs.ts";
 import {
@@ -361,6 +362,8 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
       /** The pick omp runs with, and omp's state right after it took it. */
       let selection = input.modelSelection;
       let applied: unknown;
+      /** The hub account omp's requests ask for. */
+      let account: OmpAccount | undefined;
       /** A retry moved omp to another model for now. */
       let fellBack = false;
       /** When the usage limit omp works past resets, until the thread hears how that ended. */
@@ -728,7 +731,23 @@ const create = Effect.fn("OmpAdapterDriver.create")(function* (
         yield* navigate(target.id, entryId);
       });
       const applySelection = Effect.fn("Omp.applySelection")(function* (picked: ModelSelection) {
-        applied = yield* applyOmpModel(connection, picked, baseline);
+        const next = selectedAccount(picked);
+        const moves = next?.provider !== account?.provider || next?.account !== account?.account;
+        if (moves) {
+          // Without T3's extension omp would send the command to the model as a message.
+          if (!hasAccountCommand(yield* connection.request({ type: "get_available_commands" })))
+            return yield* new OmpRpcError({
+              operation: "set_account",
+              detail: "omp did not load T3's extension, which picks the account",
+            });
+          yield* connection.request({
+            type: "prompt",
+            streamingBehavior: "steer",
+            message: accountPrompt(next),
+          });
+        }
+        applied = yield* applyOmpModel(connection, picked, baseline, moves);
+        account = next;
         selection = picked;
         fellBack = false;
       });

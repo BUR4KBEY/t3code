@@ -607,6 +607,20 @@ export function normalizeSelectionOptions(
     : { instanceId: selection.instanceId, model: selection.model };
 }
 
+/** The CLIProxyAPI account of one thread. A new thread always starts on the default account. */
+export const HUB_ACCOUNT_OPTION_ID = "hubAccount";
+/** Leaves the choice to the hub. */
+export const DEFAULT_HUB_ACCOUNT = "default";
+
+/** For what a client remembers of a pick, or carries from one thread to a new one. */
+export function withoutHubAccount<T extends ModelSelection>(selection: T): T {
+  if (!selection.options?.some(({ id }) => id === HUB_ACCOUNT_OPTION_ID)) return selection;
+  return {
+    ...selection,
+    options: selection.options.filter(({ id }) => id !== HUB_ACCOUNT_OPTION_ID),
+  };
+}
+
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,

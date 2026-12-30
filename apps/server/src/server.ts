@@ -921,6 +921,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ProviderInstanceRegistryHydration.layer.pipe(
       Layer.provide(SqlitePersistence.layerConfig),
       Layer.provide(layerNativeTelemetry),
+      Layer.provide(
+        UsageLimitSources.layerHubAccounts.pipe(Layer.provide(UsageLimitSources.layer)),
+      ),
     ),
   ),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by

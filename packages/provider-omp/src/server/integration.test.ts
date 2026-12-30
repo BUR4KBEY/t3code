@@ -291,8 +291,8 @@ describe("prepareOmpIntegration", () => {
       extension.default({
         on: () => {},
         events: { on: () => {} },
-        registerCommand: (_name: string, command: { handler: typeof run }) => {
-          run = command.handler;
+        registerCommand: (name: string, command: { handler: typeof run }) => {
+          if (name === OMP_PLAN_COMMAND) run = command.handler;
         },
         pi: { AgentRegistry: { global: () => ({ get: () => session && { session } }) } },
       });

@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
@@ -8,6 +10,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { offerHubAccounts } from "./account.ts";
 import { makeFakeOmp } from "./fakeOmp.testkit.ts";
 import { applyOmpModel, ompLaunchArgs, ompToollessArgs } from "./launch.ts";
 import { checkOmpProviderStatus, parseOmpCommands, parseOmpModels } from "./status.ts";
@@ -340,6 +343,80 @@ describe("omp discovery", () => {
       ["google-vertex/fast-only", ["fastMode"]],
     ]);
     assert.deepEqual(parsed?.defaultCapabilities, parsed?.models[0]?.capabilities);
+  });
+
+  it("offers a hub's accounts for the models they serve, and only behind a proxy", () => {
+    const proxied = { baseUrl: "https://proxy.test/p" };
+    const parsed = parseOmpModels(
+      {
+        models: [
+          { ...model("anthropic", "opus"), ...proxied },
+          { ...model("anthropic", "direct"), baseUrl: "https://api.anthropic.com" },
+          { ...model("openai", "gpt"), ...proxied },
+          { ...model("acme", "other"), ...proxied },
+        ],
+      },
+      { model: model("anthropic", "opus") },
+    );
+    const account = (
+      id: string,
+      driver: string,
+      models: ReadonlyArray<string>,
+      email?: string,
+    ): UsageLimitSourceAccount => ({
+      id,
+      driver: ProviderDriverKind.make(driver),
+      models,
+      ...(email ? { email, plan: "Max" } : {}),
+      usageLimits: { checkedAt: "2026-01-01T00:00:00.000Z", windows: [] },
+    });
+    const accountsOf = (accounts: ReadonlyArray<UsageLimitSourceAccount>) =>
+      offerHubAccounts(
+        {
+          instanceId: ProviderInstanceId.make("omp"),
+          driver: ProviderDriverKind.make("omp"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          slashCommands: [],
+          skills: [],
+          models: [
+            {
+              slug: "default",
+              name: "OMP default",
+              isCustom: false,
+              capabilities: parsed!.defaultCapabilities,
+            },
+            ...parsed!.models,
+          ],
+        },
+        [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            accounts,
+          },
+        ],
+      ).models.flatMap(({ slug, capabilities }) =>
+        (capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
+          descriptor.id === "hubAccount" && descriptor.type === "select"
+            ? [[slug, descriptor.currentValue, descriptor.options.map(({ label }) => label)]]
+            : [],
+        ),
+      );
+    const claude = [
+      account("a.json", "claudeAgent", ["opus"], "a@x.test"),
+      account("b.json", "claudeAgent", ["opus"]),
+    ];
+    assert.deepEqual(accountsOf([...claude, account("c.json", "codex", ["gpt"])]), [
+      ["anthropic/opus", "default", ["Default", "a@x.test (Max)", "b"]],
+    ]);
+    assert.deepEqual(accountsOf([]), []);
   });
 
   it("separates skills from commands", () => {

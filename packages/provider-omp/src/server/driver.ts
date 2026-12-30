@@ -19,6 +19,7 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import { HubAccounts } from "@t3tools/provider-core/server/HubAccounts";
 import { makeOmpSecrets } from "@t3tools/provider-core/server/ompSecrets";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -33,6 +34,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -42,6 +44,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { OmpSettings, RETIRED_OMP_INSTANCE_ID } from "../settings.ts";
+import { offerHubAccounts } from "./account.ts";
 import type { OmpAdapterDriverEnv } from "./adapter.ts";
 import { makeOmpAuth } from "./auth.ts";
 import { OMP_PROVIDER, OmpProviderCapabilities } from "./capabilities.ts";
@@ -214,7 +217,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot: ProviderInstance["snapshot"] = yield* makeManagedServerProvider<
+    const checked: ProviderInstance["snapshot"] = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<OmpSettings>
     >({
       resolveMaintenance,
@@ -264,6 +267,20 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
           }),
       ),
     );
+    const hubs = yield* HubAccounts;
+    const withHubAccounts = (provider: ServerProvider) =>
+      Effect.map(hubs.current, (current) => offerHubAccounts(provider, current));
+    const snapshot: ProviderInstance["snapshot"] = {
+      ...checked,
+      getSnapshot: Effect.flatMap(checked.getSnapshot, withHubAccounts),
+      refresh: Effect.flatMap(checked.refresh, withHubAccounts),
+      get streamChanges() {
+        return Stream.merge(
+          checked.streamChanges,
+          Stream.mapEffect(hubs.changes, () => checked.getSnapshot),
+        ).pipe(Stream.mapEffect(withHubAccounts));
+      },
+    };
 
     return {
       instanceId,

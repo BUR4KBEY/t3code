@@ -26,6 +26,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -33,6 +34,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { HubAccounts } from "@t3tools/provider-core/server/HubAccounts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
@@ -447,6 +449,28 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(UsageLimitSources, make).pipe(
   Layer.provide(SecretResolverLayer.layer),
+);
+
+/** Keeps a hub's last accounts while it cannot be read, or threads would lose the one they picked. */
+export const layerHubAccounts = Layer.effect(
+  HubAccounts,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    const hubs = yield* SubscriptionRef.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
+    yield* sources.streamChanges.pipe(
+      Stream.runForEach((next) =>
+        SubscriptionRef.update(hubs, (previous) =>
+          next.flatMap((source) => {
+            if (source.kind !== "cliproxy") return [];
+            const last = source.error && previous.find(({ id }) => id === source.id);
+            return [last || source];
+          }),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    return { current: SubscriptionRef.get(hubs), changes: SubscriptionRef.changes(hubs) };
+  }),
 );
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */

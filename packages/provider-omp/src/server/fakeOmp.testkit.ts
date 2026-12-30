@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { OMP_ACCOUNT_COMMAND } from "./account.ts";
 import { OmpAdapterDriver } from "./adapter.ts";
 import { OMP_USAGE_STATUS_KEY } from "./integration.ts";
 import { APPROVE_PLAN, OMP_PLAN_COMMAND, OMP_PLAN_STATUS_KEY, REFINE_PLAN } from "./plan.ts";
@@ -351,7 +352,7 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "get_available_models":
             return { ...base, data: { models: [] } };
           case "get_available_commands":
-            return { ...base, data: { commands: [] } };
+            return { ...base, data: { commands: [{ name: OMP_ACCOUNT_COMMAND }] } };
           case "get_subagents":
             return { ...base, data: { subagents: [] } };
           case "get_session_stats":
@@ -409,7 +410,9 @@ export const makeFakeOmp = (options: FakeOmpOptions = {}) =>
           case "abort_and_restore_queue":
             return { ...base, data: { steering: [], followUp: [] } };
           case "prompt":
-            if (/^\/(?:jobs kill |plan (?:on|off)$|t3-plan )/.test(String(record.message)))
+            if (
+              /^\/(?:jobs kill |plan (?:on|off)$|t3-plan |t3-account )/.test(String(record.message))
+            )
               return { ...base, data: { agentInvoked: false } };
             return s.running && record.streamingBehavior === undefined
               ? fail("Agent is already processing. Specify streamingBehavior.")

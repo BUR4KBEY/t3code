@@ -37,6 +37,7 @@
     "./server/providerAuthFlow": "./src/server/providerAuthFlow.ts",
     "./server/ProviderContinuationRequests": "./src/server/ProviderContinuationRequests.ts",
     "./server/ProviderEventLoggers": "./src/server/ProviderEventLoggers.ts",
+    "./server/HubAccounts": "./src/server/HubAccounts.ts",
     "./server/ProviderHost": "./src/server/ProviderHost.ts",
     "./server/ProviderLatestVersions": "./src/server/ProviderLatestVersions.ts",
     "./server/randomUuid": "./src/server/randomUuid.ts",

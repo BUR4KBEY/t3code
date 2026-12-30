@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { ACCOUNT_SOURCE } from "./account.ts";
 import { FOLDER_NAMES_SOURCE } from "./folderNames.ts";
 import { MCP_SIGN_IN_SOURCE } from "./mcpSignIn.ts";
 import { PLAN_SOURCE } from "./plan.ts";
@@ -304,7 +305,7 @@ const extensionSource = (
   mcpSession: McpProviderSessionConfig | undefined,
   runtimeFile: string,
 ) => `import { readFileSync, statSync } from "node:fs";
-${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${GOALS_SOURCE}${MCP_SIGN_IN_SOURCE}${PLAN_SOURCE}${SHELL_JOBS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
+${FOLDER_NAMES_SOURCE}${USAGE_SOURCE}${CALLS_SOURCE}${APPROVALS_SOURCE}${GOALS_SOURCE}${MCP_SIGN_IN_SOURCE}${PLAN_SOURCE}${ACCOUNT_SOURCE}${SHELL_JOBS_SOURCE}${mcpSession === undefined ? "" : secretToolSource(mcpSession)}
 export default function t3Code(pi) {
   watchUsage(pi);
   watchCalls(pi);
@@ -312,7 +313,8 @@ export default function t3Code(pi) {
   continueGoals(pi);
   watchMcpServers(pi);
   watchShellJobs(pi);
-  addPlanCommand(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
+  addPlanCommand(pi);
+  addAccountCommand(pi);${mcpSession === undefined ? "" : "\n  addSecretTool(pi);"}${instructionsSource(mcpSession, runtimeFile)}
 }
 `;
 

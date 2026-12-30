@@ -19,6 +19,7 @@ import {
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { HubAccounts } from "@t3tools/provider-core/server/HubAccounts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
@@ -475,6 +476,42 @@ it.each([
     ),
   ).toBe(expected);
 });
+
+it.effect("a hub that cannot be read keeps the accounts threads can pick", () =>
+  Effect.gen(function* () {
+    const read = hub([{ windows: [] }]);
+    const updates = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+    const layerHubs = UsageLimitSources.layerHubAccounts.pipe(
+      Layer.provide(
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            refresh: Effect.void,
+            streamChanges: Stream.fromQueue(updates),
+            consumeResetCredit: () => Effect.die("unused"),
+            setPriority: () => Effect.void,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const hubs = yield* HubAccounts;
+      const seen = yield* Stream.toQueue(hubs.changes, { capacity: "unbounded" });
+      const accounts = Queue.take(seen).pipe(
+        Effect.map((sources) => sources.map((source) => source.accounts.length)),
+      );
+      expect(yield* accounts).toEqual([]);
+      yield* Queue.offer(updates, [read]);
+      expect(yield* accounts).toEqual([1]);
+      yield* Queue.offer(updates, [{ ...read, accounts: [], error: "The hub is down." }]);
+      expect(yield* accounts).toEqual([1]);
+      // Removed in Settings.
+      yield* Queue.offer(updates, []);
+      expect(yield* accounts).toEqual([]);
+    }).pipe(Effect.provide(layerHubs));
+  }).pipe(Effect.scoped),
+);
 
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
   Effect.gen(function* () {

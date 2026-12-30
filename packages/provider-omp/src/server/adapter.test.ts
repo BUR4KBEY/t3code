@@ -1091,6 +1091,52 @@ describe("OmpAdapter commands", () => {
   );
 });
 
+describe("OmpAdapter hub accounts", () => {
+  ompTest("moves the running session to the picked account and back to the default", () =>
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openThread();
+      const turn = (model: string, account?: string) =>
+        thread.turn("Go", {
+          modelSelection: {
+            instanceId: harness.defaultModelSelection.instanceId,
+            model,
+            ...(account ? { options: [{ id: "hubAccount", value: account }] } : {}),
+          },
+        });
+      const sent = () =>
+        [...fake.requestsOf("prompt", "set_model")].flatMap((record) => {
+          const modelId = Reflect.get(record, "modelId");
+          const message = String(Reflect.get(record, "message"));
+          return modelId
+            ? [modelId]
+            : message.startsWith("/t3-account ")
+              ? [message.slice(12)]
+              : [];
+        });
+
+      yield* turn("anthropic/opus");
+      yield* turn("anthropic/opus", "default");
+      assert.deepEqual(sent(), ["opus"]);
+
+      // omp keeps a model's request headers from when it was set, so the same model is set again.
+      yield* turn("anthropic/opus", "a.json");
+      yield* turn("anthropic/opus", "a.json");
+      const pinned = ["opus", '{"provider":"anthropic","account":"a.json"}', "opus"];
+      assert.deepEqual(sent(), pinned);
+
+      yield* turn("openai/gpt", "c.json");
+      yield* turn("openai/gpt");
+      assert.deepEqual(sent(), [
+        ...pinned,
+        '{"provider":"openai","account":"c.json"}',
+        "gpt",
+        "null",
+        "gpt",
+      ]);
+    }),
+  );
+});
+
 describe("OmpAdapter usage limits", () => {
   ompTest("tells once that a limit omp worked past has reset", () =>
     Effect.gen(function* () {

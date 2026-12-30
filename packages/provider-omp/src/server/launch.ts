@@ -4,6 +4,7 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
+  HUB_ACCOUNT_OPTION_ID,
 } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
@@ -285,7 +286,7 @@ export function activeModel(state: unknown) {
 }
 
 /** omp also splits `provider/model` at the first slash; model ids may contain more. */
-function parseModelSlug(slug: string) {
+export function parseModelSlug(slug: string) {
   const separator = slug.indexOf("/");
   return separator <= 0 || separator === slug.length - 1
     ? undefined
@@ -364,7 +365,13 @@ export function followedSelection(selection: ModelSelection, before: unknown, af
   )
     follow("fastMode", speed === "fast");
   if (model === selection.model && changes.length === 0) return undefined;
-  const kept = selection.options?.filter(({ id }) => !changes.some((change) => change.id === id));
+  // An account serves one provider only.
+  const leftProvider = model !== selection.model && from?.provider !== to?.provider;
+  const kept = selection.options?.filter(
+    ({ id }) =>
+      !changes.some((change) => change.id === id) &&
+      !(leftProvider && id === HUB_ACCOUNT_OPTION_ID),
+  );
   return {
     ...(model === selection.model ? {} : { modelChange: { from: selection.model, to: model } }),
     changes,
@@ -386,6 +393,8 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
   connection: Pick<OmpConnection, "request">,
   selection: ModelSelection,
   baseline: unknown,
+  // Sets the model again: a session keeps the request headers its model had when it was set.
+  reselect = false,
 ): Effect.fn.Return<unknown, OmpRpcError> {
   const target = selectedModel(selection, baseline);
   if (target === undefined && selection.model !== "default") {
@@ -399,7 +408,7 @@ export const applyOmpModel = Effect.fn("OmpLaunch.applyOmpModel")(function* (
   const active = activeModel(state);
   if (
     target !== undefined &&
-    (active?.provider !== target.provider || active.modelId !== target.modelId)
+    (reselect || active?.provider !== target.provider || active.modelId !== target.modelId)
   ) {
     yield* connection.request({ type: "set_model", ...target });
     // The thinking level and the speeds depend on the model.
