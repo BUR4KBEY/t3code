@@ -44,6 +44,18 @@ To plan before any file changes, send `/plan` with your task, or `/plan on` and 
 
 Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which also approves MCP calls. Full access uses `yolo`. Your omp approval rules still apply. Approving a `task` lets its children work without further prompts. Approving `tool_call` for the session covers all T3 tools it dispatches.
 
+### Pick the subscription a thread uses
+
+When omp reaches Claude and ChatGPT through CLIProxyAPI, the hub normally decides which of your subscriptions answers. A thread can now pick one with the **Account** dropdown beside the model in the composer, which then shows the picked account's name. On phones it is with the model's options. Claude models list your Claude accounts, GPT models your Codex accounts.
+
+**Default** is always selected in a new thread and changes nothing about the requests. A picked account applies from your next message, also while omp works, and covers the thread's subagents on the same provider. It stays with the thread, its forks and the agents it delegates to on the same model.
+
+- A picked account is never swapped for another one. When it reaches its limit, the thread stops like on any usage limit; choose another account or **Default** to go on.
+- Subagents on the other provider, and the titles and commit messages T3 writes, use the default.
+- **OMP default** has no Account choice. Pick a named model first.
+
+The choice shows up when the hub is connected under **Settings → Providers → Usage sources** with two or more accounts for the model, and omp's `baseUrl` for that provider is not the vendor's own. It needs [Prox](https://github.com/BUR4KBEY/prox), the CLIProxyAPI build that reads the `X-Prox-Account` header; plain CLIProxyAPI ignores the header and keeps choosing by itself. A gateway in between has to pass the header on. GoModel does on its `/p/...` routes.
+
 ### omp usage history
 
 Select **1 year** in [Usage](./docs/user/usage.md) to see daily token counts and costs over the last 365 days. The server now keeps a year of scanned usage by default, compressing the history and saving older transcript times at lower resolution. Existing retention settings still apply.
