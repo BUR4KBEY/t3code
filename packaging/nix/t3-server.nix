@@ -10,9 +10,9 @@
   buildFHSEnv,
 }:
 let
-  tag = "v0.1.19-burak.6";
+  tag = "v0.1.19-burak.7";
   asset = "T3-Code-x86_64.AppImage";
-  hash = "sha256-tT5knkB6dyReKxJCz3qXE4uh3aJSAjNUpUZzdDjayDE=";
+  hash = "sha256-IVoxRyTYGyXe1BkJEayX52oyWmrhiKEpL884kOV+oWQ=";
 
   pname = "t3";
   version = lib.removePrefix "v" tag;
