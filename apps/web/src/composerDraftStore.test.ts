@@ -1934,6 +1934,29 @@ describe("composerDraftStore per-model sticky options", () => {
     resetComposerDraftStore();
   });
 
+  it("keeps a thread's hub account out of what new threads start with", () => {
+    const store = useComposerDraftStore.getState();
+    const picked = toSelections({ reasoningEffort: "high", hubAccount: "a.json" });
+    store.setProviderModelOptions(threadRef, CODEX_DRIVER, picked, {
+      instanceId: CODEX_INSTANCE,
+      model: "gpt-5.4",
+      persistSticky: true,
+    });
+    store.setStickyModelSelection({
+      instanceId: CODEX_INSTANCE,
+      model: "gpt-5.4",
+      options: picked,
+    });
+
+    const state = useComposerDraftStore.getState();
+    const remembered = toSelections({ reasoningEffort: "high" });
+    expect(
+      state.getComposerDraft(threadRef)?.modelSelectionByProvider[CODEX_INSTANCE]?.options,
+    ).toEqual(picked);
+    expect(state.stickyModelSelectionByProvider[CODEX_INSTANCE]?.options).toEqual(remembered);
+    expect(state.stickyOptionsByModelByProvider[CODEX_INSTANCE]?.["gpt-5.4"]).toEqual(remembered);
+  });
+
   it("remembers sticky options per model and restores them on model switch", () => {
     const store = useComposerDraftStore.getState();
 

@@ -1,5 +1,6 @@
 import { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { withoutHubAccount } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 
 /** The options last set for each model, by provider instance and model slug. */
@@ -11,8 +12,9 @@ export type ModelOptionMemory = typeof ModelOptionMemory.Type;
 
 export function rememberModelOptions(
   memory: ModelOptionMemory,
-  { instanceId, model, options }: ModelSelection,
+  selection: ModelSelection,
 ): ModelOptionMemory {
+  const { instanceId, model, options } = withoutHubAccount(selection);
   if (!options?.length) return memory;
   return { ...memory, [instanceId]: { ...memory[instanceId], [model]: options } };
 }

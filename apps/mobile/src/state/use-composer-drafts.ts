@@ -58,7 +58,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, withoutHubAccount } from "@t3tools/shared/model";
 import { insertHeldSecret, type PastedSecret } from "@t3tools/shared/savedSecrets";
 
 import { writeFileAtomically } from "../lib/atomic-file";
@@ -1625,7 +1625,7 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, withoutHubAccount(modelSelection));
   schedulePersistComposerState();
 }
 

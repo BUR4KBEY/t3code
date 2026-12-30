@@ -23,6 +23,7 @@ import {
   modelSelectionsEqual,
   normalizeSelectionOptions,
   trimMessageText,
+  withoutHubAccount,
 } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -411,7 +412,7 @@ export function rememberModelPick(threadId: ThreadId, pick: ModelSelection): voi
   void savePreferences({
     modelOptionMemory: rememberModelOptions(readPreferences().modelOptionMemory, pick),
     ...(appAtomRegistry.get(newChatDraftAtom)?.threadId === threadId
-      ? { lastModelSelection: pick }
+      ? { lastModelSelection: withoutHubAccount(pick) }
       : {}),
   });
 }
@@ -539,7 +540,7 @@ export async function startNewChat(input: {
     projectTitle: project.title,
   });
   // The last pick can belong to another draft than the one sent.
-  const picked = settings.modelSelection;
+  const picked = settings.modelSelection && withoutHubAccount(settings.modelSelection);
   if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
     void savePreferences({ lastModelSelection: picked });
   }

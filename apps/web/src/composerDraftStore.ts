@@ -68,6 +68,7 @@ import {
   createModelSelection,
   draftModelPickMatchesThread,
   normalizeCustomModelSlug,
+  withoutHubAccount,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -3504,7 +3505,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setStickyModelSelection: (modelSelection) => {
-          const normalized = normalizeModelSelection(modelSelection);
+          const picked = normalizeModelSelection(modelSelection);
+          const normalized = picked && withoutHubAccount(picked);
           set((state) => {
             if (!normalized) {
               return state;
@@ -3733,19 +3735,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               // Traits for another shown model belong in per-model memory only;
               // the sticky selection keeps its own model's traits.
               const appliesToSticky = rememberedModel === stickyBase.model;
-              if (providerOpts) {
+              const stickyOpts = withoutHubAccount(
+                createModelSelection(instanceKey, rememberedModel, providerOpts),
+              ).options;
+              if (stickyOpts?.length) {
                 if (appliesToSticky) {
                   nextStickyMap[instanceKey] = createModelSelection(
                     instanceKey,
                     stickyBase.model,
-                    providerOpts,
+                    stickyOpts,
                   );
                 }
                 nextOptionsByModel = {
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: stickyOpts,
                   },
                 };
               } else {
