@@ -8,6 +8,7 @@ import {
   createModelCapabilities,
   createModelSelection,
   getProviderOptionDescriptors,
+  keepHubAccount,
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
@@ -98,6 +99,33 @@ describe("descriptor helpers", () => {
       }),
     ).toBe(false);
     expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
+  });
+
+  it("keeps the account on another model only where it serves that model", () => {
+    const omp = ProviderInstanceId.make("omp");
+    const work = { id: "hubAccount", value: "work" };
+    const from = createModelSelection(omp, "opus", [{ id: "thinking", value: "high" }, work]);
+    const servedBy = (...accounts: ReadonlyArray<string>) =>
+      createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "hubAccount",
+            label: "Account",
+            type: "select",
+            options: ["default", ...accounts].map((id) => ({ id, label: id })),
+          },
+        ],
+      });
+    const sonnet = createModelSelection(omp, "sonnet", [{ id: "thinking", value: "low" }]);
+    const onDefault = createModelSelection(omp, "sonnet", [{ id: "hubAccount", value: "default" }]);
+
+    expect(keepHubAccount(sonnet, from, servedBy("work", "home")).options).toEqual([
+      { id: "thinking", value: "low" },
+      work,
+    ]);
+    expect(keepHubAccount(sonnet, from, servedBy("home", "spare"))).toBe(sonnet);
+    expect(keepHubAccount(sonnet, from, null)).toBe(sonnet);
+    expect(keepHubAccount(onDefault, from, servedBy("work", "home"))).toBe(onDefault);
   });
 
   it("keeps the options when the current model is picked again", () => {

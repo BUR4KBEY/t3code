@@ -621,6 +621,27 @@ export function withoutHubAccount<T extends ModelSelection>(selection: T): T {
   };
 }
 
+/**
+ * Keeps the account of `from`, a thread's earlier selection or its parent's, on every model that
+ * account serves. A selection that names an account itself, also the default one, stays as it is.
+ */
+export function keepHubAccount<T extends ModelSelection>(
+  selection: T,
+  from: ModelSelection | null | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): T {
+  const account = from?.options?.find(({ id }) => id === HUB_ACCOUNT_OPTION_ID);
+  const serves = capabilities?.optionDescriptors?.some(
+    (descriptor) =>
+      descriptor.type === "select" &&
+      descriptor.id === HUB_ACCOUNT_OPTION_ID &&
+      descriptor.options.some(({ id }) => id === account?.value),
+  );
+  return account && serves && !selection.options?.some(({ id }) => id === HUB_ACCOUNT_OPTION_ID)
+    ? { ...selection, options: [...(selection.options ?? []), account] }
+    : selection;
+}
+
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,

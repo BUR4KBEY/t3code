@@ -25,6 +25,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  keepHubAccount,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -559,7 +560,10 @@ function ThreadSettingsSessionProvider(
     }
     void Haptics.selectionAsync();
     if (selection) {
-      props.onSelectModel(selection);
+      props.onSelectModel({
+        ...selection,
+        selection: keepHubAccount(selection.selection, props.selectedModel, selection.capabilities),
+      });
       const mode = compatibleRuntimeModeForChoices(
         props.runtimeMode,
         runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),

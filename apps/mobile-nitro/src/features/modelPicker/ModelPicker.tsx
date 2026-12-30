@@ -20,6 +20,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  keepHubAccount,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
@@ -789,9 +790,13 @@ function ModelPickerContent() {
     const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
       const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
       const { stored } = threadPicks;
-      return normalizeSelectionOptions(
-        stored ? withStoredModelOptions(remembered, stored) : remembered,
-        driver,
+      return keepHubAccount(
+        normalizeSelectionOptions(
+          stored ? withStoredModelOptions(remembered, stored) : remembered,
+          driver,
+          capabilities,
+        ),
+        selection,
         capabilities,
       );
     };
