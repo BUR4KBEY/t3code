@@ -46,13 +46,14 @@ Supervised uses omp's `always-ask` mode. Auto-accept edits uses `write`, which a
 
 ### Pick the subscription a thread uses
 
-When omp reaches Claude and ChatGPT through CLIProxyAPI, the hub normally decides which of your subscriptions answers. A thread can now pick one with the **Account** dropdown beside the model in the composer, which then shows the picked account's name. On phones it is with the model's options. Claude models list your Claude accounts, GPT models your Codex accounts.
+When omp reaches Claude and ChatGPT through CLIProxyAPI, the hub normally decides which of your subscriptions answers. A thread can now pick one with the **Account** dropdown beside the model in the composer, which then shows the picked account's name. On phones it is with the model's options. Claude models list your Claude accounts, GPT models your Codex accounts, also the GPT models that CLIProxyAPI lists under omp's `anthropic` provider.
 
 **Default** is always selected in a new thread and changes nothing about the requests. A picked account applies at once, also while omp works, and covers the thread's subagents on the same provider, the running ones included. Only subagents that started on **Default** finish on it. It stays with the thread and its forks, also when you change to another model or another omp provider that the account serves. Change from Claude to GPT and back, and the thread returns to the Claude account it had. Agents and threads that it starts use the same account on every model the account serves, unless you ask for another one: "delegate this to Sonnet on my me@example.com account".
 
 - A picked account is never swapped for another one. When it reaches its limit, the thread stops like on any usage limit; choose another account or **Default** and send a message to go on. For a limit that resets within minutes omp waits instead, and picking another account or model sends the waiting request again at once.
 - Accounts share no prompt cache, so the first reply after a change reads the whole conversation again and uses more of the new account's limit.
 - Subagents on the other provider, and the titles and commit messages T3 writes, use the default.
+- A GPT model listed under `anthropic` shares that provider with Claude. A Codex account picked for it also goes to the thread's Claude subagents, whose requests the hub then refuses. Pick the same model under `openai` to avoid that.
 - **OMP default** has no Account choice. Pick a named model first.
 
 The choice shows up when the hub is connected under **Settings → Providers → Usage sources** with two or more accounts for the model, and omp's `baseUrl` for that provider is not the vendor's own. It needs [Prox](https://github.com/BUR4KBEY/prox), the CLIProxyAPI build that reads the `X-Prox-Account` header; plain CLIProxyAPI ignores the header and keeps choosing by itself. A gateway in between has to pass the header on. GoModel does on its `/p/...` routes.
