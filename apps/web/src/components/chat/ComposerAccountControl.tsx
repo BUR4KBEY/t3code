@@ -1,5 +1,5 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import { DEFAULT_HUB_ACCOUNT, HUB_ACCOUNT_OPTION_ID } from "@t3tools/shared/model";
+import { DEFAULT_HUB_ACCOUNT, HUB_ACCOUNT_OPTION_ID, hubAliasedModel } from "@t3tools/shared/model";
 
 import { cn } from "~/lib/utils";
 import { ClaudeAI, OpenAI } from "../Icons";
@@ -72,6 +72,7 @@ export function ComposerAccountControl(props: {
   const picked = selectValue(accountDescriptor) !== DEFAULT_HUB_ACCOUNT;
   const current = currentLabel(accountDescriptor) ?? "";
   const title = `${accountDescriptor.label}: ${current}`;
+  const model = props.traits.model ?? "";
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <SharedTooltipTrigger
@@ -90,8 +91,8 @@ export function ComposerAccountControl(props: {
         label={title}
       >
         <ComposerControlIcon
-          // Only omp's `anthropic` and `openai` models have accounts to pick from.
-          icon={props.traits.model?.startsWith("openai/") ? OpenAI : ClaudeAI}
+          // Only Claude and Codex accounts can be picked, and an aliased model has Codex ones.
+          icon={model.startsWith("openai/") || hubAliasedModel(model) ? OpenAI : ClaudeAI}
           size={props.size}
           className="text-current"
         />

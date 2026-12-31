@@ -353,6 +353,9 @@ describe("omp discovery", () => {
           { ...model("anthropic", "opus"), ...proxied },
           { ...model("anthropic", "direct"), baseUrl: "https://api.anthropic.com" },
           { ...model("openai", "gpt"), ...proxied },
+          // CLIProxyAPI's names for "gpt" and "kimi" on its Claude route.
+          { ...model("anthropic", "claude-fable-5-dd-tpg"), ...proxied },
+          { ...model("anthropic", "claude-fable-5-dd-imik"), ...proxied },
           { ...model("acme", "other"), ...proxied },
         ],
       },
@@ -415,6 +418,12 @@ describe("omp discovery", () => {
     ];
     assert.deepEqual(accountsOf([...claude, account("c.json", "codex", ["gpt"])]), [
       ["anthropic/opus", "default", ["Default", "a@x.test (Max)", "b"]],
+    ]);
+    const codex = [account("c.json", "codex", ["gpt"]), account("d.json", "codex", ["gpt"])];
+    assert.deepEqual(accountsOf([...claude, ...codex]), [
+      ["anthropic/opus", "default", ["Default", "a@x.test (Max)", "b"]],
+      ["openai/gpt", "default", ["Default", "c", "d"]],
+      ["anthropic/claude-fable-5-dd-tpg", "default", ["Default", "c", "d"]],
     ]);
     assert.deepEqual(accountsOf([]), []);
   });

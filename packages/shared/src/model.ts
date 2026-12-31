@@ -612,6 +612,15 @@ export const HUB_ACCOUNT_OPTION_ID = "hubAccount";
 /** Leaves the choice to the hub. */
 export const DEFAULT_HUB_ACCOUNT = "default";
 
+/**
+ * The model behind a CLIProxyAPI alias. For Claude Code, the hub lists other vendors' models on its
+ * Claude route as this prefix and the id spelled backwards. Undefined for every other model.
+ */
+export function hubAliasedModel(slug: string): string | undefined {
+  const reversed = /(?:^|\/)claude-fable-5-dd-(.+)$/.exec(slug)?.[1];
+  return reversed && Array.from(reversed).reverse().join("");
+}
+
 /** For what a client remembers of a pick, or carries from one thread to a new one. */
 export function withoutHubAccount<T extends ModelSelection>(selection: T): T {
   if (!selection.options?.some(({ id }) => id === HUB_ACCOUNT_OPTION_ID)) return selection;

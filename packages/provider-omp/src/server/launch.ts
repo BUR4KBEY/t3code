@@ -5,6 +5,7 @@ import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   HUB_ACCOUNT_OPTION_ID,
+  hubAliasedModel,
 } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
@@ -365,12 +366,14 @@ export function followedSelection(selection: ModelSelection, before: unknown, af
   )
     follow("fastMode", speed === "fast");
   if (model === selection.model && changes.length === 0) return undefined;
-  // An account serves one provider only.
-  const leftProvider = model !== selection.model && from?.provider !== to?.provider;
+  // An account serves one vendor only, and a hub's aliases put GPT models on the Claude provider.
+  const leftVendor =
+    model !== selection.model &&
+    (from?.provider !== to?.provider ||
+      !hubAliasedModel(from?.modelId ?? "") !== !hubAliasedModel(to?.modelId ?? ""));
   const kept = selection.options?.filter(
     ({ id }) =>
-      !changes.some((change) => change.id === id) &&
-      !(leftProvider && id === HUB_ACCOUNT_OPTION_ID),
+      !changes.some((change) => change.id === id) && !(leftVendor && id === HUB_ACCOUNT_OPTION_ID),
   );
   return {
     ...(model === selection.model ? {} : { modelChange: { from: selection.model, to: model } }),

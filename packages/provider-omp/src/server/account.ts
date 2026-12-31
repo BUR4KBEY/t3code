@@ -8,6 +8,7 @@ import {
   DEFAULT_HUB_ACCOUNT,
   getModelSelectionStringOptionValue,
   HUB_ACCOUNT_OPTION_ID,
+  hubAliasedModel,
 } from "@t3tools/shared/model";
 import { hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
@@ -64,12 +65,18 @@ export function offerHubAccounts(
       // "OMP default" names no provider, so it gets no accounts.
       const target = parseModelSlug(model.slug);
       const driver = target && HUB_DRIVERS[target.provider];
-      const serving = driver
+      const aliased = hubAliasedModel(model.slug);
+      const serving = aliased
         ? accounts.filter(
             (account) =>
-              account.driver === driver && hubRoutes(hubs, driver, target.modelId)(account),
+              account.driver === HUB_DRIVERS.openai && account.models?.includes(aliased) !== false,
           )
-        : [];
+        : driver
+          ? accounts.filter(
+              (account) =>
+                account.driver === driver && hubRoutes(hubs, driver, target.modelId)(account),
+            )
+          : [];
       return {
         ...model,
         capabilities: {
