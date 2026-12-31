@@ -382,7 +382,7 @@ export function ViewedImagesTimelineRow({
   const { threadRef, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
   if (!threadRef) return null;
   return (
-    <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
+    <div className="flex flex-wrap items-start gap-2 px-0.5 not-empty:pb-2" data-image-gallery>
       {row.images.map(({ path, pending, dimensions }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
@@ -394,6 +394,7 @@ export function ViewedImagesTimelineRow({
             environmentId={threadRef.environmentId}
             resource={image.resource}
             pending={pending}
+            hideWhenDeleted
             alt={image.alt}
             srcFragment={image.srcFragment}
             knownSize={dimensions}

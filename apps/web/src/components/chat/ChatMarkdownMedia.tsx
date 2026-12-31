@@ -493,6 +493,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly resource: ChatMarkdownAssetResource;
   /** Hold the loading frame without asking for the file, which may not exist yet. */
   readonly pending?: boolean | undefined;
+  /** Draw nothing once the file is gone, for an image that is not part of a message. */
+  readonly hideWhenDeleted?: boolean | undefined;
   readonly kind?: "image" | "video";
   readonly alt: string;
   readonly copyMarkdown?: string;
@@ -532,6 +534,13 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   // Playback fetches from the URL, so a video follows the live state.
   const assetUrl = props.kind === "video" ? liveAssetUrl : shownAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
+  if (
+    props.hideWhenDeleted &&
+    assetUrl._tag === "Failure" &&
+    assetUrl.reason === "file-not-found"
+  ) {
+    return null;
+  }
   const fallbackSrc = assetUrl._tag === "Failure" ? props.fallbackSrc : undefined;
   const missingFileAccess =
     assetUrl._tag === "Failure" &&

@@ -31,6 +31,7 @@ import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
@@ -501,6 +502,23 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
+  });
+});
+
+describe("assetUrlStateFromResult", () => {
+  it("tells a deleted file from a request that failed", () => {
+    const resource = {
+      _tag: "media-file" as const,
+      threadId: ThreadId.make("thread"),
+      path: "/tmp/shot.png",
+    };
+    const failure = (error: unknown) =>
+      assetUrlStateFromResult(AsyncResult.failure(Cause.fail(error)), "http://localhost");
+    expect(failure(new AssetWorkspaceAssetNotFoundError({ resource }))).toEqual({
+      _tag: "Failure",
+      reason: "file-not-found",
+    });
+    expect(failure(new Error("Connection lost"))).toEqual({ _tag: "Failure" });
   });
 });
 

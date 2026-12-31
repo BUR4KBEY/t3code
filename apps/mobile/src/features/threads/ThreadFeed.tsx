@@ -184,6 +184,7 @@ import {
   type ReactNode,
   type RefObject,
   type SetStateAction,
+  Fragment,
 } from "react";
 import {
   Image,
@@ -2583,12 +2584,14 @@ function renderFeedEntry(
 
   if (entry.type === "viewed-images") {
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
+    // Each tile carries the space below it, so a strip whose files are all deleted takes none.
+    const tileStyle = { width: thumbnailWidth, marginBottom: VIEWED_IMAGE_GAP };
     return (
-      <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending, dimensions }) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
-            {pending ? (
-              // The running Read may not have written the file yet, so hold its frame unrequested.
+      <View className="flex-row flex-wrap" style={{ columnGap: VIEWED_IMAGE_GAP }}>
+        {entry.images.map(({ path, pending, dimensions }) =>
+          pending ? (
+            // The running Read may not have written the file yet, so hold its frame unrequested.
+            <View key={path} style={tileStyle}>
               <ThreadMarkdownImageView
                 uri={null}
                 sourceKey={path}
@@ -2596,11 +2599,13 @@ function renderFeedEntry(
                 alt={null}
                 onPressPreview={props.onPressPreview}
               />
-            ) : (
-              props.renderViewedImage(path, dimensions, thumbnailWidth)
-            )}
-          </View>
-        ))}
+            </View>
+          ) : (
+            <Fragment key={path}>
+              {props.renderViewedImage(path, dimensions, thumbnailWidth, tileStyle)}
+            </Fragment>
+          ),
+        )}
       </View>
     );
   }
@@ -4522,6 +4527,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     path,
     storedSize,
     availableWidth = contentWidth,
+    tileStyle,
   ) => {
     const viewedImage = resolveViewedImageAsset(path, {
       threadId: props.threadId,
@@ -4549,6 +4555,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { ...actionsSource, resource: viewedImage.resource }
               : undefined
           }
+          tileStyle={tileStyle}
           onPressPreview={onPressPreview}
         />
       </MarkdownImageAvailableWidthContext>

@@ -3,6 +3,7 @@ import {
   resolveViewedImageAsset,
   type ViewedImage as ViewedImageEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { assetUrlStateFromResult } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { fileBasename } from "@t3tools/shared/path";
@@ -12,7 +13,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { assetEnvironment, useAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -137,10 +138,21 @@ export function ViewedImages(props: {
   );
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
-  const resolved = props.images.map((entry) => ({
+  const entries = props.images.map((entry) => ({
     ...entry,
     asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
   }));
+  const resources = entries.flatMap(({ asset }) => (asset === null ? [] : [asset.resource]));
+  const results = useAtomValue(assetEnvironment.createUrls({ environmentId, resources }));
+  const deleted = new Set(
+    resources.filter((_resource, index) => {
+      const state = assetUrlStateFromResult(results[index]!, null);
+      return state._tag === "Failure" && state.reason === "file-not-found";
+    }),
+  );
+  // An image the agent deleted after viewing it was a step of its work, not a result to show.
+  const resolved = entries.filter(({ asset }) => asset === null || !deleted.has(asset.resource));
+  if (resolved.length === 0) return null;
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
     entry.asset !== null && !/\.svg$/i.test(entry.path)
       ? [{ title: fileBasename(entry.path), resource: entry.asset.resource }]
