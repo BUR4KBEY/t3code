@@ -323,6 +323,8 @@ export function ThreadMarkdownImage(props: {
   readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
+  /** Draws the image in a frame with this style, and nothing once its file is deleted. */
+  readonly tileStyle?: ViewStyle | undefined;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
@@ -345,8 +347,11 @@ export function ThreadMarkdownImage(props: {
     assetUrl._tag === "Success" && assetUrl.fileRevision !== undefined
       ? `${resourceKey}@${assetUrl.fileRevision}`
       : resourceKey;
+  if (props.tileStyle && assetUrl._tag === "Failure" && assetUrl.reason === "file-not-found") {
+    return null;
+  }
 
-  return (
+  const image = (
     <ThreadMarkdownImageView
       uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
       cacheKey={
@@ -391,6 +396,7 @@ export function ThreadMarkdownImage(props: {
       }}
     />
   );
+  return props.tileStyle ? <View style={props.tileStyle}>{image}</View> : image;
 }
 
 export function ThreadMarkdownImageUnavailable(props: { readonly alt: string | null }) {

@@ -1,7 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { AssetUrlState as SharedAssetUrlState } from "@t3tools/client-runtime/state/assets";
 
-export type AssetUrlFailureReason = "disconnected" | "failed" | "missing-file-access";
+export type AssetUrlFailureReason =
+  | "disconnected"
+  | "failed"
+  | "file-not-found"
+  | "missing-file-access";
 
 export type AssetUrlState =
   | { readonly _tag: "Loading" }

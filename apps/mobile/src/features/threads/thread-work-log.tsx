@@ -523,11 +523,13 @@ export function joinedWorkGroupHeight(
   );
 }
 
+/** `tileStyle` places the image in the strip, which leaves out images whose file is deleted. */
 export type ViewedImageRenderer = (
   path: string,
   storedSize: AssetImageDimensions | undefined,
   /** Defaults to the feed's content width, which an expanded row spans. */
   availableWidth?: number,
+  tileStyle?: { readonly width: number; readonly marginBottom: number },
 ) => ReactNode;
 
 export type RenderReasoning = (
