@@ -1,5 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  switchThreadModel,
   withRememberedModelOptions,
   withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
@@ -20,7 +22,6 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
-  keepHubAccount,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
@@ -57,7 +58,7 @@ import {
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
-import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -787,18 +788,29 @@ function ModelPickerContent() {
         selectThreadModel(target, next);
       }
     };
-    const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
-      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
+    const restoreOptions = (
+      thread: ThreadRef,
+      { selection: pick, driver, capabilities }: ModelOption,
+    ) => {
+      const { modelOptionMemory, threadAccounts } = readPreferences();
+      const remembered = withRememberedModelOptions(modelOptionMemory, pick);
       const { stored } = threadPicks;
-      return keepHubAccount(
-        normalizeSelectionOptions(
+      const switched = switchThreadModel({
+        memory: threadAccounts,
+        threadKey: scopedThreadKey(thread),
+        from: selection,
+        fromCapabilities: current?.capabilities,
+        to: normalizeSelectionOptions(
           stored ? withStoredModelOptions(remembered, stored) : remembered,
           driver,
           capabilities,
         ),
-        selection,
-        capabilities,
-      );
+        toCapabilities: capabilities,
+      });
+      if (switched.memory !== threadAccounts) {
+        void savePreferences({ threadAccounts: switched.memory });
+      }
+      return switched.selection;
     };
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
@@ -806,7 +818,7 @@ function ModelPickerContent() {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
         if (key !== current?.key) {
-          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(target, option));
         }
         uikit().dismissSheet();
       },

@@ -1,4 +1,9 @@
 import {
+  switchThreadModel,
+  type ThreadAccountMemory,
+  withStoredModelOptions,
+} from "@t3tools/client-runtime/model-option-memory";
+import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
@@ -7,7 +12,7 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -25,7 +30,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
-  keepHubAccount,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -66,7 +71,6 @@ import {
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
-  withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
@@ -79,6 +83,7 @@ import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { uuidv4 } from "../../lib/uuid";
 import { useThreadReportedModelSelection } from "../../state/entities";
 import {
   setComposerDraftText,
@@ -94,7 +99,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -289,6 +294,8 @@ function SwitchRow(props: {
 
 type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
+  /** The thread whose accounts a model change keeps; for a new task, the thread it will become. */
+  readonly threadKey: string | null;
   readonly projectId: ProjectId | null;
   readonly cwd: string | null;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
@@ -385,6 +392,7 @@ function ThreadSettingsSessionProvider(
     favorites: legacyFavorites,
   }).favorites;
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
     if (
@@ -560,10 +568,24 @@ function ThreadSettingsSessionProvider(
     }
     void Haptics.selectionAsync();
     if (selection) {
-      props.onSelectModel({
-        ...selection,
-        selection: keepHubAccount(selection.selection, props.selectedModel, selection.capabilities),
-      });
+      const switchModel = (memory: ThreadAccountMemory = {}) =>
+        switchThreadModel({
+          memory,
+          threadKey: props.threadKey ?? "",
+          from: props.selectedModel,
+          fromCapabilities: appliedModel?.capabilities,
+          to: selection.selection,
+          toCapabilities: selection.capabilities,
+        });
+      const threadAccounts = AsyncResult.isSuccess(preferences)
+        ? preferences.value.threadAccounts
+        : undefined;
+      props.onSelectModel({ ...selection, selection: switchModel(threadAccounts).selection });
+      if (props.threadKey) {
+        void savePreferences({
+          transform: (saved) => ({ threadAccounts: switchModel(saved.threadAccounts).memory }),
+        });
+      }
       const mode = compatibleRuntimeModeForChoices(
         props.runtimeMode,
         runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
@@ -1330,6 +1352,7 @@ export function ExistingThreadSettingsRouteScreen({
   return (
     <ThreadSettingsPickerScreen
       key={draftKey}
+      threadKey={threadKey}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
@@ -1340,11 +1363,18 @@ export function ExistingThreadSettingsRouteScreen({
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
+        const selection = normalizeSelectionOptions(
+          option.selection,
+          option.providerDriver,
+          option.capabilities,
+        );
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      restoreSelection={withRememberedModelOptions}
+      // Rows built after a pick on another instance carry no options for the thread's own model.
+      restoreSelection={(selection) =>
+        withStoredModelOptions(withRememberedModelOptions(selection), selectedThread.modelSelection)
+      }
       onUpdateOptionSelections={(options) => {
         const selection = { ...modelSelection, options };
         rememberModelOptions(selection);
@@ -1360,9 +1390,14 @@ export function ExistingThreadSettingsRouteScreen({
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  const [newThreadId] = useState(() => ThreadId.make(uuidv4()));
+  const threadId = useComposerDraft(flow.draftKey).threadId ?? newThreadId;
 
   return (
     <ThreadSettingsPickerScreen
+      threadKey={
+        flow.selectedEnvironmentId ? scopedThreadKey(flow.selectedEnvironmentId, threadId) : null
+      }
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}
@@ -1370,7 +1405,10 @@ export function NewTaskThreadSettingsRouteScreen() {
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
-      onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
+      onSelectModel={(option) => {
+        flow.setSelectedModelKey(option.key, option.selection.options);
+        if (flow.draftKey) updateComposerDraftSettings(flow.draftKey, { threadId });
+      }}
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
