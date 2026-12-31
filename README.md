@@ -197,6 +197,14 @@ On Linux with Wayland, the desktop app draws the Browser tabs that other devices
 
 The whole window draws during that time, so expect extra CPU use for a page that changes constantly. XWayland is not covered. Drop the commit when a nightly includes the upstream PR.
 
+### Images an agent checked and then deleted
+
+Agents often render a screenshot, look at it and delete it. Upstream then shows an "Image unavailable" tile for each one below the agent's steps. The fork leaves those tiles out, because the image was a step of the work and not a result.
+
+- An image whose file still exists is shown as before, so a screenshot can appear while the agent works and disappear when it deletes the file.
+- "Image unavailable" still appears for a missing image in the agent's reply, and in a step you expand yourself.
+- Nothing is copied or stored.
+
 ## Fork CI and releases
 
 Only tags matching `v*-burak.*` trigger builds of the x64 Linux AppImage, Apple Silicon macOS DMG and arm64 Android APK. The APK in the workflow artifacts uses a test signature. If you installed it, uninstall it before installing the signed release APK.

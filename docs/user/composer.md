@@ -222,6 +222,8 @@ Select an image or video attachment or link to preview it.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.
 
+Images an agent opens while working appear below its steps for as long as the file exists. A screenshot the agent checks and then deletes disappears from the thread. Ask the agent to include an image in its reply when you want to see it.
+
 ## Files outside the workspace
 
 Following an agent's file link to a file outside the workspace opens it read-only. External HTML files cannot load neighboring scripts, styles, or images.
