@@ -621,6 +621,16 @@ export function withoutHubAccount<T extends ModelSelection>(selection: T): T {
   };
 }
 
+/** The accounts a thread can choose for a model, the default one included. */
+export function hubAccountIds(
+  capabilities: ModelCapabilities | null | undefined,
+): ReadonlyArray<string> {
+  const descriptor = capabilities?.optionDescriptors?.find(
+    ({ id }) => id === HUB_ACCOUNT_OPTION_ID,
+  );
+  return descriptor?.type === "select" ? descriptor.options.map(({ id }) => id) : [];
+}
+
 /**
  * Keeps the account of `from`, a thread's earlier selection or its parent's, on every model that
  * account serves. A selection that names an account itself, also the default one, stays as it is.
@@ -631,12 +641,7 @@ export function keepHubAccount<T extends ModelSelection>(
   capabilities: ModelCapabilities | null | undefined,
 ): T {
   const account = from?.options?.find(({ id }) => id === HUB_ACCOUNT_OPTION_ID);
-  const serves = capabilities?.optionDescriptors?.some(
-    (descriptor) =>
-      descriptor.type === "select" &&
-      descriptor.id === HUB_ACCOUNT_OPTION_ID &&
-      descriptor.options.some(({ id }) => id === account?.value),
-  );
+  const serves = hubAccountIds(capabilities).some((id) => id === account?.value);
   return account && serves && !selection.options?.some(({ id }) => id === HUB_ACCOUNT_OPTION_ID)
     ? { ...selection, options: [...(selection.options ?? []), account] }
     : selection;

@@ -1,3 +1,8 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  switchThreadModel,
+  ThreadAccountMemory,
+} from "@t3tools/client-runtime/model-option-memory";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -5,14 +10,11 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import {
-  createModelSelection,
-  keepHubAccount,
-  normalizeSelectionOptions,
-} from "@t3tools/shared/model";
+import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
+import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
@@ -61,6 +63,16 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+}
+
+const THREAD_ACCOUNTS_KEY = "t3code:thread-accounts:v1";
+
+function readThreadAccounts(): ThreadAccountMemory {
+  try {
+    return getLocalStorageItem(THREAD_ACCOUNTS_KEY, ThreadAccountMemory) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 export function rememberedModelOptions(instanceId: ProviderInstanceId, model: string) {
@@ -225,15 +237,21 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     const capabilities = entry?.models.find(
       (candidate) => candidate.slug === resolvedModel,
     )?.capabilities;
-    const nextModelSelection = keepHubAccount(
-      normalizeSelectionOptions(
+    const threadAccounts = readThreadAccounts();
+    const { memory: nextThreadAccounts, selection: nextModelSelection } = switchThreadModel({
+      memory: threadAccounts,
+      threadKey: scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id)),
+      from: shownSelection,
+      fromCapabilities: providerStatuses
+        .find((snapshot) => snapshot.instanceId === shownSelection.instanceId)
+        ?.models.find((candidate) => candidate.slug === shownSelection.model)?.capabilities,
+      to: normalizeSelectionOptions(
         createModelSelection(instanceId, resolvedModel, pickOptions),
         entry?.driver,
         capabilities,
       ),
-      shownSelection,
-      capabilities,
-    );
+      toCapabilities: capabilities,
+    });
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason(
       {
         hasStartedSession: activeRuntime !== null,
@@ -252,6 +270,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       });
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
+    }
+    if (nextThreadAccounts !== threadAccounts) {
+      try {
+        setLocalStorageItem(THREAD_ACCOUNTS_KEY, nextThreadAccounts, ThreadAccountMemory);
+      } catch {}
     }
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
       explicit: true,

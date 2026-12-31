@@ -114,6 +114,7 @@ describe("decodePreferences", () => {
         options: [{ id: "effort", value: "max" }],
       },
       modelOptionMemory: { claudeAgent: { fable: [{ id: "effort", value: "max" }] } },
+      threadAccounts: { "env-1:thread-1": ["work.json"] },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       threadSwipes: { full: "pin", secondary: "copy-thread" },

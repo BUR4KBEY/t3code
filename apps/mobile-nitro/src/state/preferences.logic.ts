@@ -2,7 +2,10 @@ import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
-import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
+import {
+  ModelOptionMemory,
+  ThreadAccountMemory,
+} from "@t3tools/client-runtime/model-option-memory";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -275,6 +278,7 @@ const Preferences = Schema.Struct({
   /** The model and options last picked for a new chat, which the next one starts on. */
   lastModelSelection: Schema.NullOr(ModelSelection),
   modelOptionMemory: ModelOptionMemory,
+  threadAccounts: ThreadAccountMemory,
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
@@ -351,6 +355,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lastThreadProject: null,
   lastModelSelection: null,
   modelOptionMemory: {},
+  threadAccounts: {},
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
@@ -557,6 +562,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ModelOptionMemory,
       record.modelOptionMemory,
       DEFAULT_PREFERENCES.modelOptionMemory,
+    ),
+    threadAccounts: fieldOr(
+      ThreadAccountMemory,
+      record.threadAccounts,
+      DEFAULT_PREFERENCES.threadAccounts,
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),

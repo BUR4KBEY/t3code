@@ -546,7 +546,7 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
-  /** The id a new task's thread must get, because a secret was saved for that thread only. */
+  /** The id a new task's thread must get, because a secret or its accounts were saved for it. */
   readonly threadId?: ThreadId;
   /** A new task started from a group heading: its thread joins this group. */
   readonly group?: ThreadGroup;
