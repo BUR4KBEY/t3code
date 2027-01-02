@@ -51,7 +51,9 @@ async function connected(options: { readonly decision?: number } = {}) {
       }
       return Promise.resolve(
         new Response(
-          path === "/v1/owner/machines" ? MACHINES : JSON.stringify({ requests: [QUESTION] }),
+          path === "/v1/owner/machines"
+            ? MACHINES
+            : JSON.stringify({ requests: sent.length === 0 ? [QUESTION] : [] }),
         ),
       );
     },

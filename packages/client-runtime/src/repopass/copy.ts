@@ -15,7 +15,7 @@ export function repopassNoticeText(notice: RepopassNotice): string | Msg {
     case "no-root":
       return msg`${{ name: "repopass" }} doesn't know about this message, because the environment didn't say which job it belongs to.`;
     case "answered":
-      return msg("This question was already answered, or its time is over.");
+      return msg("This question was already answered, its time is over, or it changed.");
     case "call-failed":
       return msg("GitHub refused the call that you approved.");
     case "refused":
