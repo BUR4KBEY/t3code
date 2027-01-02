@@ -113,6 +113,7 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import { ownerWrote } from "../../state/repopass";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -1730,6 +1731,13 @@ export function useComposerSend(input: ComposerSendInput) {
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
+      ownerWrote({
+        environmentId,
+        threadId: threadIdForSend,
+        projectId: activeProject.id,
+        title,
+        isNew: isLocalDraftThread,
+      });
       const launch = startThreadTurn({
         environmentId,
         input: {
