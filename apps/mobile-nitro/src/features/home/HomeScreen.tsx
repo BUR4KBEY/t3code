@@ -164,6 +164,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
+import { RepopassWaitingBar } from "../repopass/RepopassWaitingBar.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1895,6 +1896,7 @@ function ChatsContent() {
           : {})}
         railCompose
       />
+      <RepopassWaitingBar />
       {hasAnyThreads ? (
         chatsList
       ) : (

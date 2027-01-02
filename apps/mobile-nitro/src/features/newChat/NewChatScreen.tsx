@@ -46,6 +46,7 @@ import {
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { ownerWrote } from "../../state/repopass.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -342,6 +343,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
+      if (project !== null) {
+        ownerWrote({
+          environmentId: project.environmentId,
+          threadId: draft.threadId,
+          projectId: project.id,
+          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          isNew: true,
+        });
+      }
       const result = await startNewChat({
         draft: effective,
         text,
