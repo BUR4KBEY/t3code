@@ -100,6 +100,7 @@ import {
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
 } from "@t3tools/contracts/relayClient";
+import { REPOPASS_WS_METHODS } from "@t3tools/contracts/repopass";
 import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
 import {
@@ -352,6 +353,7 @@ import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
+import * as RepopassQuestions from "./repopass/RepopassQuestions.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -3475,6 +3477,7 @@ const layerWsRpc = (
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
+        const repopass = yield* RepopassQuestions.RepopassQuestions;
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
@@ -4010,6 +4013,8 @@ const layerWsRpc = (
                   ),
               ),
             ),
+          [REPOPASS_WS_METHODS.rootThread]: (input) => repopass.rootThread(input.threadId),
+          [REPOPASS_WS_METHODS.subscribeWaiting]: (_input) => repopass.waiting,
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),
           [WS_METHODS.workflowsSubscribe]: (input) =>
