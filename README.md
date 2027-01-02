@@ -197,6 +197,20 @@ On Linux with Wayland, the desktop app draws the Browser tabs that other devices
 
 The whole window draws during that time, so expect extra CPU use for a page that changes constantly. XWayland is not covered. Drop the commit when a nightly includes the upstream PR.
 
+### GitHub access from repopass
+
+[repopass](https://github.com/BUR4KBEY/repopass) gives access to one repository at a time, so no machine holds a GitHub login. Set `REPOPASS_URL` and `REPOPASS_KEY_FILE` for the T3 server, and its own GitHub features use it for github.com instead of `gh`, `GH_TOKEN` and the app sign-in. A token saved in Settings still wins. Without the two variables nothing changes.
+
+- Lists and pages use one token for each account, which reads the repositories on the machine's list. T3 keeps these tokens in memory only. Other repositories are read with a token for public data.
+- Each change, such as a merge, a comment, a review or a new pull request, asks for its own pass. If you have to approve it first, the error says so, with the title of the request. Approve it and try again.
+- Agents never get a token from T3. They ask repopass themselves, as their own thread.
+- When repopass is gone, lists work until their tokens end and then keep what they showed. T3 asks again once a minute.
+- Creating a repository and starring one don't work from T3 then, because no pass allows them. Use `repopass request create-repo`.
+
+### The thread an agent works for
+
+Agents get `T3CODE_ROOT_THREAD_ID` and `T3CODE_ROOT_THREAD_TITLE` next to `T3CODE_THREAD_ID`, so that a tool such as repopass can treat all threads of one job as a group. The root is the thread you started: T3 follows subagents, forks and the threads that agents launched, also from a linked environment. The ID is `<environmentId>/<threadId>`. The title is the one from the start of the session. A run of a scheduled task is its own root, and so is a thread that an agent launched before T3 recorded who launched it.
+
 ### Images an agent checked and then deleted
 
 Agents often render a screenshot, look at it and delete it. Upstream then shows an "Image unavailable" tile for each one below the agent's steps. The fork leaves those tiles out, because the image was a step of the work and not a result.
