@@ -1,4 +1,5 @@
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { REPOPASS_WS_METHODS } from "@t3tools/contracts/repopass";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -278,6 +279,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.terminalClear]: "terminal",
   [WS_METHODS.terminalClose]: "terminal",
   [WS_METHODS.subscribeTerminalMetadata]: "terminal",
+  [REPOPASS_WS_METHODS.rootThread]: "repopass",
+  [REPOPASS_WS_METHODS.subscribeWaiting]: "repopass",
   [WS_METHODS.previewOpen]: "preview",
   [WS_METHODS.previewResize]: "preview",
   [WS_METHODS.previewAdjust]: "preview",

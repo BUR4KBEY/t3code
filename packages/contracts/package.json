@@ -68,6 +68,7 @@
     "./readAloud": "./src/readAloud.ts",
     "./relay": "./src/relay.ts",
     "./relayClient": "./src/relayClient.ts",
+    "./repopass": "./src/repopass.ts",
     "./remoteAccess": "./src/remoteAccess.ts",
     "./resourceTelemetry": "./src/resourceTelemetry.ts",
     "./review": "./src/review.ts",

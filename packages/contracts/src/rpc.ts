@@ -319,6 +319,13 @@ import {
   RelayClientStatusSchema,
 } from "./relayClient.ts";
 import {
+  REPOPASS_WS_METHODS,
+  RepopassRootThread,
+  RepopassRootThreadError,
+  RepopassRootThreadInput,
+  RepopassWaitingQuestions,
+} from "./repopass.ts";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
@@ -2617,6 +2624,19 @@ const WsOrchestrationV2SubscribePromptSuggestionRpc = Rpc.make(
   },
 );
 
+const WsRepopassRootThreadRpc = Rpc.make(REPOPASS_WS_METHODS.rootThread, {
+  payload: RepopassRootThreadInput,
+  success: RepopassRootThread,
+  error: Schema.Union([RepopassRootThreadError, EnvironmentAuthorizationError]),
+});
+
+const WsRepopassSubscribeWaitingRpc = Rpc.make(REPOPASS_WS_METHODS.subscribeWaiting, {
+  payload: Schema.Struct({}),
+  success: RepopassWaitingQuestions,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -2859,6 +2879,8 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsRepopassRootThreadRpc,
+  WsRepopassSubscribeWaitingRpc,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
