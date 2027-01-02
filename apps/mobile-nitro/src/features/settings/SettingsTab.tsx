@@ -14,6 +14,7 @@ import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
+import { RepopassScreen } from "../repopass/RepopassScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
   AboutScreen,
@@ -123,6 +124,7 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardRepopassScreen = standardSettings(RepopassScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -491,6 +493,12 @@ export function SettingsTab() {
         name="ConnectOnboarding"
         component={ConnectOnboardingScreen}
         options={{ title: m(msg`Set up ${{ product: "T3 Connect" }}`) }}
+      />
+      <SettingsStack.Screen
+        name="Repopass"
+        component={StandardRepopassScreen}
+        getId={() => "Repopass"}
+        options={{ title: "repopass" }}
       />
       <SettingsStack.Screen
         name="Labs"

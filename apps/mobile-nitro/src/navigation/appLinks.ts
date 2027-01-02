@@ -191,6 +191,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "open-source-licenses": { name: "Licenses" },
   legal: { name: "Legal" },
   labs: { name: "Labs" },
+  repopass: { name: "Repopass" },
   archive: { name: "Archive" },
 };
 

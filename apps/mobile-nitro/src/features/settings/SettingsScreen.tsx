@@ -148,6 +148,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
       return "projects";
+    case "Repopass":
+      return "repopass";
     case "Labs":
       return "labs";
     case "About":
@@ -560,6 +562,17 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`start from remote`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "repopass",
+          icon: "key",
+          title: "repopass",
+          terms: [
+            "github",
+            msg("Owner token"),
+            msg({ context: "settings search keyword" })`questions of agents`,
+          ],
+          open: openPage("Repopass"),
         },
       ],
     },

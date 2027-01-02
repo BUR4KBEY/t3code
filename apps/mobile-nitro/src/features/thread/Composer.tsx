@@ -164,6 +164,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import { ownerWroteIn } from "../../state/repopass.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -1523,6 +1524,7 @@ export const Composer = memo(function Composer(props: {
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
+    ownerWroteIn(props.threadRef);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,

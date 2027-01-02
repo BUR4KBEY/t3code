@@ -43,6 +43,7 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { ownerWroteIn } from "../../state/repopass.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   armLiveActivityForThread,
@@ -327,6 +328,7 @@ export async function startSideChat(
   const messageId = MessageId.make(randomUUID());
 
   unconfirmedForks.write(input.source, { targetThreadId, commandId: turnId, messageId }, turnKey);
+  ownerWroteIn(targetRef);
   const turn = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.startTurn,
