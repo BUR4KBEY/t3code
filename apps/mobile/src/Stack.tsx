@@ -123,6 +123,7 @@ import {
   SettingsAccessPermissionsRouteScreen,
   SettingsAccessRouteScreen,
 } from "./features/settings/access/SettingsAccessRouteScreen";
+import { RepopassRouteScreen } from "./features/repopass/RepopassRouteScreen";
 import { SettingsPairingLinkRouteScreen } from "./features/settings/access/SettingsPairingLinkRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -210,6 +211,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
+  SettingsRepopass: "repopass",
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
@@ -337,6 +339,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironmentAgentBehavior: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
     linking: "settings/agent-behavior",
+    options: settingsPage(),
+  }),
+  SettingsRepopass: createNativeStackScreen({
+    screen: RepopassRouteScreen,
+    linking: "settings/repopass",
     options: settingsPage(),
   }),
   SettingsWorktrees: createNativeStackScreen({

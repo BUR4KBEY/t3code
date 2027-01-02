@@ -50,6 +50,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { RepopassWaitingBar } from "../repopass/RepopassWaitingBar";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -239,6 +240,8 @@ export function HomeRouteScreen() {
           ),
         }}
       />
+
+      <RepopassWaitingBar />
 
       <HomeScreen
         bulkActions={threadListActions}
