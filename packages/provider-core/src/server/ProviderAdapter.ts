@@ -90,10 +90,15 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
   /**
    * The thread the user started that this one works for. The title is `Redacted` because sessions
-   * compare the policy as JSON, and a rename must not restart one.
+   * compare the policy as JSON, and a rename must not restart one. The same goes for the scheduled
+   * task that the job runs for, which is empty without one.
    */
   rootThread: Schema.optional(
-    Schema.Struct({ id: Schema.String, title: Schema.Redacted(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.Redacted(Schema.String),
+      scheduledTask: Schema.Redacted(Schema.String),
+    }),
   ),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
@@ -114,6 +119,9 @@ export function runtimePolicyEnvironment(
       : {
           T3CODE_ROOT_THREAD_ID: policy.rootThread.id,
           T3CODE_ROOT_THREAD_TITLE: Redacted.value(policy.rootThread.title),
+          ...(Redacted.value(policy.rootThread.scheduledTask) === ""
+            ? {}
+            : { T3CODE_SCHEDULED_TASK_ID: Redacted.value(policy.rootThread.scheduledTask) }),
         }),
   };
 }
