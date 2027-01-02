@@ -265,6 +265,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`submodules`,
     msg({ context: "settings search keyword" })`start from remote`,
   ],
+  SettingsRepopass: [
+    "github",
+    msg("Owner token"),
+    msg({ context: "settings search keyword" })`questions of agents`,
+  ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`boring sidebar`,

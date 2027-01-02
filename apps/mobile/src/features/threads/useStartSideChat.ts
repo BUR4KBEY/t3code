@@ -26,6 +26,7 @@ import { useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { ownerWrote } from "../../state/repopass";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -199,6 +200,13 @@ export function useStartSideChat() {
     const messageId = MessageId.make(uuidv4());
 
     await unconfirmedForks.write(source, { targetThreadId, commandId: turnId, messageId }, turnKey);
+    ownerWrote({
+      environmentId: source.environmentId,
+      threadId: targetThreadId,
+      projectId: sideChat.projectId,
+      title: sideChat.title,
+      isNew: false,
+    });
     const turn = await startTurn({
       environmentId: source.environmentId,
       input: {

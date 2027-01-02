@@ -31,6 +31,7 @@ import {
   offeredPromptSuggestion,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { orchestrationEnvironment } from "./orchestration";
+import { ownerWrote } from "./repopass";
 import { useEnvironmentQuery } from "./query";
 import {
   canResumeThread,
@@ -991,6 +992,13 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
+    ownerWrote({
+      environmentId: selectedThreadShell.environmentId,
+      threadId: selectedThreadShell.id,
+      projectId: selectedThreadShell.projectId,
+      title: selectedThreadShell.title,
+      isNew: false,
+    });
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
