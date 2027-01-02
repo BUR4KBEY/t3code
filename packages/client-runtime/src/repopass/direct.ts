@@ -42,7 +42,7 @@ export interface RepopassPlatform {
   };
 }
 
-export const REPOPASS_TOKEN_PATTERN = /^rpo_[A-Za-z0-9_-]{8,200}$/;
+const REPOPASS_TOKEN_PATTERN = /^rpo_[A-Za-z0-9_-]{8,200}$/;
 const CONNECTION_KEY = "t3code.repopass.connection.v1";
 const RECORD_KEY = "t3code.repopass.record.v1";
 const TIMEOUT_MS = 15_000;
@@ -58,7 +58,7 @@ const ALLOWED: ReadonlyArray<readonly [RepopassCall["method"], RegExp]> = [
 ];
 
 /** The origin of an address the token may go to, or null. Plain http only works on this device. */
-export function repopassOrigin(address: string): string | null {
+function repopassOrigin(address: string): string | null {
   const typed = address.trim();
   const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`);
   if (url === null || url.username !== "" || url.password !== "") return null;

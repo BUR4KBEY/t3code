@@ -11,10 +11,12 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListSection } from "../../components/ui/ListSection";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -121,8 +123,8 @@ function ProjectList({
     <>
       <AppText textRole="footnote" className="px-4 pb-1 text-foreground-muted">
         <T>
-          When you write in a thread of a checked project, its agents can read and change this
-          repository without a question. Check that each name is right.
+          When you write in a thread of a project that is on here, its agents can read and change
+          this repository without a question. Check that each name is right.
         </T>
       </AppText>
       {rows.map((row) => (
@@ -166,96 +168,106 @@ export function RepopassRouteScreen() {
   const gt = useGT();
   const state = useAtomValue(repopass.stateAtom);
   const { environments } = useEnvironments();
+  const insets = useSafeAreaInsets();
   const [replacing, setReplacing] = useState(false);
   const connected = state.status === "on" && state.link !== "unauthorized";
   return (
     <SettingsScreen title="repopass">
-      {connected && !replacing ? (
-        <>
-          {state.requests.length > 0 ? (
-            <View className="gap-3">
-              <AppText textRole="footnote" className="px-4 font-t3-medium text-foreground-muted">
-                <T>Waiting for you</T>
-              </AppText>
-              {state.requests.map((request) => (
-                <RepopassCard key={request.id} request={request} />
-              ))}
-            </View>
-          ) : null}
-          {environments.map(({ environmentId, label }) => {
-            const environment = state.record[environmentId];
-            const suggested =
-              environment === undefined ? suggestMachine(state.machines, label) : null;
-            const machine = state.machines.find(({ id }) => id === environment?.machineId);
-            return (
-              <ListSection key={environmentId} title={label}>
-                <SettingsSelectRow
-                  label={gt`Machine in your list`}
-                  value={machine === undefined ? gt`None` : visibleText(machine.name)}
-                  actions={[{ id: NO_MACHINE, name: gt`None` }, ...state.machines].map(
-                    ({ id, name }) => ({
-                      id,
-                      title: visibleText(name),
-                      state: id === (machine?.id ?? NO_MACHINE) ? "on" : "off",
-                    }),
-                  )}
-                  onSelect={(id) =>
-                    void repopass.setMachine(environmentId, id === NO_MACHINE ? null : id)
-                  }
-                />
-                {suggested === null ? null : (
-                  <View className="gap-2 px-4 pb-4">
-                    <AppText textRole="footnote" className="text-foreground-muted">
-                      <T>
-                        This looks like the machine <Var>{visibleText(suggested.name)}</Var>.
-                      </T>
-                    </AppText>
-                    <Button
-                      label={gt`Yes, it is`}
-                      size="compact"
-                      tone="primary"
-                      onPress={() => void repopass.setMachine(environmentId, suggested.id)}
-                    />
-                  </View>
-                )}
-                {environment === undefined ? null : (
-                  <ProjectList environmentId={environmentId} environment={environment} />
-                )}
-              </ListSection>
-            );
-          })}
-          <ListSection title={gt`Connection`}>
-            <View className="gap-3 p-4">
-              <AppText className="text-sm text-foreground-muted">
-                {state.address}
-                {" · "}
-                {state.link === "live" ? (
-                  <T>connected</T>
-                ) : state.link === "connecting" ? (
-                  <T>connecting</T>
-                ) : (
-                  <T>can't be reached, trying again</T>
-                )}
-              </AppText>
-              <View className="flex-row flex-wrap gap-2">
-                <Button label={gt`New token`} size="compact" onPress={() => setReplacing(true)} />
-                <Button
-                  label={gt`Disconnect`}
-                  size="compact"
-                  onPress={() => void repopass.disconnect()}
-                />
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {connected && !replacing ? (
+          <>
+            {state.requests.length > 0 ? (
+              <View className="gap-3">
+                <AppText textRole="footnote" className="px-4 font-t3-medium text-foreground-muted">
+                  <T>Waiting for you</T>
+                </AppText>
+                {state.requests.map((request) => (
+                  <RepopassCard key={request.id} request={request} />
+                ))}
               </View>
-            </View>
-          </ListSection>
-        </>
-      ) : (
-        <ConnectForm
-          key={state.link === "unauthorized" ? "again" : "first"}
-          problem={state.link === "unauthorized" ? { kind: "unauthorized" } : null}
-          address={state.address ?? ""}
-          onConnected={() => setReplacing(false)}
-        />
-      )}
+            ) : null}
+            {environments.map(({ environmentId, label }) => {
+              const environment = state.record[environmentId];
+              const suggested =
+                environment === undefined ? suggestMachine(state.machines, label) : null;
+              const machine = state.machines.find(({ id }) => id === environment?.machineId);
+              return (
+                <ListSection key={environmentId} title={label}>
+                  <SettingsSelectRow
+                    label={gt`Machine in your list`}
+                    value={machine === undefined ? gt`None` : visibleText(machine.name)}
+                    actions={[{ id: NO_MACHINE, name: gt`None` }, ...state.machines].map(
+                      ({ id, name }) => ({
+                        id,
+                        title: visibleText(name),
+                        state: id === (machine?.id ?? NO_MACHINE) ? "on" : "off",
+                      }),
+                    )}
+                    onSelect={(id) =>
+                      void repopass.setMachine(environmentId, id === NO_MACHINE ? null : id)
+                    }
+                  />
+                  {suggested === null ? null : (
+                    <View className="gap-2 px-4 pb-4">
+                      <AppText textRole="footnote" className="text-foreground-muted">
+                        <T>
+                          This looks like the machine <Var>{visibleText(suggested.name)}</Var>.
+                        </T>
+                      </AppText>
+                      <Button
+                        label={gt`Yes, it is`}
+                        size="compact"
+                        tone="primary"
+                        onPress={() => void repopass.setMachine(environmentId, suggested.id)}
+                      />
+                    </View>
+                  )}
+                  {environment === undefined ? null : (
+                    <ProjectList environmentId={environmentId} environment={environment} />
+                  )}
+                </ListSection>
+              );
+            })}
+            <ListSection title={gt`Connection`}>
+              <View className="gap-3 p-4">
+                <AppText className="text-sm text-foreground-muted">
+                  {state.address}
+                  {" · "}
+                  {state.link === "live" ? (
+                    <T>connected</T>
+                  ) : state.link === "connecting" ? (
+                    <T>connecting</T>
+                  ) : (
+                    <T>can't be reached, trying again</T>
+                  )}
+                </AppText>
+                <View className="flex-row flex-wrap gap-2">
+                  <Button label={gt`New token`} size="compact" onPress={() => setReplacing(true)} />
+                  <Button
+                    label={gt`Disconnect`}
+                    size="compact"
+                    onPress={() => void repopass.disconnect()}
+                  />
+                </View>
+              </View>
+            </ListSection>
+          </>
+        ) : (
+          <ConnectForm
+            key={state.link === "unauthorized" ? "again" : "first"}
+            problem={state.link === "unauthorized" ? { kind: "unauthorized" } : null}
+            address={state.address ?? ""}
+            onConnected={() => setReplacing(false)}
+          />
+        )}
+      </ScreenScrollView>
     </SettingsScreen>
   );
 }

@@ -103,7 +103,7 @@ function ProjectList(props: {
       <GroupedSection
         footer={m(
           msg(
-            "When you write in a thread of a checked project, its agents can read and change this repository without a question. Check that each name is right.",
+            "When you write in a thread of a project that is on here, its agents can read and change this repository without a question. Check that each name is right.",
           ),
         )}
       >
