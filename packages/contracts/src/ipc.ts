@@ -1149,6 +1149,32 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** What the window may ask the main process about repopass. The token goes in and never comes out. */
+export const DesktopRepopassRequest = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literals(["address", "disconnect", "read-record", "events", "stop-events"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("connect"),
+    address: Schema.String,
+    token: Schema.String,
+  }),
+  Schema.Struct({ op: Schema.Literal("write-record"), record: Schema.String }),
+  Schema.Struct({
+    op: Schema.Literal("call"),
+    method: Schema.Literals(["GET", "POST", "PUT"]),
+    path: Schema.String,
+    body: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  }),
+]);
+export type DesktopRepopassRequest = typeof DesktopRepopassRequest.Type;
+
+export const DesktopRepopassAnswer = Schema.Struct({
+  status: Schema.Int,
+  text: Schema.NullOr(Schema.String),
+});
+export type DesktopRepopassAnswer = typeof DesktopRepopassAnswer.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1203,6 +1229,11 @@ export interface DesktopBridge {
   getLocalEnvironmentBearerToken: (rejectedToken?: string) => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
+  /** Missing in an older app. Refuses a custom frontend. */
+  repopass?: {
+    readonly invoke: (request: DesktopRepopassRequest) => Promise<DesktopRepopassAnswer>;
+    readonly onEvents: (listener: (text: string) => void) => () => void;
+  };
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;

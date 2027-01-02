@@ -206,6 +206,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   dismissSnapShotAnimation: (id) =>
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
+  repopass: {
+    invoke: (request) => ipcRenderer.invoke(IpcChannels.REPOPASS_CHANNEL, request),
+    onEvents: (listener) => {
+      const handler = (_event: unknown, text: unknown) => {
+        if (typeof text === "string") listener(text);
+      };
+      ipcRenderer.on(IpcChannels.REPOPASS_EVENTS_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.REPOPASS_EVENTS_CHANNEL, handler);
+    },
+  },
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(
