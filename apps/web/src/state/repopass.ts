@@ -13,7 +13,7 @@ import { getMessages } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProject } from "./entities";
+import { readProject, readThreadShell } from "./entities";
 
 /** The main process holds the token and talks to repopass. This window gets its answers. */
 function desktopPlatform(bridge: NonNullable<DesktopBridge["repopass"]>): RepopassPlatform {
@@ -91,9 +91,12 @@ export function ownerWrote(wrote: {
   readonly title: string;
   readonly isNew: boolean;
 }): void {
-  const { environmentId, projectId, ...rest } = wrote;
+  const { environmentId, projectId, threadId, isNew } = wrote;
   const project = readProject({ environmentId, projectId });
-  if (project !== null) repopass.ownerWrote({ ...rest, environmentId, project });
+  if (project === null) return;
+  // The composer's title is the one that a new thread gets from this message.
+  const title = (isNew ? null : readThreadShell({ environmentId, threadId })?.title) ?? wrote.title;
+  repopass.ownerWrote({ environmentId, threadId, title, isNew, project });
 }
 
 /** What the T3 server knows, for the web version. */
