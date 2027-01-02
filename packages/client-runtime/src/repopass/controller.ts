@@ -394,8 +394,12 @@ export function createRepopassController(options: {
           : { kind: "refused", message: parseErrorMessage(answer.text) };
       }
       update({ requests: read().requests.filter(({ id }) => id !== request.id) });
-      if (gone) options.notify({ kind: "answered" });
-      else if (answer.text.includes('"status":"failed"')) options.notify({ kind: "call-failed" });
+      if (gone) {
+        options.notify({ kind: "answered" });
+        // repopass also refuses when the call isn't the one on the screen. Then it waits again.
+        void follow(platform);
+      }
+      if (answer.text.includes('"status":"failed"')) options.notify({ kind: "call-failed" });
       return null;
     },
   };

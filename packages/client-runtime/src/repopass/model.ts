@@ -141,15 +141,10 @@ export function answersOf(
 }
 
 /** The hash stands for the call on the screen, so repopass runs no other one. */
-export const decisionOf = (
-  choice: RepopassAnswerChoice,
-  { hash }: Pick<RepopassRequest, "hash">,
-) => ({
-  ...(choice === "deny"
-    ? { decision: "deny", scope: "once" }
-    : { decision: "approve", scope: choice }),
-  ...(hash === "" ? {} : { hash }),
-});
+export const decisionOf = (choice: RepopassAnswerChoice, { hash }: Pick<RepopassRequest, "hash">) =>
+  choice === "deny"
+    ? { decision: "deny", scope: "once", hash }
+    : { decision: "approve", scope: choice, hash };
 
 /** The name of a job, as the T3 server gives it to its agents. */
 export const jobOf = (ref: { readonly environmentId: string; readonly threadId: string }) =>
@@ -208,3 +203,51 @@ export type RepopassRecord = typeof RepopassRecord.Type;
 /** A record that can't be read counts as empty, so the app asks again. */
 export const parseRecord = (stored: string | null): RepopassRecord =>
   stored === null ? {} : Option.getOrElse(json(RepopassRecord)(stored), () => ({}));
+
+/** The T3 environments that the owner said are this machine. */
+export const environmentsOfMachine = (
+  state: { readonly record: RepopassRecord; readonly machines: ReadonlyArray<RepopassMachine> },
+  machineName: string,
+): ReadonlyArray<string> =>
+  Object.keys(state.record).filter((environmentId) =>
+    state.machines.some(
+      ({ id, name }) => id === state.record[environmentId]!.machineId && name === machineName,
+    ),
+  );
+
+export interface ProjectRow {
+  readonly projectId: string;
+  readonly title: string;
+  readonly repo: string;
+  /** The name that he confirmed before, if it was another one. */
+  readonly previous: string | null;
+  readonly confirmed: boolean;
+  readonly allowed: boolean;
+}
+
+/** The list that the owner confirms. Only a name that he never saw under another one starts as a yes. */
+export function projectRowsOf(
+  environment: RepopassRecord[string],
+  projects: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  }>,
+): ReadonlyArray<ProjectRow> {
+  return projects.flatMap(({ id, title, repositoryIdentity }) => {
+    const repo = gitHubRepositoryOf(repositoryIdentity);
+    if (repo === null) return [];
+    const known = Object.hasOwn(environment.projects, id) ? environment.projects[id] : undefined;
+    const confirmed = known !== undefined && isSameRepository(known.repo, repo);
+    return [
+      {
+        projectId: id,
+        title,
+        repo,
+        previous: known && !confirmed ? known.repo : null,
+        confirmed,
+        allowed: confirmed ? known.allowed : known === undefined,
+      },
+    ];
+  });
+}
