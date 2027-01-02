@@ -29,6 +29,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import * as Repopass from "./Repopass.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -222,6 +223,7 @@ export const makeDiscovery = Effect.gen(function* () {
   const process = yield* makeGhProcess;
   const environment = yield* HostProcess.Environment;
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
+  const repopass = yield* Repopass.Repopass;
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>
     appSignIn.enabled ? { ...item, appSignIn: true } : item;
 
@@ -260,15 +262,21 @@ export const makeDiscovery = Effect.gen(function* () {
         });
       }
       const savedToken = Result.isSuccess(saved) && saved.success.trim() !== "";
+      const passes = repopass !== null && !savedToken;
       const signedIn =
-        appSignIn.enabled && !savedToken && (settings.signIns["github.com"] ?? "").trim() !== "";
+        appSignIn.enabled &&
+        !savedToken &&
+        !passes &&
+        (settings.signIns["github.com"] ?? "").trim() !== "";
       const variable = environmentTokenVariable(environment);
       const appName = GitHubClient.APP_SIGN_IN.appName;
       const tokenSource = savedToken
         ? "the token saved in Settings"
-        : signedIn
-          ? `the ${appName} sign-in`
-          : variable;
+        : passes
+          ? "repopass"
+          : signedIn
+            ? `the ${appName} sign-in`
+            : variable;
       if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
         return offerAppSignIn(cli);
       }
@@ -278,7 +286,24 @@ export const makeDiscovery = Effect.gen(function* () {
       const login = Result.isSuccess(viewer)
         ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
         : undefined;
-      const accounts = cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts };
+      // The page then says what overrides the choice of a `gh` login, as it does for GH_TOKEN.
+      const known = passes
+        ? [
+            ...(cli.auth.accounts ?? []).filter(({ host }) => host !== "github.com"),
+            ...(login === undefined
+              ? []
+              : [
+                  {
+                    host: "github.com",
+                    account: login,
+                    active: true,
+                    authenticated: true,
+                    environmentVariable: "REPOPASS_URL",
+                  },
+                ]),
+          ]
+        : cli.auth.accounts;
+      const accounts = known === undefined ? {} : { accounts: known };
       return offerAppSignIn({
         ...cli,
         status: "available" as const,
@@ -290,24 +315,28 @@ export const makeDiscovery = Effect.gen(function* () {
                 host: "github.com",
                 detail: savedToken
                   ? "Using the token saved in Settings; it overrides GH_TOKEN and the gh login."
-                  : signedIn
-                    ? `Signed in with ${appName}.`
-                    : `Using ${variable} from the server environment; it overrides the account chosen in Settings.`,
+                  : passes
+                    ? "Using repopass; it overrides the account chosen in Settings."
+                    : signedIn
+                      ? `Signed in with ${appName}.`
+                      : `Using ${variable} from the server environment; it overrides the account chosen in Settings.`,
               })
             : Result.isFailure(viewer) && viewer.failure._tag !== "GitHubApiAuthenticationError"
               ? providerAuth({
                   status: "unknown",
                   host: "github.com",
-                  detail: `Could not check ${savedToken || signedIn ? tokenSource : `the token in ${tokenSource}`}: ${viewer.failure.message}`,
+                  detail: `Could not check ${savedToken || passes || signedIn ? tokenSource : `the token in ${tokenSource}`}: ${viewer.failure.message}`,
                 })
               : providerAuth({
                   status: "unauthenticated",
                   host: "github.com",
                   detail: savedToken
                     ? "GitHub refused the token saved in Settings. Replace or remove it in Settings → Source control & issues."
-                    : signedIn
-                      ? `GitHub refused the ${appName} sign-in. Sign in again in Settings → Source control & issues.`
-                      : `GitHub refused the token in ${tokenSource}. Replace it, or unset it to use \`gh auth login\`.`,
+                    : passes
+                      ? "GitHub refused the access that repopass gave."
+                      : signedIn
+                        ? `GitHub refused the ${appName} sign-in. Sign in again in Settings → Source control & issues.`
+                        : `GitHub refused the token in ${tokenSource}. Replace it, or unset it to use \`gh auth login\`.`,
                 })),
           ...accounts,
         },
@@ -399,6 +428,13 @@ function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
   notFound = PULL_REQUEST_NOT_FOUND,
 ): GitHubFailure {
+  if (Repopass.isRepopassError(error)) {
+    return failure(
+      error.message,
+      error,
+      error._tag === "RepopassUnavailableError" ? "unreachable" : "forbidden",
+    );
+  }
   switch (error._tag) {
     case "GitHubCliMissingError":
       return failure(
@@ -412,7 +448,9 @@ function fromGitHubApiError(
       return failure(error.message, error, "unauthenticated");
     case "GitHubApiAuthenticationError":
       return failure(
-        "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
+        error.credential === "repopass"
+          ? error.message
+          : "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
         error,
         "unauthenticated",
       );

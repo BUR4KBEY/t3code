@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
+import * as Repopass from "./Repopass.ts";
 import {
   parseGitHubRepositorySelector,
   resolveGitHubRepository,
@@ -31,6 +32,7 @@ export const make = Effect.gen(function* () {
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const credentials = yield* GitHubCredentials.GitHubCredentials;
   const environment = yield* HostProcess.Environment;
+  const repopass = yield* Repopass.Repopass;
 
   const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
     sourceControlHost.process
@@ -64,6 +66,8 @@ export const make = Effect.gen(function* () {
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
+    // Agents ask repopass themselves, each as its own thread.
+    if (repopass !== null) return NONE;
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
     if (Option.isNone(settings)) return NONE;
     const { hosts } = readSourceControlHostSettings(
