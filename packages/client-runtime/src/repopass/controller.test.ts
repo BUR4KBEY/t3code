@@ -19,18 +19,22 @@ const QUESTION = {
   hash: "5b1f",
 };
 
-async function connected(options: { readonly decision?: number } = {}) {
-  const stored = new Map<string, string>();
+async function connected(
+  options: { readonly decision?: number; readonly stored?: Map<string, string> } = {},
+) {
+  const stored = options.stored ?? new Map<string, string>();
+  const storage = {
+    get: (key: string) => Promise.resolve(stored.get(key) ?? null),
+    set: (key: string, value: string) => Promise.resolve(void stored.set(key, value)),
+    remove: (key: string) => Promise.resolve(void stored.delete(key)),
+  };
   const sent: Array<{ readonly method: string; readonly path: string; readonly body: unknown }> =
     [];
   const notices: RepopassNotice[] = [];
   const registry = AtomRegistry.make();
   const platform = makeDirectRepopass({
-    secrets: {
-      get: (key) => Promise.resolve(stored.get(key) ?? null),
-      set: (key, value) => Promise.resolve(void stored.set(key, value)),
-      remove: (key) => Promise.resolve(void stored.delete(key)),
-    },
+    secrets: storage,
+    files: storage,
     fetch: (url, init) => {
       const { pathname, search } = new URL(url);
       const path = pathname + search;
@@ -64,9 +68,16 @@ async function connected(options: { readonly decision?: number } = {}) {
     rootThread: () => Promise.resolve({ job: "laptop/root", title: "The job" }),
     notify: (notice) => notices.push(notice),
   });
-  expect(await repopass.connect("https://repopass.example", TOKEN)).toBeNull();
-  await repopass.setMachine("env", "m1");
-  await repopass.confirmProjects("env", { p1: { repo: "o/n", allowed: true } });
+  if (options.stored) {
+    await repopass.start();
+  } else {
+    expect(await repopass.connect("https://repopass.example", TOKEN)).toBeNull();
+    await repopass.setMachine("env", "m1");
+    await repopass.confirmProjects("env", {
+      p1: { repo: "o/n", allowed: true },
+      p2: { repo: "o/private", allowed: true },
+    });
+  }
   const state = () => registry.get(repopass.stateAtom);
   await vi.waitFor(() => expect(state().requests).toHaveLength(1));
   return { repopass, sent, notices, state, stored };
@@ -115,6 +126,93 @@ it("sends nothing about a repository that the T3 server changed until the owner 
   repopass.ownerWrote(wrote("worse/n"));
   expect(state().projectQuestions).toEqual([]);
   expect(sent).toHaveLength(1);
+  await repopass.disconnect();
+});
+
+const moved = (more: Partial<OwnerWrote> = {}) => {
+  const message = wrote("o/private", { isNew: false, ...more });
+  return { ...message, project: { ...message.project, id: "p2", title: "Private" } };
+};
+
+it("asks before a thread that was moved gets another confirmed repository", async () => {
+  const before = await connected();
+  before.repopass.ownerWrote(wrote("o/n"));
+  await vi.waitFor(() => expect(before.sent).toHaveLength(1));
+  before.repopass.setActive(false);
+  // The app starts again, and an agent moved its thread in the meantime.
+  const { repopass, sent, state } = await connected({ stored: before.stored });
+  repopass.ownerWrote(moved());
+  repopass.ownerWrote(moved());
+  expect(state().projectQuestions).toMatchObject([
+    { thread: { id: "t1", title: "Fix the login" }, repo: "o/private", previous: "o/n" },
+  ]);
+  await repopass.answerProject(state().projectQuestions[0]!, false);
+  expect(state().projectQuestions).toEqual([]);
+  repopass.ownerWrote(moved());
+  repopass.ownerWrote(moved());
+  expect(state().projectQuestions).toHaveLength(1);
+  expect(sent).toEqual([]);
+  await repopass.answerProject(state().projectQuestions[0]!, true);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toEqual({ repo: "o/private", label: "The job" });
+  repopass.ownerWrote(moved());
+  expect(state().projectQuestions).toEqual([]);
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  // A new thread in the same project isn't a moved one.
+  repopass.ownerWrote(moved({ threadId: "t2" }));
+  expect(state().projectQuestions).toEqual([]);
+  await repopass.disconnect();
+});
+
+it("asks about a moved thread that had no repository, or one that may not be named", async () => {
+  const { repopass, sent, state } = await connected();
+  const scratch = { id: "scratch", title: "No project" };
+  repopass.ownerWrote(wrote("o/n", { project: scratch }));
+  repopass.ownerWrote(moved());
+  expect(state().projectQuestions).toMatchObject([{ thread: { id: "t1" }, previous: null }]);
+  await repopass.answerProject(state().projectQuestions[0]!, false);
+  await repopass.confirmProjects("env", { p1: { repo: "o/n", allowed: false } });
+  repopass.ownerWrote(wrote("o/n", { threadId: "t2" }));
+  repopass.ownerWrote(moved({ threadId: "t2" }));
+  expect(state().projectQuestions).toMatchObject([{ thread: { id: "t2" }, previous: "o/n" }]);
+  expect(sent).toEqual([]);
+  await repopass.disconnect();
+});
+
+it("asks once when the project changed, and twice when the thread came from elsewhere", async () => {
+  const { repopass, sent, state } = await connected();
+  repopass.ownerWrote(wrote("o/n"));
+  repopass.ownerWrote(moved({ threadId: "t2", isNew: true }));
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  repopass.ownerWrote(wrote("o/new"));
+  repopass.ownerWrote(wrote("o/new", { threadId: "t2" }));
+  expect(state().projectQuestions).toMatchObject([{ thread: null, previous: "o/n" }]);
+  await repopass.answerProject(state().projectQuestions[0]!, true);
+  await vi.waitFor(() => expect(sent).toHaveLength(3));
+  expect(sent[2]!.path).toContain("env%2Ft1");
+  expect(state().projectQuestions).toMatchObject([
+    { thread: { id: "t2" }, repo: "o/new", previous: "o/private" },
+  ]);
+  await repopass.disconnect();
+});
+
+it("remembers the 500 threads that the owner wrote in last", async () => {
+  const { repopass, sent, state, stored } = await connected();
+  for (let index = 0; index < 500; index++) {
+    repopass.ownerWrote(wrote("o/n", { threadId: `n${index}` }));
+  }
+  repopass.ownerWrote(wrote("o/n", { threadId: "n0" }));
+  repopass.ownerWrote(wrote("o/n", { threadId: "n500" }));
+  await vi.waitFor(() => expect(sent).toHaveLength(501));
+  repopass.ownerWrote(moved({ threadId: "n1" }));
+  expect(state().projectQuestions).toEqual([]);
+  repopass.ownerWrote(moved({ threadId: "n0" }));
+  expect(state().projectQuestions).toMatchObject([{ thread: { id: "n0" } }]);
+  await vi.waitFor(() => {
+    const list = JSON.parse(stored.get("t3code.repopass.threads.v1")!) as string[][];
+    expect(list).toHaveLength(500);
+    expect(list.at(-1)).toEqual(["env/n1", "o/private"]);
+  });
   await repopass.disconnect();
 });
 

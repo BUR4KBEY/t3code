@@ -15,6 +15,7 @@ import {
   parseMachineList,
   parseRecord,
   parseRequestList,
+  parseThreads,
   type RepopassAnswerChoice,
   type RepopassMachine,
   type RepopassRecord,
@@ -49,12 +50,18 @@ export interface OwnerWrote {
   };
 }
 
-/** A project that is new, or has another repository than the one this device remembers. */
+/** A project or a thread whose repository isn't the one that this device remembers. */
 export interface ProjectQuestion {
   readonly environmentId: string;
   readonly projectId: string;
   readonly projectTitle: string;
+  /**
+   * The thread that the question is about, or null when it is about the whole project. An agent can
+   * move its thread into a project that the owner confirmed, and would get that repository.
+   */
+  readonly thread: { readonly id: string; readonly title: string } | null;
   readonly repo: string;
+  /** Null for a new project, and for a thread that had no repository on GitHub. */
   readonly previous: string | null;
   /** The messages that wait for the answer. They went out already, only repopass doesn't know. */
   readonly wrote: ReadonlyArray<OwnerWrote>;
@@ -83,6 +90,7 @@ const OFF: RepopassState = {
 
 const RETRY_MS: ReadonlyArray<number> = [2_000, 10_000, 30_000, 60_000];
 const RECONNECT_MAX_MS = 60_000;
+const MAX_THREADS = 500;
 
 // The IDs come from the T3 server, so a name such as "constructor" must not find anything.
 const own = <A>(values: Readonly<Record<string, A>>, key: string): A | undefined =>
@@ -121,6 +129,8 @@ export function createRepopassController(options: {
   let wake = () => {};
   let failureShown = false;
   const naming = new Set<string>();
+  let threads = new Map<string, string>();
+  let savingThreads = Promise.resolve();
 
   const pause = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -241,8 +251,56 @@ export function createRepopassController(options: {
     }
   };
 
-  const isSameProject = (left: ProjectQuestion, right: ProjectQuestion) =>
-    left.environmentId === right.environmentId && left.projectId === right.projectId;
+  const rememberThread = (wrote: OwnerWrote, repo: string) => {
+    const key = jobOf(wrote);
+    // Last in the order of the map, so that the first is always the one he left longest ago.
+    threads.delete(key);
+    threads.set(key, repo);
+    for (const oldest of threads.keys()) {
+      if (threads.size <= MAX_THREADS) break;
+      threads.delete(oldest);
+    }
+    const all = JSON.stringify([...threads]);
+    // One after the other, so that an older list can't win. This run knows the thread either way.
+    savingThreads = savingThreads.then(() => platform?.writeThreads(all)).catch(() => {});
+  };
+
+  const isSameSubject = (left: ProjectQuestion, right: ProjectQuestion) =>
+    left.environmentId === right.environmentId &&
+    left.thread?.id === right.thread?.id &&
+    (left.thread !== null || left.projectId === right.projectId);
+
+  const ask = (wrote: OwnerWrote, about: Pick<ProjectQuestion, "thread" | "repo" | "previous">) => {
+    const { projectQuestions } = read();
+    const question: ProjectQuestion = {
+      environmentId: wrote.environmentId,
+      projectId: wrote.project.id,
+      projectTitle: wrote.project.title,
+      ...about,
+      wrote: [wrote],
+    };
+    const open = projectQuestions.find((other) => isSameSubject(other, question));
+    update({
+      projectQuestions: [
+        ...projectQuestions.filter((other) => other !== open),
+        // A yes counts for the name on the screen, so another name starts a new question.
+        open && isSameRepository(open.repo, question.repo)
+          ? { ...open, wrote: [...open.wrote, wrote] }
+          : question,
+      ],
+    });
+  };
+
+  /** The owner confirmed the project's repository. The thread may still come from another one. */
+  const nameForThread = (repopass: RepopassPlatform, wrote: OwnerWrote, repo: string) => {
+    const before = threads.get(jobOf(wrote)) ?? repo;
+    if (!isSameRepository(before, repo)) {
+      const thread = { id: wrote.threadId, title: wrote.title };
+      return ask(wrote, { thread, repo, previous: before || null });
+    }
+    rememberThread(wrote, repo);
+    void nameRepository(repopass, wrote, repo);
+  };
 
   return {
     stateAtom,
@@ -250,8 +308,13 @@ export function createRepopassController(options: {
     /** Reads what the device knows and connects. */
     start: async () => {
       if (platform === null) return;
-      const [address, record] = await Promise.all([platform.address(), platform.readRecord()]);
+      const [address, record, known] = await Promise.all([
+        platform.address(),
+        platform.readRecord(),
+        platform.readThreads(),
+      ]);
       if (address === null) return update({ status: "off" });
+      threads = parseThreads(known);
       update({ status: "on", address, record: parseRecord(record) });
       if (active) void follow(platform);
     },
@@ -297,6 +360,8 @@ export function createRepopassController(options: {
       stopStream();
       wake();
       registry.set(stateAtom, OFF);
+      threads.clear();
+      await savingThreads;
       await platform?.disconnect();
     },
 
@@ -324,40 +389,34 @@ export function createRepopassController(options: {
     },
 
     ownerWrote: (wrote: OwnerWrote): void => {
-      const { status, record, projectQuestions } = read();
+      const { status, record } = read();
       const environment = own(record, wrote.environmentId);
       const repo = gitHubRepositoryOf(wrote.project.repositoryIdentity);
-      if (platform === null || status !== "on" || !environment || repo === null) return;
+      if (platform === null || status !== "on" || !environment) return;
+      // Also without a repository, or a confirmed one: the thread could move to one that has it.
+      if (!threads.has(jobOf(wrote))) rememberThread(wrote, repo ?? "");
+      if (repo === null) return;
       const known = own(environment.projects, wrote.project.id);
-      if (known && isSameRepository(known.repo, repo)) {
-        if (known.allowed) void nameRepository(platform, wrote, repo);
-        return;
+      if (!known || !isSameRepository(known.repo, repo)) {
+        return ask(wrote, { thread: null, repo, previous: known?.repo ?? null });
       }
-      const question: ProjectQuestion = {
-        environmentId: wrote.environmentId,
-        projectId: wrote.project.id,
-        projectTitle: wrote.project.title,
-        repo,
-        previous: known?.repo ?? null,
-        wrote: [wrote],
-      };
-      const open = projectQuestions.find((other) => isSameProject(other, question));
-      update({
-        projectQuestions: [
-          ...projectQuestions.filter((other) => other !== open),
-          // A yes counts for the name on the screen, so another name starts a new question.
-          open && isSameRepository(open.repo, repo)
-            ? { ...open, wrote: [...open.wrote, wrote] }
-            : question,
-        ],
-      });
+      if (known.allowed) nameForThread(platform, wrote, repo);
     },
 
+    /** A no to a question about a thread changes nothing, so his next message asks again. */
     answerProject: async (question: ProjectQuestion, allowed: boolean): Promise<void> => {
       const { record, projectQuestions } = read();
       const environment = own(record, question.environmentId);
       update({ projectQuestions: projectQuestions.filter((other) => other !== question) });
       if (platform === null || !environment) return;
+      if (question.thread !== null) {
+        if (!allowed) return;
+        for (const wrote of question.wrote) {
+          rememberThread(wrote, question.repo);
+          void nameRepository(platform, wrote, question.repo);
+        }
+        return;
+      }
       await save({
         ...record,
         [question.environmentId]: {
@@ -369,7 +428,14 @@ export function createRepopassController(options: {
         },
       });
       if (!allowed) return;
-      for (const wrote of question.wrote) void nameRepository(platform, wrote, question.repo);
+      for (const wrote of question.wrote) {
+        // His yes covers a thread that had the repository the question named as the one before.
+        const before = threads.get(jobOf(wrote));
+        if (before && question.previous !== null && isSameRepository(before, question.previous)) {
+          rememberThread(wrote, question.repo);
+        }
+        nameForThread(platform, wrote, question.repo);
+      }
     },
 
     /** Null when the question is closed, also when somebody else answered it. */

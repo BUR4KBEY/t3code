@@ -3,7 +3,11 @@ import {
   createRepopassController,
   type ProjectQuestion,
 } from "@t3tools/client-runtime/repopass/controller";
-import { repopassNoticeText } from "@t3tools/client-runtime/repopass/copy";
+import {
+  REPOPASS_THREAD_QUESTION,
+  repopassNoticeText,
+  repopassThreadQuestionText,
+} from "@t3tools/client-runtime/repopass/copy";
 import { makeDirectRepopass } from "@t3tools/client-runtime/repopass/direct";
 import { visibleText } from "@t3tools/client-runtime/repopass/model";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -28,6 +32,11 @@ export const repopass = createRepopassController({
       get: async (key) => t3Platform().getSecureItem(key) ?? null,
       set: async (key, value) => t3Platform().setSecureItem(key, value),
       remove: async (key) => t3Platform().removeSecureItem(key),
+    },
+    files: {
+      get: async (key) => (await t3Platform().readCacheFile(`${key}.json`)) ?? null,
+      set: (key, value) => t3Platform().writeCacheFile(`${key}.json`, value),
+      remove: (key) => t3Platform().removeCacheFiles(`${key}.json`),
     },
     // This fetch follows redirects, without the token. Another server's answer is still no answer.
     fetch: async (url, init) => {
@@ -79,25 +88,28 @@ export function ownerWroteIn(ref: ScopedThreadRef): void {
 
 let asked: ProjectQuestion | null = null;
 
-/** Asks before repopass hears about a project that is new or changed. */
+/** Asks before repopass hears about a new, changed or moved repository. */
 async function askAboutProject(): Promise<void> {
   const question = appAtomRegistry.get(repopass.stateAtom).projectQuestions[0];
   if (question === undefined || asked !== null) return;
   asked = question;
+  const { thread } = question;
   const project = visibleText(question.projectTitle);
   const index = await showAlert(
-    m(msg("Is this the repository of your project?")),
+    m(thread ? REPOPASS_THREAD_QUESTION : msg("Is this the repository of your project?")),
     `${question.repo}\n\n${
-      question.previous === null
-        ? m(
-            msg`${{ project }} is new on this device. With a yes, agents in the threads that you write in can read and change its repository without a question.`,
-          )
-        : m(
-            msg`The environment now names another repository for ${{ project }}. Before, it was ${{ previous: visibleText(question.previous) }}. With a yes, agents in the threads that you write in can read and change the new one without a question.`,
-          )
+      thread
+        ? m(repopassThreadQuestionText({ ...question, thread }))
+        : question.previous === null
+          ? m(
+              msg`${{ project }} is new on this device. With a yes, agents in the threads that you write in can read and change its repository without a question.`,
+            )
+          : m(
+              msg`The environment now names another repository for ${{ project }}. Before, it was ${{ previous: visibleText(question.previous) }}. With a yes, agents in the threads that you write in can read and change the new one without a question.`,
+            )
     }`,
     [
-      { title: m(msg("No, ask me for each job")), style: "cancel" },
+      { title: m(thread ? msg("No") : msg("No, ask me for each job")), style: "cancel" },
       { title: m(msg("Yes, this is it")) },
     ],
   );

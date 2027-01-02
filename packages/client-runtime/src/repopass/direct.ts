@@ -5,8 +5,8 @@
  * never reaches a page. Nothing here may run in the web version or on a T3 server.
  */
 
-/** What an app keeps for itself: the secure storage of the system. */
-export interface RepopassSecrets {
+/** A place on the device where an app keeps something for itself. */
+export interface RepopassStorage {
   readonly get: (key: string) => Promise<string | null>;
   readonly set: (key: string, value: string) => Promise<void>;
   readonly remove: (key: string) => Promise<void>;
@@ -34,6 +34,9 @@ export interface RepopassPlatform {
   /** What the owner confirmed on this device. */
   readonly readRecord: () => Promise<string | null>;
   readonly writeRecord: (record: string) => Promise<void>;
+  /** The repository of each thread that the owner wrote in. */
+  readonly readThreads: () => Promise<string | null>;
+  readonly writeThreads: (threads: string) => Promise<void>;
   readonly call: (call: RepopassCall) => Promise<RepopassAnswer>;
   /** Passes on the text of the event stream until it ends or `stop` is called. */
   readonly events: (onText: (text: string) => void) => {
@@ -45,6 +48,7 @@ export interface RepopassPlatform {
 const REPOPASS_TOKEN_PATTERN = /^rpo_[A-Za-z0-9_-]{8,200}$/;
 const CONNECTION_KEY = "t3code.repopass.connection.v1";
 const RECORD_KEY = "t3code.repopass.record.v1";
+const THREADS_KEY = "t3code.repopass.threads.v1";
 const TIMEOUT_MS = 15_000;
 /** repopass sends a beat every 25 seconds. */
 const SILENCE_MS = 65_000;
@@ -103,10 +107,13 @@ type Fetch = (
 ) => Promise<Pick<Response, "status" | "text" | "body">>;
 
 export function makeDirectRepopass(options: {
-  readonly secrets: RepopassSecrets;
+  /** The secure storage of the system. */
+  readonly secrets: RepopassStorage;
+  /** For the long list of threads, which is no secret. A phone's secure storage is for small values. */
+  readonly files: RepopassStorage;
   readonly fetch: Fetch;
 }): RepopassPlatform {
-  const { secrets } = options;
+  const { secrets, files } = options;
   const connection = async () => readConnection(await secrets.get(CONNECTION_KEY));
 
   // Errors stay here without their text: a platform may put the request into it, and with it the token.
@@ -159,9 +166,12 @@ export function makeDirectRepopass(options: {
     disconnect: async () => {
       await secrets.remove(CONNECTION_KEY);
       await secrets.remove(RECORD_KEY);
+      await files.remove(THREADS_KEY);
     },
     readRecord: () => secrets.get(RECORD_KEY),
     writeRecord: (record) => secrets.set(RECORD_KEY, record),
+    readThreads: () => files.get(THREADS_KEY),
+    writeThreads: (threads) => files.set(THREADS_KEY, threads),
     call: async (call) => {
       if (!ALLOWED.some(([method, path]) => method === call.method && path.test(call.path))) {
         return { status: 400, text: "" };
