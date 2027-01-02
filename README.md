@@ -207,9 +207,20 @@ The whole window draws during that time, so expect extra CPU use for a page that
 - When repopass is gone, lists work until their tokens end and then keep what they showed. T3 asks again once a minute.
 - Creating a repository and starring one don't work from T3 then, because no pass allows them. Use `repopass request create-repo`.
 
+#### Answer the questions of repopass in the app
+
+The desktop app and the Android apps can answer what agents ask repopass. Make an owner token for each device on the settings page of repopass. Enter it with the address in **Settings → Source control & issues → repopass** on desktop, or in **Settings → repopass** on the phone. Then pick which machine of your list each environment is, and confirm the list of its projects and their repositories.
+
+- **Questions:** each one shows in the thread that asks and, for a worker, also in the thread you started. The same settings page lists all of them. Text that an agent wrote is plain text, and hidden characters show as their code, such as `[U+202E]`. A dangerous call has no quick button: you confirm first that you read the exact call.
+- **The project's own repository:** when you send a message in an app, it tells repopass which repository the thread's project has, so that the agents of this thread don't have to ask for it. Messages from agents, from `t3 thread send` and from scheduled tasks don't do this. If an environment names another repository than the one you confirmed, the app asks you first and sends nothing before your answer.
+- **The token:** it stays in the secure storage of the device and goes only to repopass, never to a T3 server. The desktop app refuses to keep it on a Linux system without a keyring. After you used a [custom frontend](./docs/user/custom-frontends.md), the desktop app answers no questions until you start it again.
+- **The web version** has no token and no buttons, because an agent could change the server that it comes from. It says that a question waits and links to repopass.
+- **While the apps are closed,** repopass tells you about questions with its own notifications.
+- **Addresses:** use `https`. Android trusts a certificate of your own authority once you installed the authority on the phone. A reverse proxy in front of repopass must pass on `%2F` in a path.
+
 ### The thread an agent works for
 
-Agents get `T3CODE_ROOT_THREAD_ID` and `T3CODE_ROOT_THREAD_TITLE` next to `T3CODE_THREAD_ID`, so that a tool such as repopass can treat all threads of one job as a group. The root is the thread you started: T3 follows subagents, forks and the threads that agents launched, also from a linked environment. The ID is `<environmentId>/<threadId>`. The title is the one from the start of the session. A run of a scheduled task is its own root, and so is a thread that an agent launched before T3 recorded who launched it.
+Agents get `T3CODE_ROOT_THREAD_ID` and `T3CODE_ROOT_THREAD_TITLE` next to `T3CODE_THREAD_ID`, so that a tool such as repopass can treat all threads of one job as a group. The root is the thread you started: T3 follows subagents, forks and the threads that agents launched, also from a linked environment. The ID is `<environmentId>/<threadId>`. The title is the one from the start of the session. A run of a scheduled task is its own root, and so is a thread that an agent launched before T3 recorded who launched it. Such a run, and everything it starts on the same machine, also gets `T3CODE_SCHEDULED_TASK_ID`, which stays the same from run to run.
 
 ### Images an agent checked and then deleted
 
