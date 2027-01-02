@@ -1535,6 +1535,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("pull request merge squash rebase last selected")],
   },
   {
+    id: "repopass",
+    title: msg`${{ name: "repopass" }}`,
+    to: "/settings/source-control",
+    searchTerms: [msg("github access owner token approve questions agents repository")],
+    desktopOnly: true,
+  },
+  {
     id: "issue-trackers",
     title: msg("Issue trackers"),
     to: "/settings/source-control",

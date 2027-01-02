@@ -30,6 +30,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { startPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
+import { ownerWrote } from "../../state/repopass";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
@@ -186,6 +187,13 @@ export function useSideChat(input: {
       const messageId = newMessageId();
 
       unconfirmedForks.write(threadRef, { targetThreadId, commandId: turnId, messageId }, turnKey);
+      ownerWrote({
+        environmentId: threadRef.environmentId,
+        threadId: targetThreadId,
+        projectId: sideChat.projectId,
+        title: sideChat.title,
+        isNew: false,
+      });
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
