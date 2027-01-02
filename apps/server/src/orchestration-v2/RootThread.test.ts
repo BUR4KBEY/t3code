@@ -67,14 +67,13 @@ it.effect("finds the thread the user started, through launches, subagents and li
   }),
 );
 
-it("keeps the policy equal when the root is renamed, and the title on one short line", () => {
+it("keeps the policy equal when the root is renamed or a task starts, and the title on one short line", () => {
   const root = { environmentId: here, threadId: ThreadId.make("user"), title: "Before" };
   const renamed = { ...root, title: `a\n\tb\0${"😀".repeat(300)}` };
-  const policy = { rootThread: policyRootThread(renamed) };
+  const policy = { rootThread: policyRootThread(renamed, "task-7") };
   // Sessions restart or reload their thread when this text changes.
   assert.equal(JSON.stringify(policy), JSON.stringify({ rootThread: policyRootThread(root) }));
-  assert.equal(
-    ProviderAdapter.runtimePolicyEnvironment(policy).T3CODE_ROOT_THREAD_TITLE,
-    `a b ${"😀".repeat(196)}`,
-  );
+  const environment = ProviderAdapter.runtimePolicyEnvironment(policy);
+  assert.equal(environment.T3CODE_ROOT_THREAD_TITLE, `a b ${"😀".repeat(196)}`);
+  assert.equal(environment.T3CODE_SCHEDULED_TASK_ID, "task-7");
 });
