@@ -42,8 +42,8 @@ export function repopassThreadQuestionText(
     project: visibleText(question.projectTitle),
   };
   return question.previous === null
-    ? msg`The environment now says that the thread ${{ thread: values.thread }} belongs to the project ${{ project: values.project }}. Before, it had no repository on GitHub. With a yes, its agents can read and change this one without a question.`
-    : msg`The environment now says that the thread ${{ thread: values.thread }} belongs to the project ${{ project: values.project }}. Before, its repository was ${{ previous: visibleText(question.previous) }}. With a yes, its agents can read and change the new one without a question.`;
+    ? msg`The environment now says that the thread “${{ thread: values.thread }}” belongs to the project ${{ project: values.project }}. Before, it had no repository on GitHub. With a yes, its agents can read and change this one without a question.`
+    : msg`The environment now says that the thread “${{ thread: values.thread }}” belongs to the project ${{ project: values.project }}. Before, its repository was ${{ previous: visibleText(question.previous) }}. With a yes, its agents can read and change the new one without a question.`;
 }
 
 export function repopassAnswerLabel(
