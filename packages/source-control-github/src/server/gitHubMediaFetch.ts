@@ -19,6 +19,7 @@ import {
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
+import * as Repopass from "./Repopass.ts";
 
 /** A private release's bytes download only through the API, by asset id. */
 const API_HOST = "api.github.com";
@@ -110,9 +111,14 @@ export const make = Effect.gen(function* () {
     token: Redacted.Redacted<string> | null,
   ) {
     let target = url;
+    const apiHost = token === null ? undefined : Repopass.apiHostOf(token);
     for (let hop = 0; ; hop += 1) {
+      const credentialed =
+        apiHost === undefined
+          ? isCredentialedHost(target)
+          : target.startsWith(`${GitHubRequestPolicy.gitHubApiUrls(apiHost).rest}/`);
       const authorization =
-        token !== null && isCredentialedHost(target) ? `Bearer ${Redacted.value(token)}` : null;
+        token !== null && credentialed ? `Bearer ${Redacted.value(token)}` : null;
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
         .execute(
           HttpClientRequest.get(target).pipe(
@@ -155,6 +161,7 @@ export const make = Effect.gen(function* () {
           host: "github.com",
           operation: "renderMarkdown",
           method: "POST",
+          write: false,
           path: "markdown",
           accept: "text/html",
           body: { text: `![](${url})`, mode: "gfm", context: repository },
@@ -203,7 +210,7 @@ export const make = Effect.gen(function* () {
     const match = decoded.body.assets.find((candidate) => candidate.name === release.name);
     if (match === undefined) return null;
     return yield* fetchFollowingRedirects(
-      `https://${API_HOST}/${path}/assets/${match.id}`,
+      `${GitHubRequestPolicy.gitHubApiUrls(Repopass.apiHostOf(held.token) ?? "github.com").rest}/${path}/assets/${match.id}`,
       { ...headers, accept: "application/octet-stream" },
       held.token,
     );

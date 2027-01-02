@@ -144,6 +144,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               operation: target.operation,
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
+              write: request.kind === "mutation",
             },
             (headers, held) =>
               next({ ...request, query, headers: Headers.setAll(request.headers, headers) }).pipe(
@@ -300,7 +301,10 @@ const layerProtocol = GraphQLProtocol.layerHttp({
     Layer.effect(
       HttpClient.HttpClient,
       Effect.gen(function* () {
-        const client = yield* HttpClient.HttpClient;
+        const client = HttpClient.mapRequestEffect(
+          yield* HttpClient.HttpClient,
+          GitHubRequestPolicy.atApiHost,
+        );
         return HttpClient.transformResponse(client, (effect) =>
           capResponse(effect).pipe(
             Effect.provideService(HttpClient.TracerDisabledWhen, () => true),

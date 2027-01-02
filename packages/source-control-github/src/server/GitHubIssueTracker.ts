@@ -21,6 +21,7 @@ import {
 import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
+import * as Repopass from "./Repopass.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import { IssuesGraphQLGroup } from "./issues.graphql.ts";
 import { AddReaction, RemoveReaction } from "./pullRequestMutations.graphql.ts";
@@ -143,6 +144,7 @@ const group = GraphQLGroup.merge(
 
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
+  const repopass = yield* Repopass.Repopass;
   const client = yield* GraphQLClient.make(group).pipe(Effect.provide(GitHubGraphQlClient.layer));
 
   const fail =
@@ -154,7 +156,9 @@ export const make = Effect.gen(function* () {
         reason: reasonFor(error),
         detail: GraphQLClientError.isGraphQLClientError(error)
           ? `GitHub returned an unreadable ${operation} response.`
-          : FAILURE_DETAIL[reasonFor(error)],
+          : Repopass.isRepopassError(error)
+            ? error.message
+            : FAILURE_DETAIL[reasonFor(error)],
         ...("retryAt" in error && error.retryAt !== undefined ? { retryAt: error.retryAt } : {}),
         cause: error,
       });
@@ -234,7 +238,7 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  return {
+  const tracker = {
     kind: KIND,
     capabilities: CAPABILITIES,
 
@@ -618,4 +622,22 @@ export const make = Effect.gen(function* () {
         ),
       ),
   } satisfies IssueTrackerApi;
+  if (repopass === null) return tracker;
+  // A repopass token reaches one account or repository, so every call has to say which.
+  type Call = (input: {
+    readonly host: string;
+    readonly scope?: string;
+  }) => Effect.Effect<unknown, IssueTrackerError>;
+  return Object.fromEntries(
+    Object.entries(tracker).map(([name, member]) => [
+      name,
+      typeof member === "function"
+        ? (input: Parameters<Call>[0]) =>
+            api.withRepositoryAccount(
+              { host: input.host, repository: input.scope ?? null },
+              (member as Call)(input),
+            )
+        : member,
+    ]),
+  ) as unknown as typeof tracker;
 });

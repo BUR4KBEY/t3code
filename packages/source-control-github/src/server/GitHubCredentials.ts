@@ -27,6 +27,7 @@ import {
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
+import * as Repopass from "./Repopass.ts";
 
 /**
  * Every gh run on the server shares this. A burst of them (a status poll across many checkouts)
@@ -37,7 +38,7 @@ export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
 const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
 
-export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh"]);
+export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh", "repopass"]);
 export type GitHubCredentialSource = typeof GitHubCredentialSource.Type;
 
 export interface GitHubCredential {
@@ -83,6 +84,8 @@ export function credentialAccessHint(input: {
       return `T3 Code used the server's environment token for ${host}${as}, which outranks the account picked in ${SETTINGS}. If another account can see it, change or unset that token.`;
     case "app":
       return `T3 Code used its ${GitHubClient.APP_SIGN_IN.appName} sign-in for ${host}${as}, which reaches only repositories where the app is installed. Change how T3 Code signs in under ${SETTINGS}.`;
+    case "repopass":
+      return `T3 Code used repopass for ${host}. If it should reach this repository, add it to this machine's list in repopass.`;
     case undefined:
       return `If another GitHub account can see it, pick that account in ${SETTINGS}.`;
   }
@@ -164,6 +167,7 @@ export type GitHubCredentialUnavailableError =
   | GitHubCliFailedError
   | GitHubCliOutdatedError
   | GitHubCliTimeoutError
+  | Repopass.RepopassError
   | SettingsSecretUnresolvedError;
 
 export class GitHubCredentials extends Context.Service<
@@ -185,7 +189,8 @@ export class GitHubCredentials extends Context.Service<
       GitHubHostDisabledError | GitHubNotSignedInError | SettingsSecretUnresolvedError
     >;
     readonly fingerprint: (host: string, token: string) => Effect.Effect<string>;
-    readonly invalidate: (host: string) => Effect.Effect<void>;
+    /** `refused` is the token GitHub did not take, when the caller knows it. */
+    readonly invalidate: (host: string, refused?: Redacted.Redacted<string>) => Effect.Effect<void>;
   }
 >()("@t3tools/source-control-github/server/GitHubCredentials") {}
 
@@ -227,6 +232,7 @@ export const make = Effect.gen(function* () {
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const repopass = yield* Repopass.Repopass;
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
@@ -403,6 +409,10 @@ export const make = Effect.gen(function* () {
       const host = normalizeHost(rawHost);
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
+      if (repopass !== null && host === Repopass.HOST) {
+        const { token, scope } = yield* repopass.read(repository ?? null);
+        return { host, token, source: "repopass", fingerprint: `${host}:repopass:${scope}` };
+      }
       const choice = yield* hostChoice(host);
       const credential = yield* Cache.get(
         cache,
@@ -417,8 +427,11 @@ export const make = Effect.gen(function* () {
     }),
     saved,
     fingerprint: fingerprintOf,
-    invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
+    invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost, refused) {
       const host = normalizeHost(rawHost);
+      if (repopass !== null && refused !== undefined && Repopass.isPass(refused)) {
+        return repopass.refused(refused);
+      }
       return Cache.keys(cache).pipe(
         Effect.flatMap((keys) =>
           Effect.forEach(

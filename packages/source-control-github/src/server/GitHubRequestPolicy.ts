@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as Option from "effect/Option";
@@ -17,6 +18,7 @@ import * as Result from "effect/Result";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import * as Repopass from "./Repopass.ts";
 
 const DEFAULT_TIMEOUT = Duration.seconds(30);
 /** GitHub's secondary limits penalize concurrent bursts. */
@@ -58,9 +60,16 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
 
 export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAuthenticationError>()(
   "GitHubApiAuthenticationError",
-  { host: Schema.String, operation: Schema.String },
+  {
+    host: Schema.String,
+    operation: Schema.String,
+    credential: Schema.optionalKey(GitHubCredentials.GitHubCredentialSource),
+  },
 ) {
   override get message(): string {
+    if (this.credential === "repopass") {
+      return `GitHub refused the access that repopass gave for ${this.host}. Try again in a minute.`;
+    }
     return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\`, or check the account in Settings → Source control & issues.`;
   }
 }
@@ -170,6 +179,26 @@ export function gitHubApiUrls(host: string): { readonly rest: string; readonly g
   return { rest: `https://${normalized}/api/v3`, graphql: `https://${normalized}/api/graphql` };
 }
 
+/** Set around each send when the credential works at another host, which answers like Enterprise. */
+const ApiHost = Context.Reference<string | undefined>(
+  "@t3tools/source-control-github/server/GitHubRequestPolicy/ApiHost",
+  { defaultValue: () => undefined },
+);
+
+/** Sends a github.com request to the host its credential works at. */
+export const atApiHost = (request: HttpClientRequest.HttpClientRequest) =>
+  Effect.map(Effect.service(ApiHost), (apiHost) => {
+    if (apiHost === undefined) return request;
+    const from = gitHubApiUrls(Repopass.HOST);
+    const to = gitHubApiUrls(apiHost);
+    return HttpClientRequest.setUrl(
+      request,
+      request.url === from.graphql
+        ? to.graphql
+        : `${to.rest}${request.url.slice(from.rest.length)}`,
+    );
+  });
+
 function rateLimitAttributes(
   headers: Readonly<Record<string, string | undefined>>,
 ): Record<string, number | string> {
@@ -258,6 +287,8 @@ export interface GitHubRequest {
   /** The quota the request spends: `core` for REST, `graphql` for GraphQL. */
   readonly resource: string;
   readonly allowReserve: boolean;
+  /** Changes something at GitHub, which repopass gives access for separately. */
+  readonly write?: boolean | undefined;
   /** Covers sending and reading the answer. Defaults to 30 seconds. */
   readonly timeout?: Duration.Input | undefined;
 }
@@ -358,6 +389,7 @@ export const make = Effect.gen(function* () {
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const quota = yield* GitHubQuota.GitHubQuota;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+  const repopass = yield* Repopass.Repopass;
   const slots = yield* Semaphore.make(CONCURRENCY);
 
   const personalCredential = (host: string, repository: string | null) =>
@@ -414,13 +446,15 @@ export const make = Effect.gen(function* () {
         fromApp: false,
       };
     }
-    // An owner or repository rule names who acts, so the login it picked outranks the app.
+    // An owner or repository rule names who acts, so the login it picked outranks the app. So does
+    // repopass, which the server was set up to use.
     const ruled =
-      repository !== null &&
-      !personal &&
-      (yield* Effect.option(credentials.get(host, repository))).pipe(
-        Option.exists((own) => own.ruled === true),
-      );
+      (repopass !== null && host === Repopass.HOST) ||
+      (repository !== null &&
+        !personal &&
+        (yield* Effect.option(credentials.get(host, repository))).pipe(
+          Option.exists((own) => own.ruled === true),
+        ));
     if (personal || ruled) return yield* personalCredential(host, repository);
     const app = yield* Effect.result(appCredential(host));
     // An app session that cannot refresh right now steps aside for the user's own credential.
@@ -537,8 +571,11 @@ export const make = Effect.gen(function* () {
         case "Unauthorized":
           // The source may hold a newer token than the one that was refused.
           yield* appSignIn.invalidate(host, Redacted.value(held.token));
-          yield* credentials.invalidate(host);
-          return yield* new GitHubApiAuthenticationError(context);
+          yield* credentials.invalidate(host, held.token);
+          return yield* new GitHubApiAuthenticationError({
+            ...context,
+            ...(Repopass.isPass(held.token) ? { credential: "repopass" as const } : {}),
+          });
         case "NotFound":
           return yield* new GitHubApiNotFoundError({
             ...context,
@@ -554,8 +591,11 @@ export const make = Effect.gen(function* () {
       }
     });
 
-    /** One send under `held`; `Retry` hands an app-refused request to the user's credential. */
-    const attempt = (held: ChosenCredential) =>
+    /**
+     * One send under `held`; `Retry` hands an app-refused request to the user's credential, and a
+     * read whose repopass token ended early to the token that replaced it.
+     */
+    const attempt = (held: ChosenCredential, renewable: boolean) =>
       slots
         .withPermit(
           Effect.gen(function* () {
@@ -578,6 +618,7 @@ export const make = Effect.gen(function* () {
               { ...REQUEST_HEADERS, authorization: `Bearer ${Redacted.value(held.token)}` },
               originOf(held),
             ).pipe(
+              Effect.provideService(ApiHost, Repopass.apiHostOf(held.token)),
               Effect.timeoutOrElse({
                 duration: input.timeout ?? DEFAULT_TIMEOUT,
                 orElse: () =>
@@ -597,6 +638,21 @@ export const make = Effect.gen(function* () {
                 return { _tag: "Retry", with: personal.value } as const;
               }
             }
+            if (answer._tag === "Unauthorized" && renewable && Repopass.isPass(held.token)) {
+              yield* credentials.invalidate(host, held.token);
+              const renewed = yield* Effect.option(
+                personalCredential(host, (yield* GitHubCredentialRepository)?.repository ?? null),
+              );
+              // The fingerprint names whose repositories it reads, which a pin must keep.
+              if (
+                Option.isSome(renewed) &&
+                renewed.value.token !== held.token &&
+                renewed.value.fingerprint === held.fingerprint
+              ) {
+                yield* limits.recordSuccess({ ...key, lease });
+                return { _tag: "Retry", with: renewed.value } as const;
+              }
+            }
             return { _tag: "Done", value: yield* settle(lease, answer, held) } as const;
           }),
         )
@@ -605,12 +661,18 @@ export const make = Effect.gen(function* () {
           Effect.provideService(SourceControlRateLimit.CredentialScope, scope || held.fingerprint),
         );
 
-    // Only an app credential is handed on, so this runs at most twice.
     let held = yield* choose(host, false, undefined);
+    if (input.write === true && repopass !== null && Repopass.isPass(held.token)) {
+      const repository = (yield* GitHubCredentialRepository)?.repository ?? null;
+      held = { ...held, token: yield* repopass.write(repository, input.operation) };
+    }
+    // Only an app credential or a first refused read is handed on, so this runs at most twice.
+    let renewable = input.write !== true;
     while (true) {
-      const outcome = yield* attempt(held);
+      const outcome = yield* attempt(held, renewable);
       if (outcome._tag === "Done") return outcome.value;
       held = outcome.with;
+      renewable = false;
     }
   });
 

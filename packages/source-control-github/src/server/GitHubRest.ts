@@ -14,6 +14,7 @@ import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
+import * as Repopass from "./Repopass.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -47,6 +48,8 @@ export interface GitHubRestInput {
   readonly timeout?: Duration.Input;
   /** Overrides `SourceControlRateLimit.Interactive` for this one request. */
   readonly allowReserve?: boolean;
+  /** Whether it changes something. Defaults to every method but GET. */
+  readonly write?: boolean;
 }
 
 export class GitHubRest extends Context.Service<
@@ -128,6 +131,7 @@ export const make = Effect.gen(function* () {
     readonly maxResponseBytes: number;
     readonly timeout?: Duration.Input | undefined;
     readonly allowReserve: boolean;
+    readonly write: boolean;
     readonly acceptNotModified: boolean;
     readonly discardSuccessBody: boolean;
   }) {
@@ -145,13 +149,15 @@ export const make = Effect.gen(function* () {
         // All current paths spend `core`; search would need a different resource.
         resource: "core",
         allowReserve: input.allowReserve,
+        write: input.write,
         timeout: input.timeout,
       },
       (headers) =>
         Effect.gen(function* () {
           const client = input.discardSuccessBody ? scopedClient : httpClient;
+          const request = yield* GitHubRequestPolicy.atApiHost(input.request);
           const response: HttpClientResponse.HttpClientResponse = yield* client
-            .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
+            .execute(request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
               // Client spans expose SHAs and branches through url.full/url.query.
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
@@ -214,6 +220,7 @@ export const make = Effect.gen(function* () {
           maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
           timeout: input.timeout,
           allowReserve: input.allowReserve ?? interactive,
+          write: input.write ?? (input.method ?? "GET") !== "GET",
           acceptNotModified: input.ifNoneMatch !== undefined,
           discardSuccessBody: input.discardSuccessBody === true,
         }),
@@ -242,4 +249,5 @@ export const layerWithDependencies = layer.pipe(
   Layer.provideMerge(GitHubCredentials.layer),
   Layer.provideMerge(GitHubAppSignIn.layer),
   Layer.provideMerge(GitHubQuota.layer),
+  Layer.provideMerge(Repopass.layer),
 );

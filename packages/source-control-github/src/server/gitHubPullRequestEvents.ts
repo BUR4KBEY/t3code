@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import * as Repopass from "./Repopass.ts";
 
 /** Readers fetch the pull request on every event, so check suites' conclusions go unused. */
 const EVENT_TYPES = [
@@ -68,6 +69,7 @@ export interface PullRequestEventsInput {
 export const make = Effect.gen(function* () {
   const rest = yield* GitHubRest.GitHubRest;
   const httpClient = yield* HttpClient.HttpClient;
+  const repopass = yield* Repopass.Repopass;
   /**
    * Keyed by host for account-wide refusals, and by pull request for one it cannot read, each per
    * account: repositories on one host can be read as different logins.
@@ -206,7 +208,8 @@ export const make = Effect.gen(function* () {
 
   return (input: PullRequestEventsInput): Stream.Stream<void> => {
     const target = { ...input, host: normalizeHost(input.host) };
-    if (target.host !== "github.com") return Stream.empty;
+    // A subscription is a change, so repopass would ask the owner for a pass with nobody waiting.
+    if (target.host !== "github.com" || repopass !== null) return Stream.empty;
 
     /** Follows one subscription; sets `session.renew` when it needs replacing. */
     const follow = (
