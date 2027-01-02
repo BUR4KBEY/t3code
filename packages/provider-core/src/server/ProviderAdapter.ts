@@ -88,16 +88,34 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * A `Redacted` label names the account, so a renewed token is not taken for another login.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
+  /**
+   * The thread the user started that this one works for. The title is `Redacted` because sessions
+   * compare the policy as JSON, and a rename must not restart one.
+   */
+  rootThread: Schema.optional(
+    Schema.Struct({ id: Schema.String, title: Schema.Redacted(Schema.String) }),
+  ),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
-/** The policy's workspace variables as plain values, for a process's environment. */
+/** The policy's workspace variables and root thread as plain values, for a process's environment. */
 export function runtimePolicyEnvironment(
-  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment" | "rootThread"> | null | undefined,
 ): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(policy?.environment ?? {}).map(([name, value]) => [name, Redacted.value(value)]),
-  );
+  return {
+    ...Object.fromEntries(
+      Object.entries(policy?.environment ?? {}).map(([name, value]) => [
+        name,
+        Redacted.value(value),
+      ]),
+    ),
+    ...(policy?.rootThread === undefined
+      ? {}
+      : {
+          T3CODE_ROOT_THREAD_ID: policy.rootThread.id,
+          T3CODE_ROOT_THREAD_TITLE: Redacted.value(policy.rootThread.title),
+        }),
+  };
 }
 
 const secretDigest = (value: Redacted.Redacted<string>) =>

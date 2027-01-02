@@ -48,6 +48,8 @@ export class PeerMcpClient extends Context.Service<
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** The thread the user started that the sender works for, sent as `T3-Root-Thread`. */
+      readonly root?: OrchestrationV2LinkedSender;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -289,20 +291,24 @@ const make = Effect.gen(function* () {
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
-      const senderHeader =
-        input.sender === undefined
+      const threadHeader = (name: string, thread: OrchestrationV2LinkedSender | undefined) =>
+        thread === undefined
           ? {}
           : {
-              [McpInvocationContext.SENDER_THREAD_HEADER]: [
-                input.sender.environmentId,
-                input.sender.threadId,
+              [name]: [
+                thread.environmentId,
+                thread.threadId,
                 // Whole code points, so a cut never leaves half an emoji for encodeURIComponent.
-                Array.from(input.sender.title).slice(0, SENDER_TITLE_MAX_LENGTH).join(""),
+                Array.from(thread.title).slice(0, SENDER_TITLE_MAX_LENGTH).join(""),
               ]
                 // encodeURIComponent throws on an unpaired surrogate, which a title can hold.
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
             };
+      const senderHeader = {
+        ...threadHeader(McpInvocationContext.SENDER_THREAD_HEADER, input.sender),
+        ...threadHeader(McpInvocationContext.ROOT_THREAD_HEADER, input.root),
+      };
       // The peer keeps the name this environment paired with; this one follows a rename.
       const labelHeader = {
         [McpInvocationContext.LINK_LABEL_HEADER]: encodeURIComponent(

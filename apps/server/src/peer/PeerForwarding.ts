@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptInput,
@@ -31,6 +31,7 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import { rootThreadOf } from "../orchestration-v2/RootThread.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -202,6 +203,18 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    const findThread = (threadId: ThreadId) =>
+      threads.getThreadRecords(threadId, []).pipe(
+        Effect.map((records) => records.thread),
+        Effect.orElseSucceed(() => null),
+      );
+    // Only a launch starts a thread there, whose agents then belong to the same root as the caller.
+    const launcher =
+      caller === undefined || toolName !== "t3_thread_launch" ? null : yield* findThread(caller.id);
+    const root =
+      launcher === null
+        ? undefined
+        : yield* rootThreadOf(launcher, scope.environmentId, findThread);
     return yield* peers.call({
       environmentId,
       tool: toolName,
@@ -209,6 +222,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(root === undefined ? {} : { root }),
       success: success as Schema.Decoder<A>,
     });
   });

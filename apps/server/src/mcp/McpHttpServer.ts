@@ -278,11 +278,13 @@ const withModeLimit = (
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
-const withSenderThread = (
+const withLinkedThread = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
+  name: string,
+  field: "senderThread" | "rootThread",
 ): McpInvocationContext.McpInvocationScope => {
-  const header = request.headers[McpInvocationContext.SENDER_THREAD_HEADER];
+  const header = request.headers[name];
   if (header === undefined || invocation.client?.linked !== true) return invocation;
   const [environmentId, threadId, title, ...rest] = header.trim().split("/");
   if (environmentId === undefined || threadId === undefined || title === undefined)
@@ -300,7 +302,7 @@ const withSenderThread = (
   }
   return Option.isNone(decoded)
     ? invocation
-    : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
+    : { ...invocation, client: { ...invocation.client, [field]: decoded.value } };
 };
 
 /** Same bound as a client name at registration (`McpOAuth`). */
@@ -468,7 +470,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(
+        withLinkedThread(
+          withLinkedThread(
+            invocation,
+            request,
+            McpInvocationContext.SENDER_THREAD_HEADER,
+            "senderThread",
+          ),
+          request,
+          McpInvocationContext.ROOT_THREAD_HEADER,
+          "rootThread",
+        ),
+        request,
+      ),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
