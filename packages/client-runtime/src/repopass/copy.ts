@@ -1,6 +1,6 @@
 import { msg, type Msg } from "gt-i18n";
 
-import type { RepopassNotice } from "./controller.ts";
+import type { ProjectQuestion, RepopassNotice } from "./controller.ts";
 import { type RepopassAnswerChoice, type RepopassRequest, visibleText } from "./model.ts";
 
 /** What the owner reads when something didn't work. repopass's own words are always English. */
@@ -27,6 +27,23 @@ export function repopassNoticeText(notice: RepopassNotice): string | Msg {
         ? msg`You stopped this job in ${{ name: "repopass" }}, so it can't use ${{ repo: notice.repo }} until you allow it there.`
         : msg`You said no to ${{ repo: notice.repo }} for this job, so it can't use it until you allow it in ${{ name: "repopass" }}.`;
   }
+}
+
+export const REPOPASS_THREAD_QUESTION = msg("Is this the repository of your thread?");
+
+/** The question about a thread that has another repository than before. The app shows the new one. */
+export function repopassThreadQuestionText(
+  question: Pick<ProjectQuestion, "projectTitle" | "previous"> & {
+    readonly thread: { readonly title: string };
+  },
+): string | Msg {
+  const values = {
+    thread: visibleText(question.thread.title),
+    project: visibleText(question.projectTitle),
+  };
+  return question.previous === null
+    ? msg`The environment now says that the thread ${{ thread: values.thread }} belongs to the project ${{ project: values.project }}. Before, it had no repository on GitHub. With a yes, its agents can read and change this one without a question.`
+    : msg`The environment now says that the thread ${{ thread: values.thread }} belongs to the project ${{ project: values.project }}. Before, its repository was ${{ previous: visibleText(question.previous) }}. With a yes, its agents can read and change the new one without a question.`;
 }
 
 export function repopassAnswerLabel(

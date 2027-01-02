@@ -204,6 +204,12 @@ export type RepopassRecord = typeof RepopassRecord.Type;
 export const parseRecord = (stored: string | null): RepopassRecord =>
   stored === null ? {} : Option.getOrElse(json(RepopassRecord)(stored), () => ({}));
 
+const ThreadRepositories = Schema.Array(Schema.Tuple([Schema.String, Schema.String]));
+
+/** The repository of each thread that the owner wrote in, by `jobOf`, latest last. "" is none. */
+export const parseThreads = (stored: string | null): Map<string, string> =>
+  new Map(stored === null ? [] : Option.getOrElse(json(ThreadRepositories)(stored), () => []));
+
 /** The T3 environments that the owner said are this machine. */
 export const environmentsOfMachine = (
   state: { readonly record: RepopassRecord; readonly machines: ReadonlyArray<RepopassMachine> },

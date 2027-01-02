@@ -38,6 +38,11 @@ export const repopass = DesktopIpc.makeIpcMethod({
         case "write-record":
           await platform.writeRecord(request.record);
           return DONE;
+        case "read-threads":
+          return { status: 200, text: await platform.readThreads() };
+        case "write-threads":
+          await platform.writeThreads(request.threads);
+          return DONE;
         case "call":
           return platform.call(request);
         case "stop-events":

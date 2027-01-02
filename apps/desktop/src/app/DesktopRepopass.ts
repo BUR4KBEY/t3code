@@ -1,7 +1,7 @@
 import {
   makeDirectRepopass,
   type RepopassPlatform,
-  type RepopassSecrets,
+  type RepopassStorage,
 } from "@t3tools/client-runtime/repopass/direct";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -69,7 +69,7 @@ const make = Effect.gen(function* () {
     yield* fileSystem.rename(`${file}.tmp`, file);
   });
 
-  const secrets: RepopassSecrets = {
+  const secrets: RepopassStorage = {
     get: (key) => runPromise(read.pipe(Effect.map((values) => values[key] ?? null))),
     set: (key, value) =>
       runPromise(
@@ -92,6 +92,8 @@ const make = Effect.gen(function* () {
 
   const direct = makeDirectRepopass({
     secrets,
+    // Agents may run on this computer. In the encrypted file they can't change what it remembers.
+    files: secrets,
     // Chromium's network stack, which trusts the certificates that the system trusts.
     fetch: (url, init) => Electron.net.fetch(url, init),
   });

@@ -1152,7 +1152,14 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 /** What the window may ask the main process about repopass. The token goes in and never comes out. */
 export const DesktopRepopassRequest = Schema.Union([
   Schema.Struct({
-    op: Schema.Literals(["address", "disconnect", "read-record", "events", "stop-events"]),
+    op: Schema.Literals([
+      "address",
+      "disconnect",
+      "read-record",
+      "read-threads",
+      "events",
+      "stop-events",
+    ]),
   }),
   Schema.Struct({
     op: Schema.Literal("connect"),
@@ -1160,6 +1167,7 @@ export const DesktopRepopassRequest = Schema.Union([
     token: Schema.String,
   }),
   Schema.Struct({ op: Schema.Literal("write-record"), record: Schema.String }),
+  Schema.Struct({ op: Schema.Literal("write-threads"), threads: Schema.String }),
   Schema.Struct({
     op: Schema.Literal("call"),
     method: Schema.Literals(["GET", "POST", "PUT"]),

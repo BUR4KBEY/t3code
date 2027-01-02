@@ -29,6 +29,8 @@ function desktopPlatform(bridge: NonNullable<DesktopBridge["repopass"]>): Repopa
     disconnect: async () => void (await bridge.invoke({ op: "disconnect" })),
     readRecord: async () => (await bridge.invoke({ op: "read-record" })).text,
     writeRecord: async (record) => void (await bridge.invoke({ op: "write-record", record })),
+    readThreads: async () => (await bridge.invoke({ op: "read-threads" })).text,
+    writeThreads: async (threads) => void (await bridge.invoke({ op: "write-threads", threads })),
     call: (call) => answer(bridge.invoke({ op: "call", ...call })),
     events: (onText) => {
       const unsubscribe = bridge.onEvents(onText);
